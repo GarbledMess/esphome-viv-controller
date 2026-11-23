@@ -1,0 +1,6 @@
+# Real credentials stay out of git: copy secrets.example.yaml to secrets.yaml
+secrets.yaml
+# ESPHome build output
+.esphome/
+__pycache__/
+*.pyc

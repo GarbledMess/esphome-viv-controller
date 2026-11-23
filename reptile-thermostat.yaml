@@ -1,0 +1,2659 @@
+# =============================================================================
+# Reptile Thermostat — ESPHome configuration (stage 1: control + safety)
+# Board:   Wemos LOLIN S3 PRO (ESP32-S3-WROOM-1 N16R8, octal PSRAM)
+# Dimmer:  RobotDyn 4-channel AC dimmer (MOC3021 / BTA16), shared zero-cross
+# Probes:  3 x XY-MD0x RS485 Modbus temp/RH (addresses 1, 2, 3) = zones 1-3
+# Relays:  6 x DFRobot DFR0251 (1 x SCRAM, 4 x auxiliary, 1 for the optional watcher), active-high
+# Watcher: optional ESP32-C3 (watcher.yaml) with its own relay in series: an independent high limit
+# RTC:     DS3231 (ESPHome ds1307 platform, register-compatible)
+#
+# Covers: hardware, heater<->zone linking, self-tuning PID per heater, per-zone
+# time schedules with ramp styles, min/max limits, manual mode, jobs (aux relays
+# or Home Assistant actions on a schedule or condition), SCRAM safety logic and
+# self-tests, 24 h history, microSD logging, self-hosted UI with graphs
+# (/schedule), full Home Assistant integration (native API + actions).
+# =============================================================================
+
+substitutions:
+  name: reptile-thermostat
+  friendly_name: Reptile Thermostat
+
+  # --- Pin map (verified against sch_s3_pro_v1.0.0) ---
+  pin_zero_cross: GPIO4    # J3-3   dimmer Z-C
+  pin_dim1: GPIO5          # J3-4   dimmer D1 -> heater 1
+  pin_dim2: GPIO6          # J3-5   dimmer D2 -> heater 2
+  pin_dim3: GPIO7          # J3-6   dimmer D3 -> heater 3
+  pin_dim4: GPIO15         # J3-7   dimmer D4 -> heater 4
+  pin_rs485_tx: GPIO17     # J3-9
+  pin_rs485_rx: GPIO18     # J3-10  (high glitch at power-up: input only)
+  pin_rs485_de: GPIO16     # J3-8   only if the RS485 board has DE/RE pins
+  pin_i2c_sda: GPIO9       # J3-13
+  pin_i2c_scl: GPIO10      # J3-14
+  pin_scram: GPIO1         # J4-2   SCRAM relay, on the live feed to the dimmer (self-tested)
+  pin_aux1: GPIO2          # J4-3
+  pin_aux2: GPIO8          # J3-11
+  pin_aux3: GPIO40         # J4-8
+  pin_aux4: GPIO41         # J4-7
+
+  # --- Probe Modbus addresses ---
+  probe1_address: "0x01"
+  probe2_address: "0x02"
+  probe3_address: "0x03"
+  # Optional independent watcher (watcher.yaml): only used with "Independent watcher fitted" on
+  pin_watcher_ok: GPIO39     # J4-9   input: high = the watcher allows heating
+  pin_watcher_test: GPIO42   # J4-6   output: asks the watcher to open its relay (daily proof test)
+  # Optional piezo buzzer (TDK PS1240): this pin and GND; set "Buzzer" once it's fitted
+  pin_buzzer: GPIO3          # J3-12
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  min_version: 2026.11.0
+  on_boot:
+    - priority: 600
+      then:
+        # Pull the time from the battery-backed DS3231 before anything uses it
+        - ds1307.read_time:
+            id: rtc_time
+    - priority: -100
+      then:
+        - lambda: |-
+            id(boot_ms) = millis();
+            // Jobs with a sound play it on the buzzer, if one is fitted ("Buzzer" not Off)
+            id(sched)->set_sound_handler([](const std::string &t) {
+              const auto bi = id(buzzer_mode).active_index();
+              if (!bi.has_value() || *bi == 0) return;
+              if (id(buzzer).is_playing() && id(scram_latched)) return;   // SCRAM beeps come first
+              id(buzzer).play(esphome::reptile_jobs::buzzer_tune(t));
+            });
+            // Did the DS3231 keep time while powered off? (Checked against network time later.)
+            id(clock_ok_at_boot) = id(rtc_time).now().is_valid();
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [reptile_schedule]
+
+esp32:
+  board: lolin_s3_pro
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  # Standalone controller: never reboot because Home Assistant is absent (default 15 min).
+  reboot_timeout: 0s
+  # Jobs can ask Home Assistant to perform actions (HA side: tick "Allow the device to perform
+  # Home Assistant actions" for this device in the ESPHome integration).
+  homeassistant_services: true
+  # Jobs can read Home Assistant entities (a room sensor, a climate entity, a door, a mode)
+  # and check that the devices they switch really did switch.
+  homeassistant_states: true
+  # When Home Assistant (re)connects, re-send what every job has switched, so nothing is missed
+  # while it was away (and anything a job left on before a restart is switched off).
+  on_client_connected:
+    - lambda: "id(sched)->jobs_resync();"
+  # Callable from Home Assistant (Developer tools > Actions, automations, scripts)
+  actions:
+    # Play a tune on the buzzer from Home Assistant: chirp, chime, alert, scram, or any RTTTL tune
+    - action: play_tune
+      variables:
+        tune: string
+      then:
+        - lambda: |-
+            const auto bi = id(buzzer_mode).active_index();
+            if (!bi.has_value() || *bi == 0) { ESP_LOGW("api", "play_tune: buzzer is set to Off"); return; }
+            id(buzzer).play(esphome::reptile_jobs::buzzer_tune(tune));
+    - action: set_zone_schedule
+      variables:
+        zone: int
+        schedule: string
+      then:
+        - lambda: |-
+            if (!id(sched)->set_schedule_string(zone - 1, schedule))
+              ESP_LOGW("api", "set_zone_schedule: invalid schedule for zone %d", (int) zone);
+    - action: set_heater_links
+      variables:
+        heater: int
+        zones: int[]
+      then:
+        - lambda: |-
+            switch_::Switch *link[4][3] = {
+              {id(link_h1_z1), id(link_h1_z2), id(link_h1_z3)},
+              {id(link_h2_z1), id(link_h2_z2), id(link_h2_z3)},
+              {id(link_h3_z1), id(link_h3_z2), id(link_h3_z3)},
+              {id(link_h4_z1), id(link_h4_z2), id(link_h4_z3)}};
+            if (heater < 1 || heater > 4) return;
+            for (int z = 0; z < 3; z++) {
+              bool want = false;
+              for (auto v : zones) if (v == z + 1) want = true;
+              if (want) link[heater - 1][z]->turn_on(); else link[heater - 1][z]->turn_off();
+            }
+
+ota:
+  - platform: esphome
+    encryption: {}   # uses the api encryption key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # Never reboot because Wi-Fi is down (default 15 min): control must not depend on it.
+  reboot_timeout: 0s
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+# Local control page; works with no Home Assistant and no internet.
+web_server:
+  port: 80
+  version: 3
+  # Entity controls at /, schedule editor and graphs at /schedule
+  ota: false   # firmware updates only via the encrypted ESPHome OTA
+  # Login for every page and API on the device, including /schedule, /api/* and /logs
+  # (custom handlers registered with add_handler() go through the same check). Digest
+  # authentication: the password is never sent over the network in plain form.
+  auth:
+    type: digest
+    username: !secret web_username
+    password: !secret web_password
+
+# -----------------------------------------------------------------------------
+# Time: DS3231 is the master clock. SNTP corrects it whenever the network is
+# available, and the corrected time is written back to the DS3231.
+# -----------------------------------------------------------------------------
+i2c:
+  id: bus_i2c
+  sda: ${pin_i2c_sda}
+  scl: ${pin_i2c_scl}
+  frequency: 400kHz
+
+time:
+  - platform: ds1307
+    id: rtc_time
+    i2c_id: bus_i2c
+    timezone: Europe/London
+    update_interval: never
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/London
+    on_time_sync:
+      then:
+        - lambda: |-
+            // Clock self-test: if the DS3231 has been set before but came up without valid
+            // time this boot, its battery is flat or missing.
+            if (id(rtc_ever_set) && !id(clock_ok_at_boot) && !id(clock_battery_fault)) {
+              id(clock_battery_fault) = true;
+              id(sched)->log_event("SELF-TEST FAULT: clock lost time while powered off: check the DS3231 battery");
+            }
+            id(rtc_ever_set) = true;
+        - ds1307.write_time:
+            id: rtc_time
+
+# -----------------------------------------------------------------------------
+# RS485 / Modbus probes
+# -----------------------------------------------------------------------------
+uart:
+  id: uart_rs485
+  tx_pin: ${pin_rs485_tx}
+  rx_pin: ${pin_rs485_rx}
+  baud_rate: 9600
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+
+modbus:
+  id: modbus_bus
+  uart_id: uart_rs485
+  send_wait_time: 200ms
+  turnaround_time: 100ms
+  # Uncomment only if your RS485 board has DE/RE pins (auto-direction boards don't):
+  # flow_control_pin: ${pin_rs485_de}
+
+modbus_controller:
+  - id: probe1
+    modbus_id: modbus_bus
+    address: ${probe1_address}
+    update_interval: 5s
+  - id: probe2
+    modbus_id: modbus_bus
+    address: ${probe2_address}
+    update_interval: 5s
+  - id: probe3
+    modbus_id: modbus_bus
+    address: ${probe3_address}
+    update_interval: 5s
+
+# -----------------------------------------------------------------------------
+# Model
+#   Zone N  = probe N (temperature/humidity), with day/night target, min, max.
+#   Heater M = dimmer channel M. Each heater can be linked to any set of zones;
+#   each zone can be linked to any set of heaters.
+#   A heater in Auto regulates on the average / coolest / hottest of its
+#   linked zones against that zone's (or the average) target.
+#   Max limit: linked heaters throttle to 0 over the last 1 C below max.
+#   Min limit: linked heaters in Auto go to full output until min + 0.5 C.
+#   SCRAM: any zone reaching max + SCRAM margin cuts all heater power.
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# Runtime state
+# -----------------------------------------------------------------------------
+globals:
+  # SCRAM latch survives reboots: a trip stays tripped until manually reset.
+  - id: scram_latched
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: scram_closed
+    type: bool
+    initial_value: "false"
+  - id: scram_close_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: boot_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: time_valid
+    type: bool
+    initial_value: "false"
+  # Per heater (index 0 = heater 1)
+  - id: pid_demand
+    type: std::array<float, 4>
+    initial_value: "{0.0f, 0.0f, 0.0f, 0.0f}"
+  - id: applied_level
+    type: std::array<float, 4>
+    initial_value: "{0.0f, 0.0f, 0.0f, 0.0f}"
+  - id: ctrl_target
+    type: std::array<float, 4>
+    initial_value: "{NAN, NAN, NAN, NAN}"
+  - id: min_boost
+    type: std::array<bool, 4>
+    initial_value: "{false, false, false, false}"
+  # Self-tests
+  - id: relay_fault            # 0 OK, 1 SCRAM relay stuck closed, 2 no mains at dimmer with relay on
+    type: int
+    initial_value: "0"
+  - id: relay_cmd_last
+    type: bool
+    initial_value: "false"
+  - id: relay_cmd_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: watcher_was_open
+    type: bool
+    initial_value: "false"
+  - id: relay_test_phase       # 0 idle, 1 outputs to 0, 2 relay opened, 3 relay closed again
+    type: int
+    initial_value: "0"
+  - id: relay_test_t
+    type: uint32_t
+    initial_value: "0"
+  - id: relay_test_day
+    type: int
+    initial_value: "-1"
+  - id: relay_test_request
+    type: bool
+    initial_value: "false"
+  - id: probe_stuck
+    type: std::array<bool, 3>
+    initial_value: "{false, false, false}"
+  - id: stuck_val
+    type: std::array<float, 3>
+    initial_value: "{NAN, NAN, NAN}"
+  - id: stuck_since
+    type: std::array<uint32_t, 3>
+    initial_value: "{0, 0, 0}"
+  - id: stuck_pmin
+    type: std::array<float, 3>
+    initial_value: "{0, 0, 0}"
+  - id: stuck_pmax
+    type: std::array<float, 3>
+    initial_value: "{0, 0, 0}"
+  - id: clock_ok_at_boot
+    type: bool
+    initial_value: "true"
+  - id: rtc_ever_set           # the DS3231 has been set from network time at least once
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: clock_battery_fault
+    type: bool
+    initial_value: "false"
+  - id: any_alarm
+    type: bool
+    initial_value: "false"
+  # Buzzer
+  - id: buzz_next              # when to sound the current alarm again (0 = not due)
+    type: uint32_t
+    initial_value: "0"
+  - id: buzz_silenced          # what was showing when "Silence buzzer" was pressed
+    type: std::string
+  - id: buzz_heard             # alarms already sounded, so a new one sounds at once
+    type: std::string
+  - id: alarm_text             # what's wrong, for the "Alarms" entity and job messages ({alarms})
+    type: std::string
+  - id: override_level
+    type: std::array<float, 4>
+    initial_value: "{-1, -1, -1, -1}"
+  # Gains last written to each PID (stored gains / number of heaters sharing its zones).
+  - id: applied_kp
+    type: std::array<float, 4>
+    initial_value: "{-1, -1, -1, -1}"
+  - id: applied_ki
+    type: std::array<float, 4>
+    initial_value: "{-1, -1, -1, -1}"
+  # While one heater self-tunes, Auto heaters sharing its zones hold this output (-1 = no).
+  - id: freeze_level
+    type: std::array<float, 4>
+    initial_value: "{-1, -1, -1, -1}"
+  - id: tuning_heater
+    type: int
+    initial_value: "-1"
+  - id: tune_request
+    type: std::array<bool, 4>
+    initial_value: "{false, false, false, false}"
+  - id: tune_peers_start
+    type: std::array<uint8_t, 4>
+    initial_value: "{0, 0, 0, 0}"
+  # Other Auto heaters that shared this heater's zones when it was tuned (bit k = heater k+1).
+  - id: tuned_peers
+    type: std::array<uint8_t, 4>
+    restore_value: true
+    initial_value: "{0, 0, 0, 0}"
+  - id: autotune_active
+    type: std::array<bool, 4>
+    initial_value: "{false, false, false, false}"
+  - id: autotune_start_ms
+    type: std::array<uint32_t, 4>
+    initial_value: "{0, 0, 0, 0}"
+  # Zone links each heater was last tuned with (bit z = zone z+1); 0xFF = never tuned.
+  # A heater retunes itself automatically when its links differ from this.
+  - id: tuned_links
+    type: std::array<uint8_t, 4>
+    restore_value: true
+    initial_value: "{0xFF, 0xFF, 0xFF, 0xFF}"
+  - id: tune_hold_since
+    type: std::array<uint32_t, 4>
+    initial_value: "{0, 0, 0, 0}"
+  # What each heater was tuned at: holding power, target and UTC day. Used to retune when
+  # conditions change (season, lamp) and as a 60-day backstop.
+  - id: tuned_hold
+    type: std::array<float, 4>
+    restore_value: true
+    initial_value: "{0, 0, 0, 0}"
+  - id: tuned_target
+    type: std::array<float, 4>
+    restore_value: true
+    initial_value: "{0, 0, 0, 0}"
+  - id: tuned_day
+    type: std::array<uint32_t, 4>
+    restore_value: true
+    initial_value: "{0, 0, 0, 0}"
+  - id: tune_start_power
+    type: std::array<float, 4>
+    initial_value: "{0, 0, 0, 0}"
+  - id: hold_power
+    type: std::array<float, 4>
+    initial_value: "{-1, -1, -1, -1}"
+  # Lamp and dimmer checks, from the heat itself (no extra parts)
+  - id: dim_fault              # 0 OK, 1 no heat (lamp or channel dead), 2 can't reach target, 3 stuck on
+    type: std::array<int, 4>
+    initial_value: "{0, 0, 0, 0}"
+  - id: chk_phase              # 0 watching, 1 full power and not warming, 2 switched off to check
+    type: std::array<int, 4>
+    initial_value: "{0, 0, 0, 0}"
+  - id: chk_since
+    type: std::array<uint32_t, 4>
+    initial_value: "{0, 0, 0, 0}"
+  - id: chk_temp
+    type: std::array<float, 4>
+    initial_value: "{0, 0, 0, 0}"
+  - id: chk_slope              # how fast the zone was moving (C/min) just before the off-check
+    type: std::array<float, 4>
+    initial_value: "{0, 0, 0, 0}"
+  - id: chk_next               # no new off-check before this (millis)
+    type: std::array<uint32_t, 4>
+    initial_value: "{0, 0, 0, 0}"
+  - id: fault_temp             # lowest temperature since "no heat" was found (clears on a 1 C rise)
+    type: std::array<float, 4>
+    initial_value: "{0, 0, 0, 0}"
+  # Per zone (index 0 = zone 1)
+  - id: zone_target
+    type: std::array<float, 3>
+    initial_value: "{NAN, NAN, NAN}"
+  - id: probe_last_ok
+    type: std::array<uint32_t, 3>
+    initial_value: "{0, 0, 0}"
+  - id: probe_fault_since
+    type: std::array<uint32_t, 3>
+    initial_value: "{0, 0, 0}"
+  - id: zone_off_since
+    type: std::array<uint32_t, 3>
+    initial_value: "{0, 0, 0}"
+  - id: zone_off_temp
+    type: std::array<float, 3>
+    initial_value: "{NAN, NAN, NAN}"
+
+# -----------------------------------------------------------------------------
+# Sensors. Probe register map (XY-MD family): input reg 0x0001 = temp x10,
+# 0x0002 = RH x10, function code 0x04.
+# -----------------------------------------------------------------------------
+sensor:
+  - platform: modbus_controller
+    modbus_controller_id: probe1
+    id: z1_temp
+    name: "Zone 1 temperature"
+    register_type: read
+    address: 0x0001
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+    on_value:
+      - lambda: 'if (!std::isnan(x) && x > -20.0f && x < 90.0f) id(probe_last_ok)[0] = millis();'
+  - platform: modbus_controller
+    modbus_controller_id: probe1
+    id: z1_humidity
+    name: "Zone 1 humidity"
+    register_type: read
+    address: 0x0002
+    value_type: U_WORD
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+  - platform: template
+    id: z1_target_sensor
+    name: "Zone 1 current target"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 30s
+    lambda: "return id(zone_target)[0];"
+  - platform: modbus_controller
+    modbus_controller_id: probe2
+    id: z2_temp
+    name: "Zone 2 temperature"
+    register_type: read
+    address: 0x0001
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+    on_value:
+      - lambda: 'if (!std::isnan(x) && x > -20.0f && x < 90.0f) id(probe_last_ok)[1] = millis();'
+  - platform: modbus_controller
+    modbus_controller_id: probe2
+    id: z2_humidity
+    name: "Zone 2 humidity"
+    register_type: read
+    address: 0x0002
+    value_type: U_WORD
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+  - platform: template
+    id: z2_target_sensor
+    name: "Zone 2 current target"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 30s
+    lambda: "return id(zone_target)[1];"
+  - platform: modbus_controller
+    modbus_controller_id: probe3
+    id: z3_temp
+    name: "Zone 3 temperature"
+    register_type: read
+    address: 0x0001
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+    on_value:
+      - lambda: 'if (!std::isnan(x) && x > -20.0f && x < 90.0f) id(probe_last_ok)[2] = millis();'
+  - platform: modbus_controller
+    modbus_controller_id: probe3
+    id: z3_humidity
+    name: "Zone 3 humidity"
+    register_type: read
+    address: 0x0002
+    value_type: U_WORD
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+  - platform: template
+    id: z3_target_sensor
+    name: "Zone 3 current target"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: 30s
+    lambda: "return id(zone_target)[2];"
+  # Heater 1: the regulated value (aggregate of linked zones) feeding its PID
+  - platform: template
+    id: h1_ctrl_temp
+    name: "Heater 1 regulated temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: h1_output
+    name: "Heater 1 output"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: 10s
+    lambda: "return id(applied_level)[0] * 100.0f;"
+  - platform: pid
+    climate_id: h1_pid
+    name: "Heater 1 PID error"
+    type: ERROR
+  # Heater 2: the regulated value (aggregate of linked zones) feeding its PID
+  - platform: template
+    id: h2_ctrl_temp
+    name: "Heater 2 regulated temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: h2_output
+    name: "Heater 2 output"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: 10s
+    lambda: "return id(applied_level)[1] * 100.0f;"
+  - platform: pid
+    climate_id: h2_pid
+    name: "Heater 2 PID error"
+    type: ERROR
+  # Heater 3: the regulated value (aggregate of linked zones) feeding its PID
+  - platform: template
+    id: h3_ctrl_temp
+    name: "Heater 3 regulated temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: h3_output
+    name: "Heater 3 output"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: 10s
+    lambda: "return id(applied_level)[2] * 100.0f;"
+  - platform: pid
+    climate_id: h3_pid
+    name: "Heater 3 PID error"
+    type: ERROR
+  # Heater 4: the regulated value (aggregate of linked zones) feeding its PID
+  - platform: template
+    id: h4_ctrl_temp
+    name: "Heater 4 regulated temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: h4_output
+    name: "Heater 4 output"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: 10s
+    lambda: "return id(applied_level)[3] * 100.0f;"
+  - platform: pid
+    climate_id: h4_pid
+    name: "Heater 4 PID error"
+    type: ERROR
+  - platform: uptime
+    name: "Uptime"
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 60s
+
+# Plays tunes on the optional piezo buzzer
+rtttl:
+  id: buzzer
+  output: buzzer_out
+  gain: 100%
+
+# -----------------------------------------------------------------------------
+# Outputs
+# -----------------------------------------------------------------------------
+output:
+  # Optional piezo buzzer (TDK PS1240) between ${pin_buzzer} and GND. Silent until "Buzzer" is set.
+  - platform: ledc
+    id: buzzer_out
+    pin: ${pin_buzzer}
+  # Physical dimmer channels. Strongest pin drive gives the MOC3021 LEDs as
+  # much current as the board's series resistors allow at 3.3 V.
+  - platform: ac_dimmer
+    id: dim1
+    gate_pin:
+      number: ${pin_dim1}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+  - platform: ac_dimmer
+    id: dim2
+    gate_pin:
+      number: ${pin_dim2}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+  - platform: ac_dimmer
+    id: dim3
+    gate_pin:
+      number: ${pin_dim3}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+  - platform: ac_dimmer
+    id: dim4
+    gate_pin:
+      number: ${pin_dim4}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+  # PID outputs only record demand; the output stage decides what reaches the dimmer.
+  - platform: template
+    id: h1_pid_out
+    type: float
+    write_action:
+      - lambda: "id(pid_demand)[0] = state;"
+  - platform: template
+    id: h2_pid_out
+    type: float
+    write_action:
+      - lambda: "id(pid_demand)[1] = state;"
+  - platform: template
+    id: h3_pid_out
+    type: float
+    write_action:
+      - lambda: "id(pid_demand)[2] = state;"
+  - platform: template
+    id: h4_pid_out
+    type: float
+    write_action:
+      - lambda: "id(pid_demand)[3] = state;"
+
+# -----------------------------------------------------------------------------
+# One PID per heater
+# -----------------------------------------------------------------------------
+climate:
+  - platform: pid
+    id: h1_pid
+    name: "Heater 1 PID"
+    sensor: h1_ctrl_temp
+    default_target_temperature: 25
+    heat_output: h1_pid_out
+    visual:
+      min_temperature: 15
+      max_temperature: 60
+      temperature_step: 0.5
+    # Gentle defaults, stable across a wide range of vivariums in simulation.
+    # Use "Heater N PID autotune" to measure this vivarium and set proper gains.
+    control_parameters:
+      kp: 0.07
+      ki: 0.0001
+      kd: 0.0
+      min_integral: 0     # heat only: a lamp cannot cool, so no negative integral
+      max_integral: 1
+      output_averaging_samples: 3
+  - platform: pid
+    id: h2_pid
+    name: "Heater 2 PID"
+    sensor: h2_ctrl_temp
+    default_target_temperature: 25
+    heat_output: h2_pid_out
+    visual:
+      min_temperature: 15
+      max_temperature: 60
+      temperature_step: 0.5
+    # Gentle defaults, stable across a wide range of vivariums in simulation.
+    # Use "Heater N PID autotune" to measure this vivarium and set proper gains.
+    control_parameters:
+      kp: 0.07
+      ki: 0.0001
+      kd: 0.0
+      min_integral: 0     # heat only: a lamp cannot cool, so no negative integral
+      max_integral: 1
+      output_averaging_samples: 3
+  - platform: pid
+    id: h3_pid
+    name: "Heater 3 PID"
+    sensor: h3_ctrl_temp
+    default_target_temperature: 25
+    heat_output: h3_pid_out
+    visual:
+      min_temperature: 15
+      max_temperature: 60
+      temperature_step: 0.5
+    # Gentle defaults, stable across a wide range of vivariums in simulation.
+    # Use "Heater N PID autotune" to measure this vivarium and set proper gains.
+    control_parameters:
+      kp: 0.07
+      ki: 0.0001
+      kd: 0.0
+      min_integral: 0     # heat only: a lamp cannot cool, so no negative integral
+      max_integral: 1
+      output_averaging_samples: 3
+  - platform: pid
+    id: h4_pid
+    name: "Heater 4 PID"
+    sensor: h4_ctrl_temp
+    default_target_temperature: 25
+    heat_output: h4_pid_out
+    visual:
+      min_temperature: 15
+      max_temperature: 60
+      temperature_step: 0.5
+    # Gentle defaults, stable across a wide range of vivariums in simulation.
+    # Use "Heater N PID autotune" to measure this vivarium and set proper gains.
+    control_parameters:
+      kp: 0.07
+      ki: 0.0001
+      kd: 0.0
+      min_integral: 0     # heat only: a lamp cannot cool, so no negative integral
+      max_integral: 1
+      output_averaging_samples: 3
+
+# -----------------------------------------------------------------------------
+# Relays (DFR0251, active-high, NO contacts). Internal: state exposed read-only.
+# Heater-zone links: one switch per pair, stored on the device.
+# -----------------------------------------------------------------------------
+switch:
+  - platform: template
+    id: auto_tune
+    name: "Automatic PID tuning"
+    icon: mdi:tune-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: watcher_fitted
+    name: "Independent watcher fitted"
+    icon: mdi:shield-check-outline
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  # Asks the watcher to open its relay, for the daily proof test (only driven when it's fitted)
+  - platform: gpio
+    id: watcher_test
+    pin: ${pin_watcher_test}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: scram_relay
+    pin: ${pin_scram}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux1_relay
+    pin: ${pin_aux1}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux2_relay
+    pin: ${pin_aux2}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux3_relay
+    pin: ${pin_aux3}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux4_relay
+    pin: ${pin_aux4}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: template
+    id: link_h1_z1
+    name: "Heater 1 linked to zone 1"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: link_h1_z2
+    name: "Heater 1 linked to zone 2"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h1_z3
+    name: "Heater 1 linked to zone 3"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h2_z1
+    name: "Heater 2 linked to zone 1"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h2_z2
+    name: "Heater 2 linked to zone 2"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: link_h2_z3
+    name: "Heater 2 linked to zone 3"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h3_z1
+    name: "Heater 3 linked to zone 1"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h3_z2
+    name: "Heater 3 linked to zone 2"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h3_z3
+    name: "Heater 3 linked to zone 3"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: link_h4_z1
+    name: "Heater 4 linked to zone 1"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h4_z2
+    name: "Heater 4 linked to zone 2"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: link_h4_z3
+    name: "Heater 4 linked to zone 3"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job1_en
+    name: "Job 1 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job2_en
+    name: "Job 2 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job3_en
+    name: "Job 3 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job4_en
+    name: "Job 4 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job5_en
+    name: "Job 5 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job6_en
+    name: "Job 6 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job7_en
+    name: "Job 7 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+  - platform: template
+    id: job8_en
+    name: "Job 8 enabled"
+    icon: mdi:play-pause
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+binary_sensor:
+  - platform: template
+    name: "SCRAM relay fault"
+    device_class: problem
+    lambda: "return id(relay_fault) != 0;"
+  - platform: template
+    name: "Clock battery fault"
+    device_class: problem
+    lambda: "return id(clock_battery_fault);"
+  - platform: template
+    name: "Any alarm"
+    device_class: problem
+    lambda: "return id(any_alarm);"
+  # Independent watcher (optional ESP32-C3 with its own relay in series): high = it allows heating
+  - platform: gpio
+    id: watcher_ok
+    name: "Watcher allows heating"
+    entity_category: diagnostic
+    pin:
+      number: ${pin_watcher_ok}
+      mode:
+        input: true
+        pulldown: true
+    filters:
+      - delayed_on_off: 300ms
+  - platform: template
+    name: "Heater 1 autotune running"
+    lambda: "return id(autotune_active)[0];"
+  - platform: template
+    name: "Heater 2 autotune running"
+    lambda: "return id(autotune_active)[1];"
+  - platform: template
+    name: "Heater 3 autotune running"
+    lambda: "return id(autotune_active)[2];"
+  - platform: template
+    name: "Heater 4 autotune running"
+    lambda: "return id(autotune_active)[3];"
+  - platform: template
+    name: "Heater power (SCRAM closed)"
+    device_class: power
+    lambda: "return id(scram_closed);"
+  - platform: template
+    name: "SCRAM tripped"
+    device_class: problem
+    lambda: "return id(scram_latched);"
+  - platform: template
+    name: "Clock not set"
+    device_class: problem
+    lambda: "return !id(time_valid);"
+  - platform: template
+    name: "Zone 1 probe fault"
+    device_class: problem
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 1 probe fault ") + (x ? "raised" : "cleared"));'
+    lambda: "return id(probe_stuck)[0] || id(probe_last_ok)[0] == 0 || millis() - id(probe_last_ok)[0] > 30000;"
+  - platform: template
+    name: "Zone 1 below min"
+    device_class: cold
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 1 below min ") + (x ? "raised" : "cleared"));'
+    lambda: "return !std::isnan(id(z1_temp).state) && id(z1_temp).state < id(z1_min).state;"
+  - platform: template
+    name: "Zone 1 at max limit"
+    device_class: heat
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 1 at max limit ") + (x ? "raised" : "cleared"));'
+    lambda: "return !std::isnan(id(z1_temp).state) && id(z1_temp).state >= id(z1_max).state - 1.0f;"
+  - platform: template
+    name: "Zone 2 probe fault"
+    device_class: problem
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 2 probe fault ") + (x ? "raised" : "cleared"));'
+    lambda: "return id(probe_stuck)[1] || id(probe_last_ok)[1] == 0 || millis() - id(probe_last_ok)[1] > 30000;"
+  - platform: template
+    name: "Zone 2 below min"
+    device_class: cold
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 2 below min ") + (x ? "raised" : "cleared"));'
+    lambda: "return !std::isnan(id(z2_temp).state) && id(z2_temp).state < id(z2_min).state;"
+  - platform: template
+    name: "Zone 2 at max limit"
+    device_class: heat
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 2 at max limit ") + (x ? "raised" : "cleared"));'
+    lambda: "return !std::isnan(id(z2_temp).state) && id(z2_temp).state >= id(z2_max).state - 1.0f;"
+  - platform: template
+    name: "Zone 3 probe fault"
+    device_class: problem
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 3 probe fault ") + (x ? "raised" : "cleared"));'
+    lambda: "return id(probe_stuck)[2] || id(probe_last_ok)[2] == 0 || millis() - id(probe_last_ok)[2] > 30000;"
+  - platform: template
+    name: "Zone 3 below min"
+    device_class: cold
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 3 below min ") + (x ? "raised" : "cleared"));'
+    lambda: "return !std::isnan(id(z3_temp).state) && id(z3_temp).state < id(z3_min).state;"
+  - platform: template
+    name: "Zone 3 at max limit"
+    device_class: heat
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Zone 3 at max limit ") + (x ? "raised" : "cleared"));'
+    lambda: "return !std::isnan(id(z3_temp).state) && id(z3_temp).state >= id(z3_max).state - 1.0f;"
+  - platform: template
+    name: "Heater 1 lamp or dimmer fault"
+    device_class: problem
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Heater 1 lamp or dimmer fault ") + (x ? "raised" : "cleared"));'
+    lambda: "return id(dim_fault)[0] == 1 || id(dim_fault)[0] == 3;"
+  - platform: template
+    name: "Heater 1 can't reach target"
+    device_class: problem
+    lambda: "return id(dim_fault)[0] == 2;"
+  - platform: template
+    name: "Heater 1 has no zone linked"
+    device_class: problem
+    lambda: |-
+      const auto m = id(h1_mode).active_index();
+      const bool active = m.has_value() && *m != 0;
+      return active && !id(link_h1_z1).state && !id(link_h1_z2).state && !id(link_h1_z3).state;
+  - platform: template
+    name: "Heater 2 lamp or dimmer fault"
+    device_class: problem
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Heater 2 lamp or dimmer fault ") + (x ? "raised" : "cleared"));'
+    lambda: "return id(dim_fault)[1] == 1 || id(dim_fault)[1] == 3;"
+  - platform: template
+    name: "Heater 2 can't reach target"
+    device_class: problem
+    lambda: "return id(dim_fault)[1] == 2;"
+  - platform: template
+    name: "Heater 2 has no zone linked"
+    device_class: problem
+    lambda: |-
+      const auto m = id(h2_mode).active_index();
+      const bool active = m.has_value() && *m != 0;
+      return active && !id(link_h2_z1).state && !id(link_h2_z2).state && !id(link_h2_z3).state;
+  - platform: template
+    name: "Heater 3 lamp or dimmer fault"
+    device_class: problem
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Heater 3 lamp or dimmer fault ") + (x ? "raised" : "cleared"));'
+    lambda: "return id(dim_fault)[2] == 1 || id(dim_fault)[2] == 3;"
+  - platform: template
+    name: "Heater 3 can't reach target"
+    device_class: problem
+    lambda: "return id(dim_fault)[2] == 2;"
+  - platform: template
+    name: "Heater 3 has no zone linked"
+    device_class: problem
+    lambda: |-
+      const auto m = id(h3_mode).active_index();
+      const bool active = m.has_value() && *m != 0;
+      return active && !id(link_h3_z1).state && !id(link_h3_z2).state && !id(link_h3_z3).state;
+  - platform: template
+    name: "Heater 4 lamp or dimmer fault"
+    device_class: problem
+    on_state:
+      - lambda: 'id(sched)->log_event(std::string("Heater 4 lamp or dimmer fault ") + (x ? "raised" : "cleared"));'
+    lambda: "return id(dim_fault)[3] == 1 || id(dim_fault)[3] == 3;"
+  - platform: template
+    name: "Heater 4 can't reach target"
+    device_class: problem
+    lambda: "return id(dim_fault)[3] == 2;"
+  - platform: template
+    name: "Heater 4 has no zone linked"
+    device_class: problem
+    lambda: |-
+      const auto m = id(h4_mode).active_index();
+      const bool active = m.has_value() && *m != 0;
+      return active && !id(link_h4_z1).state && !id(link_h4_z2).state && !id(link_h4_z3).state;
+  - platform: template
+    name: "Aux 1 relay"
+    device_class: power
+    lambda: "return id(aux1_relay).state;"
+  - platform: template
+    name: "Aux 2 relay"
+    device_class: power
+    lambda: "return id(aux2_relay).state;"
+  - platform: template
+    name: "Aux 3 relay"
+    device_class: power
+    lambda: "return id(aux3_relay).state;"
+  - platform: template
+    name: "Aux 4 relay"
+    device_class: power
+    lambda: "return id(aux4_relay).state;"
+
+text_sensor:
+  - platform: template
+    name: "Self-test"
+    icon: mdi:clipboard-check-outline
+    update_interval: 10s
+    lambda: |-
+      std::string r;
+      auto add = [&](const char *m) { if (!r.empty()) r += "; "; r += m; };
+      if (id(relay_fault) == 1) add("SCRAM relay stuck closed");
+      if (id(relay_fault) == 2) add("No mains at dimmer with SCRAM on");
+      for (int z = 0; z < 3; z++) if (id(probe_stuck)[z]) { char b[24]; snprintf(b, sizeof(b), "Zone %d probe stuck", z + 1); add(b); }
+      if (id(clock_battery_fault)) add("Clock lost time: check DS3231 battery");
+      if (id(relay_fault) == 3) add("Watcher relay stuck closed");
+      for (int h = 0; h < 4; h++) {
+        const int f = id(dim_fault)[h];
+        if (f != 1 && f != 3) continue;
+        char b[96];
+        snprintf(b, sizeof(b), "Heater %d %s", h + 1, f == 1 ? "gives no heat (lamp blown or unplugged, or dimmer channel dead)" : "dimmer channel stuck on");
+        add(b);
+      }
+      return r.empty() ? std::string("All OK") : r;
+  - platform: template
+    name: "Alarms"
+    icon: mdi:alert-outline
+    update_interval: 10s
+    lambda: 'return id(alarm_text).empty() ? std::string("None") : id(alarm_text);'
+  - platform: template
+    id: scram_reason
+    name: "SCRAM reason"
+    icon: mdi:alert-octagon
+  - platform: version
+    name: "Firmware version"
+
+# -----------------------------------------------------------------------------
+# Modes
+# -----------------------------------------------------------------------------
+select:
+  - platform: template
+    id: buzzer_mode
+    name: "Buzzer"
+    icon: mdi:volume-high
+    entity_category: config
+    options: ["Off (not fitted)", "Jobs only", "Jobs and SCRAM", "Jobs, SCRAM and alarms"]
+    initial_option: "Off (not fitted)"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h1_mode
+    name: "Heater 1 mode"
+    options: ["Off", "Auto", "Manual"]
+    initial_option: "Off"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h1_regulate
+    name: "Heater 1 regulates on"
+    entity_category: config
+    options: ["Average of linked zones", "Coolest linked zone", "Hottest linked zone"]
+    initial_option: "Hottest linked zone"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h2_mode
+    name: "Heater 2 mode"
+    options: ["Off", "Auto", "Manual"]
+    initial_option: "Off"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h2_regulate
+    name: "Heater 2 regulates on"
+    entity_category: config
+    options: ["Average of linked zones", "Coolest linked zone", "Hottest linked zone"]
+    initial_option: "Hottest linked zone"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h3_mode
+    name: "Heater 3 mode"
+    options: ["Off", "Auto", "Manual"]
+    initial_option: "Off"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h3_regulate
+    name: "Heater 3 regulates on"
+    entity_category: config
+    options: ["Average of linked zones", "Coolest linked zone", "Hottest linked zone"]
+    initial_option: "Hottest linked zone"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h4_mode
+    name: "Heater 4 mode"
+    options: ["Off", "Auto", "Manual"]
+    initial_option: "Off"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h4_regulate
+    name: "Heater 4 regulates on"
+    entity_category: config
+    options: ["Average of linked zones", "Coolest linked zone", "Hottest linked zone"]
+    initial_option: "Hottest linked zone"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: aux1_mode
+    name: "Aux 1 mode"
+    options: ["Off", "On", "Jobs"]
+    initial_option: "Jobs"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: aux2_mode
+    name: "Aux 2 mode"
+    options: ["Off", "On", "Jobs"]
+    initial_option: "Jobs"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: aux3_mode
+    name: "Aux 3 mode"
+    options: ["Off", "On", "Jobs"]
+    initial_option: "Jobs"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: aux4_mode
+    name: "Aux 4 mode"
+    options: ["Off", "On", "Jobs"]
+    initial_option: "Jobs"
+    optimistic: true
+    restore_value: true
+
+# -----------------------------------------------------------------------------
+# Settings (stored on the device, restored after power loss)
+# -----------------------------------------------------------------------------
+number:
+  - platform: template
+    id: buzzer_volume
+    name: "Buzzer volume"
+    entity_category: config
+    unit_of_measurement: "%"
+    min_value: 10
+    max_value: 100
+    step: 10
+    initial_value: 100
+    optimistic: true
+    restore_value: true
+    on_value:
+      - lambda: 'id(buzzer).set_gain(x / 100.0f);'
+  - platform: template
+    id: z1_min
+    name: "Zone 1 min temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 5
+    max_value: 50
+    step: 0.5
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z1_max
+    name: "Zone 1 max temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 20
+    max_value: 55
+    step: 0.5
+    initial_value: 45
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z2_min
+    name: "Zone 2 min temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 5
+    max_value: 50
+    step: 0.5
+    initial_value: 20
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z2_max
+    name: "Zone 2 max temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 20
+    max_value: 55
+    step: 0.5
+    initial_value: 40
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z3_min
+    name: "Zone 3 min temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 5
+    max_value: 50
+    step: 0.5
+    initial_value: 18
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z3_max
+    name: "Zone 3 max temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 20
+    max_value: 55
+    step: 0.5
+    initial_value: 36
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: scram_margin
+    name: "SCRAM margin above zone max"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 2
+    max_value: 20
+    step: 0.5
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h1_manual
+    name: "Heater 1 manual output"
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h2_manual
+    name: "Heater 2 manual output"
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h3_manual
+    name: "Heater 3 manual output"
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h4_manual
+    name: "Heater 4 manual output"
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h1_kp
+    name: "Heater 1 PID Kp"
+    entity_category: config
+    min_value: 0
+    max_value: 2
+    step: 0.0001
+    initial_value: 0.07
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h1_ki
+    name: "Heater 1 PID Ki"
+    entity_category: config
+    min_value: 0
+    max_value: 0.05
+    step: 1e-06
+    initial_value: 0.0001
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h1_kd
+    name: "Heater 1 PID Kd"
+    entity_category: config
+    min_value: 0
+    max_value: 50
+    step: 0.01
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h2_kp
+    name: "Heater 2 PID Kp"
+    entity_category: config
+    min_value: 0
+    max_value: 2
+    step: 0.0001
+    initial_value: 0.07
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h2_ki
+    name: "Heater 2 PID Ki"
+    entity_category: config
+    min_value: 0
+    max_value: 0.05
+    step: 1e-06
+    initial_value: 0.0001
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h2_kd
+    name: "Heater 2 PID Kd"
+    entity_category: config
+    min_value: 0
+    max_value: 50
+    step: 0.01
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h3_kp
+    name: "Heater 3 PID Kp"
+    entity_category: config
+    min_value: 0
+    max_value: 2
+    step: 0.0001
+    initial_value: 0.07
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h3_ki
+    name: "Heater 3 PID Ki"
+    entity_category: config
+    min_value: 0
+    max_value: 0.05
+    step: 1e-06
+    initial_value: 0.0001
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h3_kd
+    name: "Heater 3 PID Kd"
+    entity_category: config
+    min_value: 0
+    max_value: 50
+    step: 0.01
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h4_kp
+    name: "Heater 4 PID Kp"
+    entity_category: config
+    min_value: 0
+    max_value: 2
+    step: 0.0001
+    initial_value: 0.07
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h4_ki
+    name: "Heater 4 PID Ki"
+    entity_category: config
+    min_value: 0
+    max_value: 0.05
+    step: 1e-06
+    initial_value: 0.0001
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h4_kd
+    name: "Heater 4 PID Kd"
+    entity_category: config
+    min_value: 0
+    max_value: 50
+    step: 0.01
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+
+# Jobs: one line of text each (see README "Jobs"). Editable on the /schedule page or from HA.
+text:
+  - platform: template
+    id: job1_def
+    name: "Job 1"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+    initial_value: "name=Lights;run=window;from=08:00;to=20:00;do=aux1"
+  - platform: template
+    id: job2_def
+    name: "Job 2"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+  - platform: template
+    id: job3_def
+    name: "Job 3"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+  - platform: template
+    id: job4_def
+    name: "Job 4"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+  - platform: template
+    id: job5_def
+    name: "Job 5"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+  - platform: template
+    id: job6_def
+    name: "Job 6"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+  - platform: template
+    id: job7_def
+    name: "Job 7"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+  - platform: template
+    id: job8_def
+    name: "Job 8"
+    icon: mdi:script-text-outline
+    entity_category: config
+    mode: text
+    optimistic: true
+    restore_value: true
+    max_length: 255
+
+# -----------------------------------------------------------------------------
+# Schedule engine, 24 h history and self-hosted UI at /schedule
+# Schedule text: HH:MM=temp/style/ramp;...  styles: step, linear, smooth,
+# ease-in, ease-out. Each point = at TIME start moving to TEMP over RAMP min.
+# -----------------------------------------------------------------------------
+reptile_schedule:
+  id: sched
+  time_id: rtc_time
+  update_interval: 60s
+  zones:
+    - name: "Zone 1"
+      temperature: z1_temp
+      target: z1_target_sensor
+      humidity: z1_humidity
+      min: z1_min
+      max: z1_max
+      default_schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"
+      schedule_text:
+        name: "Zone 1 schedule"
+    - name: "Zone 2"
+      temperature: z2_temp
+      target: z2_target_sensor
+      humidity: z2_humidity
+      min: z2_min
+      max: z2_max
+      default_schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"
+      schedule_text:
+        name: "Zone 2 schedule"
+    - name: "Zone 3"
+      temperature: z3_temp
+      target: z3_target_sensor
+      humidity: z3_humidity
+      min: z3_min
+      max: z3_max
+      default_schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"
+      schedule_text:
+        name: "Zone 3 schedule"
+  heaters:
+    - name: "Heater 1"
+      output: h1_output
+    - name: "Heater 2"
+      output: h2_output
+    - name: "Heater 3"
+      output: h3_output
+    - name: "Heater 4"
+      output: h4_output
+  relays:
+    - name: "SCRAM"
+      switch: scram_relay
+    - name: "Aux 1"
+      switch: aux1_relay
+    - name: "Aux 2"
+      switch: aux2_relay
+    - name: "Aux 3"
+      switch: aux3_relay
+    - name: "Aux 4"
+      switch: aux4_relay
+  jobs:
+    - definition: job1_def
+      enabled: job1_en
+      running:
+        name: "Job 1 running"
+      status:
+        name: "Job 1 status"
+    - definition: job2_def
+      enabled: job2_en
+      running:
+        name: "Job 2 running"
+      status:
+        name: "Job 2 status"
+    - definition: job3_def
+      enabled: job3_en
+      running:
+        name: "Job 3 running"
+      status:
+        name: "Job 3 status"
+    - definition: job4_def
+      enabled: job4_en
+      running:
+        name: "Job 4 running"
+      status:
+        name: "Job 4 status"
+    - definition: job5_def
+      enabled: job5_en
+      running:
+        name: "Job 5 running"
+      status:
+        name: "Job 5 status"
+    - definition: job6_def
+      enabled: job6_en
+      running:
+        name: "Job 6 running"
+      status:
+        name: "Job 6 status"
+    - definition: job7_def
+      enabled: job7_en
+      running:
+        name: "Job 7 running"
+      status:
+        name: "Job 7 status"
+    - definition: job8_def
+      enabled: job8_en
+      running:
+        name: "Job 8 running"
+      status:
+        name: "Job 8 status"
+  # Mains at the dimmer: its zero-cross pulses, counted in hardware on the same pin as the
+  # dimmer (~100 Hz with the SCRAM relay closed, 0 open). Used by the relay self-tests.
+  zero_cross_pin: ${pin_zero_cross}
+  zero_cross_rate:
+    name: "Dimmer mains (zero-cross)"
+  # Onboard microSD slot (LOLIN S3 PRO). Detected automatically: logs go to
+  # the card whenever one is inserted; control never depends on it.
+  sd_card:
+    cs_pin: 46
+    clk_pin: 12
+    mosi_pin: 11
+    miso_pin: 13
+    present:
+      name: "SD card present"
+    free_space:
+      name: "SD card free space"
+
+
+button:
+  - platform: template
+    name: "Silence buzzer"
+    icon: mdi:volume-off
+    on_press:
+      - lambda: |-
+          id(buzz_silenced) = id(scram_latched) ? std::string("SCRAM; ") + id(alarm_text) : id(alarm_text);
+          id(buzz_next) = 0;
+          id(buzzer).stop();
+          id(sched)->log_event("Buzzer silenced");
+  - platform: template
+    name: "Test buzzer"
+    icon: mdi:bullhorn-outline
+    entity_category: config
+    on_press:
+      - lambda: 'id(buzzer).play(esphome::reptile_jobs::buzzer_tune("chime"));' 
+  - platform: template
+    name: "SCRAM reset"
+    icon: mdi:restart-alert
+    on_press:
+      - lambda: |-
+          id(scram_latched) = false;
+          id(scram_reason).publish_state("Reset by user");
+          ESP_LOGW("scram", "SCRAM latch cleared by user");
+          id(sched)->log_event("SCRAM reset by user");
+          id(buzzer).stop();
+  - platform: template
+    name: "SCRAM test (trip now)"
+    icon: mdi:alert-octagon
+    on_press:
+      - script.execute:
+          id: scram_trip
+          reason: "Manual test trip"
+  - platform: template
+    name: "Run self-test"
+    icon: mdi:clipboard-check-outline
+    entity_category: diagnostic
+    on_press:
+      # SCRAM relay proof test, then the watcher's relay if one is fitted
+      - lambda: "id(relay_test_request) = true;"
+  - platform: restart
+    name: "Restart"
+
+  - platform: template
+    name: "Job 1 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(0);"
+  - platform: template
+    name: "Job 2 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(1);"
+  - platform: template
+    name: "Job 3 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(2);"
+  - platform: template
+    name: "Job 4 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(3);"
+  - platform: template
+    name: "Job 5 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(4);"
+  - platform: template
+    name: "Job 6 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(5);"
+  - platform: template
+    name: "Job 7 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(6);"
+  - platform: template
+    name: "Job 8 run now"
+    icon: mdi:play
+    on_press:
+      - lambda: "id(sched)->job_run_now(7);"
+  - platform: template
+    name: "Heater 1 retune now"
+    icon: mdi:tune-variant
+    entity_category: config
+    on_press:
+      - lambda: |-
+          // Queued: the self-tune interval starts it as soon as the heater is in Auto with power
+          // and a live probe (it doesn't wait for a flat schedule).
+          id(tune_request)[0] = true;
+          id(sched)->log_event("Heater 1 retune requested");
+  - platform: template
+    name: "Heater 2 retune now"
+    icon: mdi:tune-variant
+    entity_category: config
+    on_press:
+      - lambda: |-
+          // Queued: the self-tune interval starts it as soon as the heater is in Auto with power
+          // and a live probe (it doesn't wait for a flat schedule).
+          id(tune_request)[1] = true;
+          id(sched)->log_event("Heater 2 retune requested");
+  - platform: template
+    name: "Heater 3 retune now"
+    icon: mdi:tune-variant
+    entity_category: config
+    on_press:
+      - lambda: |-
+          // Queued: the self-tune interval starts it as soon as the heater is in Auto with power
+          // and a live probe (it doesn't wait for a flat schedule).
+          id(tune_request)[2] = true;
+          id(sched)->log_event("Heater 3 retune requested");
+  - platform: template
+    name: "Heater 4 retune now"
+    icon: mdi:tune-variant
+    entity_category: config
+    on_press:
+      - lambda: |-
+          // Queued: the self-tune interval starts it as soon as the heater is in Auto with power
+          // and a live probe (it doesn't wait for a flat schedule).
+          id(tune_request)[3] = true;
+          id(sched)->log_event("Heater 4 retune requested");
+
+
+# -----------------------------------------------------------------------------
+# SCRAM: cuts both heater feeds, latches until manual reset.
+# -----------------------------------------------------------------------------
+script:
+  - id: scram_trip
+    mode: queued
+    parameters:
+      reason: string
+    then:
+      - lambda: |-
+          // Outputs to zero first, then open the relays.
+          id(dim1).set_level(0); id(dim2).set_level(0);
+          id(dim3).set_level(0); id(dim4).set_level(0);
+          for (auto &l : id(applied_level)) l = 0.0f;
+          id(scram_relay).turn_off();
+          const bool first = !id(scram_latched);
+          id(scram_closed) = false;
+          id(scram_latched) = true;
+          if (first) {
+            id(scram_reason).publish_state(reason);
+            ESP_LOGE("scram", "SCRAM TRIP: %s", reason.c_str());
+            id(sched)->log_event("SCRAM TRIP: " + reason);
+          }
+
+# -----------------------------------------------------------------------------
+# Control loops
+# -----------------------------------------------------------------------------
+interval:
+  # --- PID self-tuning: start automatically, capture the result, store PI gains ---
+  - interval: 10s
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          pid::PIDClimate *pids[4] = {id(h1_pid), id(h2_pid), id(h3_pid), id(h4_pid)};
+          number::Number *nkp[4] = {id(h1_kp), id(h2_kp), id(h3_kp), id(h4_kp)};
+          number::Number *nki[4] = {id(h1_ki), id(h2_ki), id(h3_ki), id(h4_ki)};
+          number::Number *nkd[4] = {id(h1_kd), id(h2_kd), id(h3_kd), id(h4_kd)};
+          select::Select *hmode[4] = {id(h1_mode), id(h2_mode), id(h3_mode), id(h4_mode)};
+          sensor::Sensor *ctrl[4] = {id(h1_ctrl_temp), id(h2_ctrl_temp), id(h3_ctrl_temp), id(h4_ctrl_temp)};
+          switch_::Switch *link[4][3] = {
+            {id(link_h1_z1), id(link_h1_z2), id(link_h1_z3)},
+            {id(link_h2_z1), id(link_h2_z2), id(link_h2_z3)},
+            {id(link_h3_z1), id(link_h3_z2), id(link_h3_z3)},
+            {id(link_h4_z1), id(link_h4_z2), id(link_h4_z3)}};
+          auto links_of = [&](int h) {
+            uint8_t m = 0;
+            for (int z = 0; z < 3; z++) if (link[h][z]->state) m |= 1 << z;
+            return m;
+          };
+          auto is_auto = [&](int h) { const auto m = hmode[h]->active_index(); return m.has_value() && *m == 1; };
+          // Other Auto heaters sharing at least one zone with heater h
+          auto peers_of = [&](int h) {
+            uint8_t p = 0;
+            for (int k = 0; k < 4; k++)
+              if (k != h && is_auto(k) && (links_of(k) & links_of(h))) p |= 1 << k;
+            return p;
+          };
+
+          // 1. Finished tests. ESPHome applies Ziegler-Nichols PID gains to the PID when its
+          //    relay test completes, so they differ from what we last wrote. Convert them to the
+          //    Ziegler-Nichols PI rule (Ku = kp/0.6, Pu = 1.2 Ku/ki; kp = 0.45 Ku,
+          //    ki = 0.54 Ku/Pu, no derivative) and store them as this heater's own gains (as if
+          //    it heated alone; sharing is scaled for in the regulation loop).
+          bool any_running = false;
+          for (int h = 0; h < 4; h++) {
+            if (!id(autotune_active)[h]) continue;
+            if (fabsf(pids[h]->get_kp() - id(applied_kp)[h]) < 1e-7f &&
+                fabsf(pids[h]->get_ki() - id(applied_ki)[h]) < 1e-9f) {
+              any_running = true;
+              continue;
+            }
+            const float kp = 0.75f * pids[h]->get_kp();
+            const float ki = 0.45f * pids[h]->get_ki();
+            nkp[h]->make_call().set_value(kp).perform();
+            nki[h]->make_call().set_value(ki).perform();
+            nkd[h]->make_call().set_value(0.0f).perform();
+            id(applied_kp)[h] = -1;   // regulation loop writes the (scaled) gains next cycle
+            id(applied_ki)[h] = -1;
+            id(autotune_active)[h] = false;
+            id(tuned_links)[h] = links_of(h);
+            id(tuned_peers)[h] = id(tune_peers_start)[h];
+            id(tuned_hold)[h] = id(tune_start_power)[h];
+            id(tuned_target)[h] = pids[h]->target_temperature;
+            id(tuned_day)[h] = (uint32_t) std::max(0L, id(sched)->utc_day());
+            for (int k = 0; k < 4; k++) id(freeze_level)[k] = -1;
+            id(tuning_heater) = -1;
+            char b[112];
+            snprintf(b, sizeof(b), "Heater %d self-tune done after %.1f h: kp %.4f, ki %.6f", h + 1,
+                     (now - id(autotune_start_ms)[h]) / 3600000.0f, kp, ki);
+            id(sched)->log_event(b);
+          }
+          // Heaters held for a test are released if the tuned heater leaves Auto or the test
+          // runs past 12 h (they then regulate normally; the measurement may be less exact).
+          const int th = id(tuning_heater);
+          if (th >= 0 && (!is_auto(th) || now - id(autotune_start_ms)[th] > 12UL * 3600UL * 1000UL)) {
+            bool any = false;
+            for (int k = 0; k < 4; k++) { any |= id(freeze_level)[k] >= 0; id(freeze_level)[k] = -1; }
+            if (any) id(sched)->log_event("Self-tune: heaters sharing its zones released");
+          }
+
+          // 2. Start a test when a heater needs one:
+          //    - you pressed "retune now";
+          //    - never tuned, or its zone links changed;
+          //    - conditions changed: with the same heaters sharing its zones and at the same
+          //      target (+-1 C), it now needs clearly different power to hold it than when tuned
+          //      (season, room, lamp swapped);
+          //    - 60 days since the last tune (backstop).
+          //    Automatic starts wait until it has held its target for 20 min with its schedule
+          //    flat for 4 h ahead. One heater at a time; Auto heaters sharing its zones hold
+          //    their output during the test so it measures this heater alone.
+          if (any_running || !id(scram_closed)) {
+            for (int h = 0; h < 4; h++) id(tune_hold_since)[h] = 0;
+            return;
+          }
+          for (int h = 0; h < 4; h++) {
+            const uint8_t links = links_of(h);
+            const float t = ctrl[h]->state, g = id(ctrl_target)[h];
+            const bool live = is_auto(h) && links != 0 && !id(min_boost)[h] && !std::isnan(t) && !std::isnan(g);
+            if (id(tune_request)[h] && !is_auto(h)) {
+              id(tune_request)[h] = false;
+              id(sched)->log_event("Retune request dropped: heater not in Auto");
+            }
+            const bool holding = live && fabsf(t - g) < 0.5f;
+            if (!holding) { id(tune_hold_since)[h] = 0; id(hold_power)[h] = -1; }
+            else {
+              // Smoothed lamp power needed to hold the target (time constant ~3 min).
+              id(hold_power)[h] = id(hold_power)[h] < 0 ? id(pid_demand)[h]
+                                                        : 0.95f * id(hold_power)[h] + 0.05f * id(pid_demand)[h];
+              if (id(tune_hold_since)[h] == 0) id(tune_hold_since)[h] = now;
+            }
+            if (id(applied_kp)[h] < 0) continue;   // gains not written yet (just booted / just tuned)
+            const char *why = nullptr;
+            if (id(tune_request)[h] && live) {
+              why = "requested";
+            } else {
+              if (!id(auto_tune).state || !id(sched)->time_valid() || !holding) continue;
+              if (now - id(tune_hold_since)[h] < 20UL * 60UL * 1000UL) continue;
+              const long day = id(sched)->utc_day();
+              if (links != id(tuned_links)[h]) why = id(tuned_links)[h] == 0xFF ? "first tune" : "zone links changed";
+              else if (id(tuned_day)[h] == 0 || day - (long) id(tuned_day)[h] >= 60) why = "60 days since last tune";
+              else if (peers_of(h) == id(tuned_peers)[h] && fabsf(g - id(tuned_target)[h]) < 1.0f &&
+                       fabsf(id(hold_power)[h] - id(tuned_hold)[h]) > 0.15f)
+                why = "holding power changed";
+              if (why == nullptr) continue;
+              bool flat = true;
+              const float m0 = id(sched)->minute_of_day();
+              for (int z = 0; z < 3 && flat; z++) {
+                if (!(links & (1 << z))) continue;
+                const float g0 = id(sched)->scheduled_target(z, m0);
+                for (int k = 10; k <= 240; k += 10)
+                  if (fabsf(id(sched)->scheduled_target(z, m0 + k) - g0) > 0.05f) { flat = false; break; }
+              }
+              if (!flat) continue;
+            }
+            // Relay test centred on the power holding the target now, so heating and cooling
+            // half-cycles match and the zone swings evenly either side: in winter, say 46-100 %
+            // around a 73 % hold, never 0-100 %. The target is held while the test runs.
+            const float hp = id(hold_power)[h] >= 0 ? id(hold_power)[h] : id(pid_demand)[h];
+            const float w = std::max(0.1f, std::min(hp, 1.0f - hp));
+            const float pos = std::min(1.0f, hp + w), neg = std::max(0.0f, hp - w);
+            const uint8_t peers = peers_of(h);
+            for (int k = 0; k < 4; k++)
+              if (peers & (1 << k)) id(freeze_level)[k] = id(pid_demand)[k];
+            pids[h]->start_autotune(0.25f, pos, neg);
+            id(autotune_active)[h] = true;
+            id(tuning_heater) = h;
+            id(tune_request)[h] = false;
+            id(autotune_start_ms)[h] = now;
+            id(tune_start_power)[h] = hp;
+            id(tune_peers_start)[h] = peers;
+            id(tune_hold_since)[h] = 0;
+            char b[144];
+            snprintf(b, sizeof(b), "Heater %d self-tune started (%s) at %.1f C: relay %.0f-%.0f %% power%s", h + 1,
+                     why, pids[h]->target_temperature, neg * 100.0f, pos * 100.0f,
+                     peers ? ", heaters sharing its zones held" : "");
+            id(sched)->log_event(b);
+            break;
+          }
+  # --- Zone targets from the schedule engine, clamped inside min..max-1 ---
+  - interval: 30s
+    then:
+      - lambda: |-
+          id(time_valid) = id(sched)->time_valid();
+          number::Number *zmin[3] = {id(z1_min), id(z2_min), id(z3_min)};
+          number::Number *zmax[3] = {id(z1_max), id(z2_max), id(z3_max)};
+          for (int z = 0; z < 3; z++) {
+            // No valid clock -> coolest scheduled value (handled by the engine).
+            float target = id(sched)->current_target(z);
+            if (std::isnan(target)) { id(zone_target)[z] = NAN; continue; }
+            target = std::max(target, zmin[z]->state);
+            target = std::min(target, zmax[z]->state - 1.0f);  // stay clear of the max throttle band
+            id(zone_target)[z] = roundf(target * 10.0f) / 10.0f;
+          }
+
+  # --- Regulation: build each heater's regulated temperature and target ---
+  - interval: 2s
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          sensor::Sensor *ztemp[3] = {id(z1_temp), id(z2_temp), id(z3_temp)};
+          number::Number *zmin[3] = {id(z1_min), id(z2_min), id(z3_min)};
+          number::Number *zmax[3] = {id(z1_max), id(z2_max), id(z3_max)};
+          select::Select *hmode[4] = {id(h1_mode), id(h2_mode), id(h3_mode), id(h4_mode)};
+          switch_::Switch *link[4][3] = {
+            {id(link_h1_z1), id(link_h1_z2), id(link_h1_z3)},
+            {id(link_h2_z1), id(link_h2_z2), id(link_h2_z3)},
+            {id(link_h3_z1), id(link_h3_z2), id(link_h3_z3)},
+            {id(link_h4_z1), id(link_h4_z2), id(link_h4_z3)}};
+          auto fresh = [&](int z) {   // reporting in the last 30 s, and not stuck
+            return !id(probe_stuck)[z] && id(probe_last_ok)[z] != 0 && (now - id(probe_last_ok)[z]) < 30000;
+          };
+          auto mode_of = [&](int h) {   // 0 Off, 1 Auto, 2 Manual
+            const auto m = hmode[h]->active_index();
+            return m.has_value() ? (int) *m : 0;
+          };
+          sensor::Sensor *ctrl[4] = {id(h1_ctrl_temp), id(h2_ctrl_temp), id(h3_ctrl_temp), id(h4_ctrl_temp)};
+          select::Select *agg[4] = {id(h1_regulate), id(h2_regulate), id(h3_regulate), id(h4_regulate)};
+          pid::PIDClimate *pids[4] = {id(h1_pid), id(h2_pid), id(h3_pid), id(h4_pid)};
+          number::Number *nkp[4] = {id(h1_kp), id(h2_kp), id(h3_kp), id(h4_kp)};
+          number::Number *nki[4] = {id(h1_ki), id(h2_ki), id(h3_ki), id(h4_ki)};
+          number::Number *nkd[4] = {id(h1_kd), id(h2_kd), id(h3_kd), id(h4_kd)};
+          // Heaters on the same zone add their effort. Each heater's stored gains describe it
+          // heating alone, so divide them by the number of Auto heaters on its busiest zone.
+          // Without this, two self-tuned heaters on one zone oscillated in simulation.
+          int zone_heaters[3] = {0, 0, 0};
+          for (int h = 0; h < 4; h++)
+            if (mode_of(h) == 1)
+              for (int z = 0; z < 3; z++) if (link[h][z]->state) zone_heaters[z]++;
+
+          for (int h = 0; h < 4; h++) {
+            if (!id(autotune_active)[h] && !std::isnan(nkp[h]->state) && !std::isnan(nki[h]->state)) {
+              int share = 1;
+              for (int z = 0; z < 3; z++) if (link[h][z]->state) share = std::max(share, zone_heaters[z]);
+              const float kp = nkp[h]->state / share, ki = nki[h]->state / share;
+              const float kd = std::isnan(nkd[h]->state) ? 0.0f : nkd[h]->state / share;
+              if (kp != id(applied_kp)[h] || ki != id(applied_ki)[h] || fabsf(pids[h]->get_kp() - kp) > 1e-7f) {
+                pids[h]->set_kp(kp);
+                pids[h]->set_ki(ki);
+                pids[h]->set_kd(kd);
+                id(applied_kp)[h] = kp;
+                id(applied_ki)[h] = ki;
+              }
+            }
+            // Linked zones with a live reading and a valid target
+            float sum_t = 0, sum_g = 0; int n = 0;
+            float cool_t = NAN, cool_g = NAN, hot_t = NAN, hot_g = NAN;
+            for (int z = 0; z < 3; z++) {
+              if (!link[h][z]->state || !fresh(z)) continue;
+              const float tz = ztemp[z]->state, gz = id(zone_target)[z];
+              if (std::isnan(tz) || std::isnan(gz)) continue;
+              sum_t += tz; sum_g += gz; n++;
+              if (std::isnan(cool_t) || tz < cool_t) { cool_t = tz; cool_g = gz; }
+              if (std::isnan(hot_t) || tz > hot_t) { hot_t = tz; hot_g = gz; }
+            }
+            float rt = NAN, rg = NAN;
+            if (n > 0) {
+              const auto a = agg[h]->active_index();
+              const int mode = a.has_value() ? (int) *a : 2;  // 0 avg, 1 coolest, 2 hottest
+              if (mode == 0) { rt = sum_t / n; rg = sum_g / n; }
+              else if (mode == 1) { rt = cool_t; rg = cool_g; }
+              else { rt = hot_t; rg = hot_g; }
+            }
+            id(ctrl_target)[h] = rg;
+
+            // Target is held steady while an autotune runs.
+            if (mode_of(h) == 1 && !std::isnan(rg) && !id(autotune_active)[h] &&
+                (std::isnan(pids[h]->target_temperature) || fabsf(pids[h]->target_temperature - rg) >= 0.05f)) {
+              auto call = pids[h]->make_call();
+              call.set_target_temperature(rg);
+              call.set_mode(climate::CLIMATE_MODE_HEAT);
+              call.perform();
+            }
+            // Anti-windup by integrator tracking: while something overrides the PID (min boost,
+            // max throttle, SCRAM or probe gates), set its integral so its output equals the
+            // power the lamp is actually getting. When the override ends, it carries on from
+            // there with no jump in either direction, and no wind-up while it was overridden.
+            if (mode_of(h) != 1) {
+              pids[h]->reset_integral_term();
+            } else if (!id(autotune_active)[h] && id(relay_test_phase) == 0 && id(chk_phase)[h] != 2 && id(override_level)[h] >= 0.0f) {
+              const float e = (std::isnan(rt) || std::isnan(rg)) ? 0.0f : rg - rt;
+              pids[h]->set_starting_integral_term(
+                  std::clamp(id(override_level)[h] - pids[h]->get_kp() * e, 0.0f, 1.0f));
+            }
+            // Publishing the regulated temperature runs the PID.
+            ctrl[h]->publish_state(rt);
+          }
+
+  # --- Output stage: mode, min boost, max throttle, probe and SCRAM gating ---
+  - interval: 500ms
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          sensor::Sensor *ztemp[3] = {id(z1_temp), id(z2_temp), id(z3_temp)};
+          number::Number *zmin[3] = {id(z1_min), id(z2_min), id(z3_min)};
+          number::Number *zmax[3] = {id(z1_max), id(z2_max), id(z3_max)};
+          select::Select *hmode[4] = {id(h1_mode), id(h2_mode), id(h3_mode), id(h4_mode)};
+          switch_::Switch *link[4][3] = {
+            {id(link_h1_z1), id(link_h1_z2), id(link_h1_z3)},
+            {id(link_h2_z1), id(link_h2_z2), id(link_h2_z3)},
+            {id(link_h3_z1), id(link_h3_z2), id(link_h3_z3)},
+            {id(link_h4_z1), id(link_h4_z2), id(link_h4_z3)}};
+          auto fresh = [&](int z) {   // reporting in the last 30 s, and not stuck
+            return !id(probe_stuck)[z] && id(probe_last_ok)[z] != 0 && (now - id(probe_last_ok)[z]) < 30000;
+          };
+          auto mode_of = [&](int h) {   // 0 Off, 1 Auto, 2 Manual
+            const auto m = hmode[h]->active_index();
+            return m.has_value() ? (int) *m : 0;
+          };
+          number::Number *manual[4] = {id(h1_manual), id(h2_manual), id(h3_manual), id(h4_manual)};
+          output::FloatOutput *dims[4] = {id(dim1), id(dim2), id(dim3), id(dim4)};
+          // Heaters only run with SCRAM closed and 2 s of relay contact settle time.
+          const bool power_ok = id(scram_closed) && id(relay_test_phase) == 0 && (now - id(scram_close_ms) > 2000);
+
+          for (int h = 0; h < 4; h++) {
+            const int mode = mode_of(h);
+            int linked = 0; bool all_fresh = true;
+            bool any_below_min = false, all_above_min_hyst = true;
+            float limit = 1.0f;
+            for (int z = 0; z < 3; z++) {
+              if (!link[h][z]->state) continue;
+              linked++;
+              if (!fresh(z)) { all_fresh = false; continue; }
+              const float tz = ztemp[z]->state;
+              if (std::isnan(tz)) { all_fresh = false; continue; }
+              // Max throttle: full output allowed up to max - 1 C, zero at max.
+              const float f = std::clamp(zmax[z]->state - tz, 0.0f, 1.0f);
+              limit = std::min(limit, f);
+              if (tz < zmin[z]->state) any_below_min = true;
+              if (tz < zmin[z]->state + 0.5f) all_above_min_hyst = false;
+            }
+
+            // Min boost with 0.5 C hysteresis (Auto only)
+            if (mode == 1 && any_below_min) id(min_boost)[h] = true;
+            if (mode != 1 || all_above_min_hyst) id(min_boost)[h] = false;
+
+            float level = 0.0f;
+            // No linked live probe = no heat in any mode: nothing could catch an overheat.
+            if (power_ok && linked > 0 && all_fresh) {
+              if (mode == 1)
+                level = id(min_boost)[h] ? 1.0f
+                        : (id(freeze_level)[h] >= 0.0f ? id(freeze_level)[h]   // held while a zone-sharing heater self-tunes
+                                                       : id(pid_demand)[h]);
+              else if (mode == 2) level = manual[h]->state / 100.0f;
+              level *= limit;   // max limit always wins
+              // Lamp check: switched off for 5 minutes to see whether its zone cools.
+              if (id(chk_phase)[h] == 2) level = 0.0f;
+            }
+            if (std::isnan(level) || level < 0.0f) level = 0.0f;
+            if (level > 1.0f) level = 1.0f;
+            // For tracking anti-windup: the power the PID is being overridden to, or -1 if the
+            // PID is in charge. (The soft-start ramp below doesn't count as an override.)
+            id(override_level)[h] = (mode == 1 && fabsf(level - id(pid_demand)[h]) > 0.01f) ? level : -1.0f;
+            // Soft start: rise at most 25 %/s (0 to full in 4 s) so cold filaments warm
+            // up gradually: no inrush through the TRIACs or SCRAM contacts. Falls are instant.
+            if (level > id(applied_level)[h] + 0.125f) level = id(applied_level)[h] + 0.125f;
+            id(applied_level)[h] = level;
+            // Everything upstream works in lamp POWER (0..1). A phase-angle dimmer's power is
+            // not proportional to its setting: for a resistive lamp P = L - sin(2 pi L) / (2 pi),
+            // so the same step changes power ~3x more at 50 % than at 20 %. Invert that curve so
+            // the controller sees the same response at any operating point (summer or winter).
+            float lo = 0.0f, hi = 1.0f;
+            if (level <= 0.0f) hi = 0.0f;
+            else if (level >= 1.0f) lo = 1.0f;
+            else for (int k = 0; k < 18; k++) {
+              const float mid = 0.5f * (lo + hi);
+              if (mid - sinf(6.2831853f * mid) / 6.2831853f < level) lo = mid; else hi = mid;
+            }
+            dims[h]->set_level(0.5f * (lo + hi));
+          }
+
+  # --- Safety supervisor ---
+  - interval: 1s
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          sensor::Sensor *ztemp[3] = {id(z1_temp), id(z2_temp), id(z3_temp)};
+          number::Number *zmin[3] = {id(z1_min), id(z2_min), id(z3_min)};
+          number::Number *zmax[3] = {id(z1_max), id(z2_max), id(z3_max)};
+          select::Select *hmode[4] = {id(h1_mode), id(h2_mode), id(h3_mode), id(h4_mode)};
+          switch_::Switch *link[4][3] = {
+            {id(link_h1_z1), id(link_h1_z2), id(link_h1_z3)},
+            {id(link_h2_z1), id(link_h2_z2), id(link_h2_z3)},
+            {id(link_h3_z1), id(link_h3_z2), id(link_h3_z3)},
+            {id(link_h4_z1), id(link_h4_z2), id(link_h4_z3)}};
+          auto fresh = [&](int z) {   // reporting in the last 30 s, and not stuck
+            return !id(probe_stuck)[z] && id(probe_last_ok)[z] != 0 && (now - id(probe_last_ok)[z]) < 30000;
+          };
+          auto mode_of = [&](int h) {   // 0 Off, 1 Auto, 2 Manual
+            const auto m = hmode[h]->active_index();
+            return m.has_value() ? (int) *m : 0;
+          };
+          char buf[192];
+          bool any_active = false;
+          for (int h = 0; h < 4; h++) if (mode_of(h) != 0) any_active = true;
+
+          for (int z = 0; z < 3; z++) {
+            const float tz = ztemp[z]->state;
+            bool linked_active = false, all_linked_off = true; int n_linked = 0;
+            for (int h = 0; h < 4; h++) {
+              if (!link[h][z]->state) continue;
+              n_linked++;
+              if (mode_of(h) != 0) linked_active = true;
+              if (id(applied_level)[h] > 0.0f) all_linked_off = false;
+            }
+
+            // 1. Absolute over-temperature: always armed. The trip point never goes above
+            //    58 C, inside the XY-MD0x probes' rated range (-40..+60 C), whatever the
+            //    max and margin settings add up to.
+            const float trip_at = std::min(zmax[z]->state + id(scram_margin).state, 58.0f);
+            if (fresh(z) && !std::isnan(tz) && tz >= trip_at) {
+              snprintf(buf, sizeof(buf), "Zone %d over-temperature (%.1f C)", z + 1, tz);
+              id(scram_trip)->execute(std::string(buf));
+              continue;
+            }
+
+            // 2. Probe lost for 5 min on a zone that an active heater is linked to.
+            if (linked_active && !fresh(z)) {
+              if (id(probe_fault_since)[z] == 0) id(probe_fault_since)[z] = now;
+              else if (now - id(probe_fault_since)[z] > 5UL * 60UL * 1000UL) {
+                snprintf(buf, sizeof(buf), "Zone %d probe lost for 5 minutes", z + 1);
+                id(scram_trip)->execute(std::string(buf));
+              }
+            } else {
+              id(probe_fault_since)[z] = 0;
+            }
+
+            // 3. Runaway: every heater linked to this zone commanded off for 5 min,
+            //    yet the zone rose > 2 C and is above target -> probable shorted TRIAC.
+            if (n_linked > 0 && fresh(z) && !std::isnan(tz) && id(scram_closed) && all_linked_off) {
+              if (id(zone_off_since)[z] == 0) {
+                id(zone_off_since)[z] = now;
+                id(zone_off_temp)[z] = tz;
+              } else if (now - id(zone_off_since)[z] > 5UL * 60UL * 1000UL &&
+                         tz - id(zone_off_temp)[z] > 2.0f &&
+                         !std::isnan(id(zone_target)[z]) && tz > id(zone_target)[z]) {
+                // With one heater on this zone, that's the one stuck on: name it.
+                int only = -1;
+                for (int h = 0; h < 4; h++) if (link[h][z]->state) only = (n_linked == 1) ? h : -1;
+                if (only >= 0) {
+                  id(dim_fault)[only] = 3;
+                  snprintf(buf, sizeof(buf), "Heater %d dimmer channel stuck on: zone %d kept rising with it off (%.1f C)", only + 1, z + 1, tz);
+                } else {
+                  snprintf(buf, sizeof(buf), "Zone %d rising with all its heaters off (%.1f C): a dimmer channel stuck on", z + 1, tz);
+                }
+                id(scram_trip)->execute(std::string(buf));
+              }
+            } else {
+              id(zone_off_since)[z] = 0;
+              id(zone_off_temp)[z] = NAN;
+            }
+          }
+
+          // 4. Lamp and dimmer check, from the heat. An Auto heater at 80 %+ for 20 minutes,
+          //    still a degree under target and not warming at all, is switched off for 5 minutes:
+          //    if its zone cools faster than it already was, the lamp works but can't keep up
+          //    ("can't reach target"); if nothing changes, the lamp gives no heat (blown,
+          //    unplugged, or the channel's dead).
+          //    A stuck-on channel is caught by rule 3 above. At most one off-check per 2 h.
+          sensor::Sensor *ctrl[4] = {id(h1_ctrl_temp), id(h2_ctrl_temp), id(h3_ctrl_temp), id(h4_ctrl_temp)};
+          const bool heat_ok = id(scram_closed) && id(relay_test_phase) == 0 && now - id(scram_close_ms) > 60000;
+          for (int h = 0; h < 4; h++) {
+            const float rt = ctrl[h]->state, rg = id(ctrl_target)[h], pa = id(applied_level)[h];
+            int &ph = id(chk_phase)[h];
+            const bool usable = heat_ok && mode_of(h) == 1 && !id(autotune_active)[h] && id(freeze_level)[h] < 0.0f &&
+                                !std::isnan(rt) && !std::isnan(rg);
+            // Clearing: a "no heat" heater whose zone climbs 1 C with it on; "can't reach target"
+            // once it gets within 0.5 C.
+            if (id(dim_fault)[h] == 1 && !std::isnan(rt)) {
+              id(fault_temp)[h] = std::min(id(fault_temp)[h], rt);
+              if (pa >= 0.3f && rt > id(fault_temp)[h] + 1.0f) {
+                id(dim_fault)[h] = 0;
+                snprintf(buf, sizeof(buf), "Heater %d heating again", h + 1);
+                id(sched)->log_event(buf);
+              }
+            }
+            if (id(dim_fault)[h] == 2 && !std::isnan(rt) && !std::isnan(rg) && rt >= rg - 0.5f) id(dim_fault)[h] = 0;
+            if (!usable) {
+              if (ph == 2) id(sched)->log_event("Lamp check stopped (heater left Auto, self-tune or SCRAM)");
+              ph = 0;
+              continue;
+            }
+            if (ph == 0) {
+              if (pa >= 0.8f && rt < rg - 1.0f && (int32_t) (now - id(chk_next)[h]) >= 0) {
+                ph = 1; id(chk_since)[h] = now; id(chk_temp)[h] = rt;
+              }
+            } else if (ph == 1) {
+              if (pa < 0.7f || rt >= rg - 1.0f) {
+                ph = 0;
+              } else if (rt > id(chk_temp)[h] + 0.3f) {   // warming: fine, keep watching from here
+                id(chk_since)[h] = now; id(chk_temp)[h] = rt;
+              } else if (now - id(chk_since)[h] > 20UL * 60UL * 1000UL) {
+                id(chk_slope)[h] = (rt - id(chk_temp)[h]) / ((now - id(chk_since)[h]) / 60000.0f);
+                ph = 2; id(chk_since)[h] = now; id(chk_temp)[h] = rt;
+                snprintf(buf, sizeof(buf), "Heater %d at full power for 20 min without warming: off for 5 min to check its lamp", h + 1);
+                id(sched)->log_event(buf);
+              }
+            } else if (ph == 2 && now - id(chk_since)[h] > 5UL * 60UL * 1000UL) {
+              // How much further it fell than the trend it was already on (a dead lamp's zone
+              // was already cooling; a working lamp's zone falls faster once it's off).
+              const float drop = id(chk_temp)[h] + id(chk_slope)[h] * ((now - id(chk_since)[h]) / 60000.0f) - rt;
+              ph = 0;
+              id(chk_next)[h] = now + 2UL * 3600UL * 1000UL;
+              if (drop >= 0.3f) {
+                id(dim_fault)[h] = 2;
+                snprintf(buf, sizeof(buf), "Heater %d works (zone fell %.1f C more with it off) but can't reach target", h + 1, drop);
+              } else {
+                id(dim_fault)[h] = 1;
+                id(fault_temp)[h] = rt;
+                snprintf(buf, sizeof(buf), "SELF-TEST FAULT: heater %d gives no heat (switching it off changed nothing): lamp blown or unplugged, or dimmer channel dead", h + 1);
+              }
+              id(sched)->log_event(buf);
+            }
+          }
+
+          // 5. Close SCRAM when safe: not latched, booted 15 s, every active heater
+          //    linked to at least one zone, all those zones reporting, outputs at 0.
+          if (!id(scram_latched) && !id(scram_closed) && any_active && (now - id(boot_ms)) > 15000) {
+            bool ok = true;
+            for (int h = 0; h < 4; h++) {
+              if (id(applied_level)[h] > 0.0f) ok = false;
+              if (mode_of(h) == 0) continue;
+              int linked = 0;
+              for (int z = 0; z < 3; z++) {
+                if (!link[h][z]->state) continue;
+                linked++;
+                if (!fresh(z)) ok = false;
+              }
+              if (linked == 0) ok = false;
+            }
+            if (id(watcher_fitted).state && !id(watcher_ok).state) ok = false;   // the watcher must allow it too
+            if (ok) {
+              id(scram_relay)->turn_on();
+              id(scram_closed) = true;
+              id(scram_close_ms) = now;
+              id(scram_reason).publish_state("Normal");
+              ESP_LOGI("scram", "SCRAM closed: heater power enabled");
+            }
+          }
+
+          // 6. No heater active: open SCRAM (not a trip, not latched).
+          if (id(scram_closed) && !any_active) {
+            id(scram_relay)->turn_off();
+            id(scram_closed) = false;
+            ESP_LOGI("scram", "SCRAM opened: no heaters active");
+          }
+
+          // 7. Stuck probe: a reading that hasn't changed by even 0.1 C for an hour while its
+          //    heaters' output swung by 30 points or more can't be real. Treated like a lost
+          //    probe (its heaters go to 0; SCRAM after 5 min if a linked heater stays active).
+          for (int z = 0; z < 3; z++) {
+            const float t = ztemp[z]->state;
+            float p = 0.0f;
+            for (int h = 0; h < 4; h++) if (link[h][z]->state && mode_of(h) != 0) p += id(applied_level)[h];
+            if (std::isnan(t) || t != id(stuck_val)[z]) {
+              id(stuck_val)[z] = t;
+              id(stuck_since)[z] = now;
+              id(stuck_pmin)[z] = id(stuck_pmax)[z] = p;
+              if (id(probe_stuck)[z]) {
+                id(probe_stuck)[z] = false;
+                snprintf(buf, sizeof(buf), "Zone %d probe no longer stuck", z + 1);
+                id(sched)->log_event(buf);
+              }
+            } else {
+              id(stuck_pmin)[z] = std::min(id(stuck_pmin)[z], p);
+              id(stuck_pmax)[z] = std::max(id(stuck_pmax)[z], p);
+              if (!id(probe_stuck)[z] && now - id(stuck_since)[z] > 3600000UL &&
+                  id(stuck_pmax)[z] - id(stuck_pmin)[z] > 0.3f) {
+                id(probe_stuck)[z] = true;
+                snprintf(buf, sizeof(buf), "Zone %d probe stuck at %.1f C for 1 h: treated as failed", z + 1, t);
+                id(sched)->log_event(buf);
+              }
+            }
+          }
+
+          // 8. SCRAM relay check, all the time: the dimmer's zero-cross pulses only exist while
+          //    the relay passes mains. Relay off but pulses present = stuck closed (welded).
+          //    Relay on but no pulses = not closing, or a fuse or wire to the dimmer is open.
+          //    Checked at every boot (the relay starts open), whenever it's off, and on every trip.
+          {
+            const bool on = id(scram_relay).state;
+            // With a watcher fitted, its relay is in series: mains only reaches the dimmer when
+            // both are closed. Its "allows heating" line says whether it has closed its relay.
+            const bool fitted = id(watcher_fitted).state;
+            const bool w_open = fitted && (!id(watcher_ok).state || id(watcher_test).state);
+            const bool w_last = id(watcher_was_open);
+            if (on != id(relay_cmd_last) || w_open != w_last) { id(relay_cmd_last) = on; id(watcher_was_open) = w_open; id(relay_cmd_ms) = now; }
+            const float zc = id(sched)->zero_cross_hz();
+            if (!std::isnan(zc) && now - id(relay_cmd_ms) > 4000 && now - id(boot_ms) > 6000) {
+              int f = id(relay_fault);
+              if (!on && zc > 20.0f) f = 1;
+              else if (on && w_open && zc > 20.0f) f = 3;                 // the watcher's relay should have cut it
+              else if (on && !w_open && zc < 5.0f) f = 2;
+              else if ((f == 1 && !on && zc < 5.0f) || (f == 2 && on && zc > 20.0f) || (f == 3 && w_open && zc < 5.0f)) f = 0;
+              if (f != id(relay_fault)) {
+                id(relay_fault) = f;
+                id(sched)->log_event(f == 1 ? "SELF-TEST FAULT: SCRAM relay stuck closed (dimmer has mains with the relay off). Replace it."
+                                    : f == 2 ? "SELF-TEST FAULT: no mains at the dimmer with the SCRAM relay on (relay, fuse or wiring)"
+                                    : f == 3 ? "SELF-TEST FAULT: watcher relay stuck closed or bypassed (mains at the dimmer with the watcher open)"
+                                             : "Relay check OK again");
+                ESP_LOGE("selftest", "SCRAM relay fault state %d", f);
+              }
+            }
+          }
+
+          // 9. Daily relay proof test (12:00, or on request) while heating: outputs to 0, open the
+          //    SCRAM relay (pulses must stop), close it (pulses must return). With a watcher
+          //    fitted, then ask it to open its relay (pulses must stop) and close it again.
+          //    10-25 s without heat; PID integrals are held so heating resumes where it was.
+          {
+            int &ph = id(relay_test_phase);
+            uint32_t &tt = id(relay_test_t);
+            if (ph != 0 && (id(scram_latched) || !id(scram_closed))) {
+              ph = 0;
+              id(sched)->log_event("Relay self-test stopped: SCRAM opened");
+            }
+            if (ph == 0) {
+              bool tuning = false;
+              for (int h = 0; h < 4; h++) tuning |= id(autotune_active)[h];
+              auto t = id(rtc_time).now();
+              const bool due = id(relay_test_request) ||
+                               (t.is_valid() && t.hour == 12 && t.day_of_year != id(relay_test_day));
+              if (due && t.is_valid() && t.hour == 12) id(relay_test_day) = t.day_of_year;
+              if (due) {
+                id(relay_test_request) = false;
+                if (!id(scram_closed) || id(scram_latched)) {
+                  // Relay is open anyway: check 8 is already watching it.
+                  id(sched)->log_event(id(relay_fault) == 1 ? "Relay self-test: FAILED (stuck closed)"
+                                                             : "Relay self-test: relay open, no mains at dimmer: OK");
+                } else if (tuning) {
+                  id(relay_test_request) = true;   // try again after the self-tune
+                } else {
+                  ph = 1; tt = now;
+                  id(sched)->log_event("Relay self-test started");
+                }
+              }
+            } else if (ph == 1 && now - tt > 1500) {          // outputs are at 0 now
+              id(scram_relay)->turn_off();
+              ph = 2; tt = now;
+            } else if (ph == 2 && now - tt > 5000) {          // check 8 has judged "off"
+              id(scram_relay)->turn_on();
+              id(scram_close_ms) = now;
+              ph = 3; tt = now;
+            } else if (ph == 3 && now - tt > 5000) {          // check 8 has judged "on"
+              id(sched)->log_event(id(relay_fault) == 0 ? "Relay self-test: SCRAM relay passed"
+                                   : id(relay_fault) == 1 ? "Relay self-test: SCRAM relay FAILED (stuck closed)"
+                                                          : "Relay self-test: FAILED (no mains at dimmer with relay on)");
+              if (id(watcher_fitted).state && id(relay_fault) == 0) {
+                id(watcher_test)->turn_on();                   // watcher opens its relay
+                ph = 4; tt = now;
+              } else {
+                ph = 0;
+              }
+            } else if (ph == 4 && now - tt > 5000) {          // check 8 has judged "watcher open"
+              const float zc = id(sched)->zero_cross_hz();
+              const bool opened = !std::isnan(zc) && zc < 5.0f;
+              id(sched)->log_event(opened ? "Relay self-test: watcher relay opened" : "Relay self-test: watcher relay FAILED to cut mains");
+              id(watcher_test)->turn_off();
+              ph = 5; tt = now;
+            } else if (ph == 5 && (id(watcher_ok).state || now - tt > 15000)) {
+              if (id(watcher_ok).state) {
+                id(scram_close_ms) = now;                      // watcher's contacts just closed: settle again
+                id(sched)->log_event("Relay self-test: watcher back, passed");
+              } else {
+                id(sched)->log_event("Relay self-test: watcher didn't allow heating again within 15 s");
+              }
+              ph = 0;
+            }
+          }
+
+          // 10. Watcher: if it cuts power on its own (not during the proof test), something it
+          //     watches went badly wrong, or the bus went quiet: latch SCRAM here too.
+          if (id(watcher_fitted).state && id(scram_closed) && !id(watcher_ok).state && !id(watcher_test).state &&
+              id(relay_test_phase) == 0 && now - id(scram_close_ms) > 3000) {
+            id(scram_trip)->execute(std::string("Independent watcher cut heater power"));
+          }
+
+          // 11. Everything the jobs can react to, and a one-line list of what's wrong.
+          {
+            std::string at;
+            auto add = [&](const char *m) { if (!at.empty()) at += "; "; at += m; };
+            char b[96];
+            if (id(scram_latched)) { snprintf(b, sizeof(b), "SCRAM tripped: %s", id(scram_reason).state.c_str()); add(b); }
+            for (int z = 0; z < 3; z++) {
+              const float t = ztemp[z]->state;
+              id(sched)->set_zone_fresh(z, fresh(z));
+              if (!fresh(z) && now - id(boot_ms) > 60000) {   // probes get a minute to report after boot
+                snprintf(b, sizeof(b), id(probe_stuck)[z] ? "Zone %d probe stuck" : "Zone %d probe not reporting", z + 1); add(b);
+              } else if (!std::isnan(t) && t < zmin[z]->state) {
+                snprintf(b, sizeof(b), "Zone %d below min (%.1f C)", z + 1, t); add(b);
+              } else if (!std::isnan(t) && t >= zmax[z]->state - 1.0f) {
+                snprintf(b, sizeof(b), "Zone %d at max (%.1f C)", z + 1, t); add(b);
+              }
+            }
+            for (int h = 0; h < 4; h++) {
+              const int f = id(dim_fault)[h];
+              if (f) {
+                snprintf(b, sizeof(b), "Heater %d %s", h + 1, f == 1 ? "gives no heat" : f == 2 ? "can't reach target" : "dimmer stuck on");
+                add(b);
+              }
+            }
+            if (id(relay_fault) == 1) add("SCRAM relay stuck closed");
+            if (id(relay_fault) == 2) add("No mains at dimmer");
+            if (id(relay_fault) == 3) add("Watcher relay stuck closed");
+            if (id(watcher_fitted).state && !id(watcher_ok).state && !id(watcher_test).state) add("Watcher not allowing heating");
+            const std::string jf = id(sched)->job_faults();
+            if (!jf.empty()) add(jf.c_str());
+            if (id(clock_battery_fault)) add("Clock battery");
+            const bool any = !at.empty();
+            if (any != id(any_alarm)) id(sched)->log_event(any ? "Alarm raised: " + at : std::string("All alarms cleared"));
+            id(any_alarm) = any;
+            id(alarm_text) = at;
+            id(sched)->set_job_inputs(any, id(scram_latched), at);
+          }
+
+          // 12. Buzzer (optional piezo). SCRAM: urgent beeps every 30 s; an alarm: a short
+          //     alert at once, again every 5 minutes. "Silence buzzer" quietens what's showing
+          //     now; anything new sounds again. Jobs play their own sounds when they start.
+          {
+            const auto bi = id(buzzer_mode).active_index();
+            const int bm = bi.has_value() ? (int) *bi : 0;   // 0 off, 1 jobs, 2 + SCRAM, 3 + alarms
+            std::string now_txt = id(scram_latched) ? std::string("SCRAM; ") + id(alarm_text) : id(alarm_text);
+            // Something new = an item not in what was silenced (or already heard).
+            auto has_new = [](const std::string &cur, const std::string &old) {
+              size_t p = 0;
+              while (p < cur.size()) {
+                size_t e = cur.find("; ", p);
+                const std::string item = cur.substr(p, e == std::string::npos ? std::string::npos : e - p);
+                if (!item.empty() && old.find(item) == std::string::npos) return true;
+                if (e == std::string::npos) break;
+                p = e + 2;
+              }
+              return false;
+            };
+            const bool scram_on = bm >= 2 && id(scram_latched);
+            const bool alarm_on = bm >= 3 && !id(alarm_text).empty();
+            if (!scram_on && !alarm_on) {
+              id(buzz_next) = 0;
+              id(buzz_heard) = "";
+              if (now_txt.empty()) id(buzz_silenced) = "";
+            } else {
+              const bool fresh = has_new(now_txt, id(buzz_heard));
+              const bool silenced = !has_new(now_txt, id(buzz_silenced));
+              if (fresh) { id(buzz_next) = now; id(buzz_heard) = now_txt; }
+              if (!silenced && id(buzz_next) != 0 && (int32_t) (now - id(buzz_next)) >= 0) {
+                id(buzzer).play(esphome::reptile_jobs::buzzer_tune(scram_on ? "scram" : "alert"));
+                id(buzz_next) = now + (scram_on ? 30000UL : 5UL * 60UL * 1000UL);
+                if (id(buzz_next) == 0) id(buzz_next) = 1;
+              }
+            }
+          }
+
+  # --- Auxiliary relays: Off, On, or switched by jobs ---
+  - interval: 1s
+    then:
+      - lambda: |-
+          select::Select *modes[4] = {id(aux1_mode), id(aux2_mode), id(aux3_mode), id(aux4_mode)};
+          switch_::Switch *relays[4] = {id(aux1_relay), id(aux2_relay), id(aux3_relay), id(aux4_relay)};
+          for (int i = 0; i < 4; i++) {
+            const auto idx = modes[i]->active_index();
+            const int mode = idx.has_value() ? (int) *idx : 2;  // 0 Off, 1 On, 2 Jobs
+            const bool want = mode == 1 || (mode == 2 && id(sched)->job_aux_demand(i));
+            if (want != relays[i]->state) {
+              if (want) relays[i]->turn_on(); else relays[i]->turn_off();
+            }
+          }
+

@@ -1,0 +1,282 @@
+# =============================================================================
+# Independent watcher: an optional second controller (ESP32-C3) with its own
+# relay in series with the SCRAM relay. It only listens to the RS485 probe bus
+# (it never transmits), so it needs no probes of its own, and it applies its
+# own fixed cut-off temperatures. It cuts heater power if:
+#   - any watched zone reaches its watcher cut-off,
+#   - a watched probe hasn't answered for 10 minutes,
+#   - the bus goes quiet for 2 minutes (the main controller has stopped polling).
+# A cut latches (survives restarts) until "Reset watcher" is pressed.
+#
+# It covers what the main controller can't check in itself: a firmware bug or a
+# wrong setting that leaves the SCRAM relay closed while a zone overheats.
+#
+# Wiring (see docs/design-and-wiring.html, sheets 2 and 3):
+#   5V / GND        from the controller's 5 V rail
+#   ${pin_rx}       <- RS485 board TXD (the same wire as the main board's GPIO18)
+#   ${pin_relay}    -> watcher relay (DFR0251) D. Its contacts sit between the
+#                      supply live and the SCRAM relay's COM.
+#   ${pin_ok}       -> main board GPIO39 (J4-9): high = the watcher allows heating
+#   ${pin_test}     <- main board GPIO42 (J4-6): the daily proof test asks it to open
+# Then turn on "Independent watcher fitted" on the main controller.
+#
+# To take the watcher out (e.g. to use its relay elsewhere): turn "Independent
+# watcher fitted" off, then replace its relay contacts with a link.
+#
+# Pin defaults suit an ESP32-C3 SuperMini; change them to suit your board.
+# =============================================================================
+
+substitutions:
+  name: viv-watcher
+  pin_rx: GPIO20
+  pin_relay: GPIO5
+  pin_ok: GPIO6
+  pin_test: GPIO7
+  probe1_address: "1"
+  probe2_address: "2"
+  probe3_address: "3"
+
+esphome:
+  name: ${name}
+  friendly_name: Viv Watcher
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: "id(boot_ms) = millis();"
+
+esp32:
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [rs485_watch]
+
+logger:
+
+api:
+  encryption:
+    key: !secret watcher_api_encryption_key
+  reboot_timeout: 0s   # works with no Home Assistant
+
+ota:
+  - platform: esphome
+    encryption: {}
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 0s   # works with no Wi-Fi
+  ap:
+    ssid: "Viv Watcher Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  ota: false   # firmware updates only via the encrypted ESPHome OTA
+  auth:
+    type: digest
+    username: !secret web_username
+    password: !secret web_password
+
+# Receive only: the watcher never drives the bus.
+uart:
+  id: uart_bus
+  rx_pin: ${pin_rx}
+  baud_rate: 9600
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+  rx_buffer_size: 512
+
+rs485_watch:
+  id: watch
+  uart_id: uart_bus
+  zones:
+    - address: ${probe1_address}
+      temperature:
+        name: "Zone 1 temperature (watcher)"
+    - address: ${probe2_address}
+      temperature:
+        name: "Zone 2 temperature (watcher)"
+    - address: ${probe3_address}
+      temperature:
+        name: "Zone 3 temperature (watcher)"
+
+globals:
+  - id: boot_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: tripped              # latched cut, survives restarts
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: trip_reason
+    type: std::string
+  - id: state_text
+    type: std::string
+
+number:
+  - platform: template
+    id: z1_cut
+    name: "Zone 1 watcher cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 57
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z2_cut
+    name: "Zone 2 watcher cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 52
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z3_cut
+    name: "Zone 3 watcher cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 48
+    optimistic: true
+    restore_value: true
+
+switch:
+  - platform: template
+    id: z1_watched
+    name: "Zone 1 watched"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: z2_watched
+    name: "Zone 2 watched"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: z3_watched
+    name: "Zone 3 watched"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: gpio
+    id: watcher_relay
+    pin: ${pin_relay}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: ok_line
+    pin: ${pin_ok}
+    restore_mode: ALWAYS_OFF
+    internal: true
+
+binary_sensor:
+  - platform: gpio
+    id: test_line
+    name: "Proof test requested"
+    entity_category: diagnostic
+    pin:
+      number: ${pin_test}
+      mode:
+        input: true
+        pulldown: true
+    filters:
+      - delayed_on_off: 100ms
+  - platform: template
+    name: "Watcher allows heating"
+    lambda: "return id(watcher_relay).state;"
+  - platform: template
+    name: "Watcher tripped"
+    device_class: problem
+    lambda: "return id(tripped);"
+
+text_sensor:
+  - platform: template
+    name: "Watcher state"
+    icon: mdi:shield-check-outline
+    update_interval: 5s
+    lambda: "return id(state_text);"
+
+button:
+  - platform: template
+    name: "Reset watcher"
+    icon: mdi:restart-alert
+    on_press:
+      - lambda: |-
+          id(tripped) = false;
+          id(trip_reason) = "";
+          ESP_LOGW("watch", "Trip reset by user");
+  - platform: restart
+    name: "Restart watcher"
+
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          const uint32_t now = millis();
+          number::Number *cut[3] = {id(z1_cut), id(z2_cut), id(z3_cut)};
+          switch_::Switch *watched[3] = {id(z1_watched), id(z2_watched), id(z3_watched)};
+          auto trip = [&](const std::string &why) {
+            if (!id(tripped)) ESP_LOGE("watch", "CUT: %s", why.c_str());
+            if (!id(tripped) || id(trip_reason).empty()) id(trip_reason) = why;
+            id(tripped) = true;
+          };
+          char b[96];
+          bool ready = true;
+          std::string waiting;
+          for (int z = 0; z < 3; z++) {
+            if (!watched[z]->state) continue;
+            const uint32_t age = id(watch).age_ms(z);
+            const float t = id(watch).temperature(z);
+            if (age == UINT32_MAX) {   // not heard since start
+              ready = false;
+              snprintf(b, sizeof(b), "zone %d probe", z + 1);
+              waiting += (waiting.empty() ? "" : ", ") + std::string(b);
+              continue;
+            }
+            if (age > 10UL * 60UL * 1000UL) {
+              snprintf(b, sizeof(b), "Zone %d probe silent for 10 minutes", z + 1);
+              trip(b);
+            } else if (!std::isnan(t) && t >= cut[z]->state) {
+              snprintf(b, sizeof(b), "Zone %d at %.1f C (watcher cut-off %.1f C)", z + 1, t, cut[z]->state);
+              trip(b);
+            }
+          }
+          const uint32_t bus = id(watch).bus_age_ms();
+          if (bus != UINT32_MAX && bus > 120000) trip("Bus quiet for 2 minutes: the main controller has stopped polling");
+          if (bus == UINT32_MAX) { ready = false; if (waiting.empty()) waiting = "the bus"; }
+
+          const bool test = id(test_line).state;
+          const bool allow = !id(tripped) && ready && !test;
+          if (allow != id(watcher_relay).state) {
+            if (allow) id(watcher_relay).turn_on(); else id(watcher_relay).turn_off();
+          }
+          // "Allows heating" follows the relay, a moment after it closes.
+          const bool ok = allow && id(watcher_relay).state;
+          if (ok != id(ok_line).state) { if (ok) id(ok_line).turn_on(); else id(ok_line).turn_off(); }
+
+          if (id(tripped)) id(state_text) = "Cut: " + (id(trip_reason).empty() ? std::string("latched before a restart") : id(trip_reason)) + " (press Reset watcher)";
+          else if (test) id(state_text) = "Open for the proof test";
+          else if (!ready) id(state_text) = "Waiting for " + waiting;
+          else id(state_text) = "Allowing heating";
