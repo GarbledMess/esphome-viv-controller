@@ -14,7 +14,7 @@
 
 namespace sim {
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 /// Stands in for ESPHome's PID climate (heat only, PI, with a relay autotuner).
 class FakePid : public PidPort {

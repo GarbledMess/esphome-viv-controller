@@ -1,6 +1,6 @@
 # The controller on the PC (ESPHome host platform) with a simulated vivarium, for the
-# integration tests (test_host.py). Same packages as the real controller; only the hardware
-# differs. Delays are shortened so the scenarios run in minutes.
+# integration tests (test_host.py). The same controller packages as the real device; only the
+# hardware differs. Delays are shortened so the scenarios run in minutes.
 
 esphome:
   name: viv-host-test
@@ -9,37 +9,19 @@ external_components:
   - source:
       type: local
       path: ../../components
-    components: [reptile_schedule, viv_control]
   - source:
       type: local
       path: components
-    components: [viv_sim]
 
 packages:
   hardware: !include sim-hardware.yaml
-  controller: !include ../../packages/controller.yaml
-  zone1: !include {file: ../../packages/zone.yaml, vars: {n: 1, min: 20, max: 45, schedule: "00:00=30"}}
-  zone2: !include {file: ../../packages/zone.yaml, vars: {n: 2, min: 20, max: 40, schedule: "00:00=30"}}
-  zone3: !include {file: ../../packages/zone.yaml, vars: {n: 3, min: 18, max: 36, schedule: "00:00=28"}}
-  heater1: !include {file: ../../packages/heater.yaml, vars: {n: 1, link_z1: ALWAYS_ON, link_z2: ALWAYS_OFF, link_z3: ALWAYS_OFF}}
-  heater2: !include {file: ../../packages/heater.yaml, vars: {n: 2, link_z1: ALWAYS_OFF, link_z2: ALWAYS_ON, link_z3: ALWAYS_OFF}}
-  heater3: !include {file: ../../packages/heater.yaml, vars: {n: 3, link_z1: ALWAYS_OFF, link_z2: ALWAYS_OFF, link_z3: ALWAYS_ON}}
-  heater4: !include {file: ../../packages/heater.yaml, vars: {n: 4, link_z1: ALWAYS_OFF, link_z2: ALWAYS_OFF, link_z3: ALWAYS_OFF}}
-  aux1: !include {file: ../../packages/aux.yaml, vars: {n: 1}}
-  aux2: !include {file: ../../packages/aux.yaml, vars: {n: 2}}
-  job1: !include {file: ../../packages/job.yaml, vars: {n: 1, definition: ""}}
-  job2: !include {file: ../../packages/job.yaml, vars: {n: 2, definition: ""}}
-  job3: !include {file: ../../packages/job.yaml, vars: {n: 3, definition: ""}}
+  vivarium: !include ../../packages/controller/vivarium.yaml
 
 logger:
   level: INFO
 
 api:
   port: 6057
-  reboot_timeout: 0s
-  homeassistant_services: true
-  homeassistant_states: true
-  custom_services: true
 
 viv_control:
   timing:

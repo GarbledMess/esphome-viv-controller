@@ -4,7 +4,7 @@
 
 #include "self_tune.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 namespace {
 TuneRecord tuned() {

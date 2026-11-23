@@ -5,7 +5,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
-#include "text.h"
+#include "esphome/components/viv_core/text.h"
 
 namespace esphome {
 namespace viv_control {
@@ -337,7 +337,7 @@ void VivControl::set_aux(int aux, bool on) {
 
 void VivControl::play(const std::string &tune) {
   if (this->rtttl_ != nullptr)
-    this->rtttl_->play(reptile_jobs::buzzer_tune(tune));
+    this->rtttl_->play(viv_core::jobs::buzzer_tune(tune));
 }
 
 void VivControl::stop_sound() {

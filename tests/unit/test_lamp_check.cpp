@@ -7,7 +7,7 @@
 
 #include "lamp_check.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 namespace {
 Timing fast() {

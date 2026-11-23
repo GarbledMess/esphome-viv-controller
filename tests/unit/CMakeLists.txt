@@ -25,26 +25,22 @@ FetchContent_MakeAvailable(doctest)
 set(COMPONENTS ${CMAKE_CURRENT_SOURCE_DIR}/../../components)
 
 add_library(viv_core STATIC
-  ${COMPONENTS}/viv_control/buzzer_policy.cpp
-  ${COMPONENTS}/viv_control/controller.cpp
-  ${COMPONENTS}/viv_control/lamp_check.cpp
-  ${COMPONENTS}/viv_control/output_stage.cpp
-  ${COMPONENTS}/viv_control/power_curve.cpp
-  ${COMPONENTS}/viv_control/relay_check.cpp
-  ${COMPONENTS}/viv_control/self_tune.cpp
-  ${COMPONENTS}/viv_control/text.cpp
-  ${COMPONENTS}/viv_control/zone_guard.cpp
-  ${COMPONENTS}/viv_control/zone_math.cpp
-  ${COMPONENTS}/reptile_schedule/jobs.cpp
-  ${COMPONENTS}/reptile_schedule/rlog.cpp
-  ${COMPONENTS}/reptile_schedule/schedule.cpp
-  ${COMPONENTS}/rs485_watch/watch_logic.cpp
+  ${COMPONENTS}/viv_core/buzzer_policy.cpp
+  ${COMPONENTS}/viv_core/controller.cpp
+  ${COMPONENTS}/viv_core/jobs.cpp
+  ${COMPONENTS}/viv_core/lamp_check.cpp
+  ${COMPONENTS}/viv_core/output_stage.cpp
+  ${COMPONENTS}/viv_core/power_curve.cpp
+  ${COMPONENTS}/viv_core/relay_check.cpp
+  ${COMPONENTS}/viv_core/rlog.cpp
+  ${COMPONENTS}/viv_core/schedule.cpp
+  ${COMPONENTS}/viv_core/self_tune.cpp
+  ${COMPONENTS}/viv_core/text.cpp
+  ${COMPONENTS}/viv_core/watch_logic.cpp
+  ${COMPONENTS}/viv_core/zone_guard.cpp
+  ${COMPONENTS}/viv_core/zone_math.cpp
 )
-target_include_directories(viv_core PUBLIC
-  ${COMPONENTS}/viv_control
-  ${COMPONENTS}/reptile_schedule
-  ${COMPONENTS}/rs485_watch
-)
+target_include_directories(viv_core PUBLIC ${COMPONENTS}/viv_core)
 target_compile_options(viv_core PUBLIC -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 if(VIV_WERROR)
   target_compile_options(viv_core PUBLIC -Werror)

@@ -5,7 +5,7 @@
 
 #include "jobs.h"
 
-using namespace esphome::reptile_jobs;
+using namespace esphome::viv_core::jobs;
 
 TEST_CASE("jobs: invalid definitions are refused with a reason") {
   const char *bad[] = {

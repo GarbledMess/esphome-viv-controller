@@ -4,7 +4,7 @@
 
 #include "zone_guard.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 namespace {
 const Timing T;

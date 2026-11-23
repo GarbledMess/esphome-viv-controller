@@ -2,7 +2,7 @@
 
 #include "watch_logic.h"
 
-using namespace esphome::rs485_watch;
+using namespace esphome::viv_core::watch;
 
 namespace {
 const WatchTiming T;

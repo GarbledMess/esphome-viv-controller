@@ -7,7 +7,7 @@
 
 #include "relay_check.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 namespace {
 const Timing T;

@@ -4,7 +4,7 @@
 
 #include "zone_math.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 namespace {
 ZoneReading zone(float temp, float target, bool fresh = true, float min = 20.0f, float max = 40.0f) {

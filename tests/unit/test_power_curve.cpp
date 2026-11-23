@@ -4,7 +4,7 @@
 
 #include "power_curve.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 TEST_CASE("power curve: ends and middle") {
   CHECK(power_at_setting(0.0f) == doctest::Approx(0.0f));

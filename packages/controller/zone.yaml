@@ -1,0 +1,54 @@
+# One zone: a probe's temperature and humidity, with a schedule, min and max.
+# vars: n (1-based), min, max, schedule. The probe's sensors z${n}_temp and z${n}_humidity come
+# from the hardware (hardware/xymd-probe.yaml, or a test stand-in).
+
+number:
+  - platform: template
+    id: z${n}_min
+    name: "Zone ${n} min temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 5
+    max_value: 50
+    step: 0.5
+    initial_value: ${min}
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z${n}_max
+    name: "Zone ${n} max temperature"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 20
+    max_value: 55
+    step: 0.5
+    initial_value: ${max}
+    optimistic: true
+    restore_value: true
+
+viv_control:
+  zones:
+    - temperature: z${n}_temp
+      min: z${n}_min
+      max: z${n}_max
+      target:
+        id: z${n}_target
+        name: "Zone ${n} current target"
+      probe_fault:
+        name: "Zone ${n} probe fault"
+      below_min:
+        name: "Zone ${n} below min"
+      at_max:
+        name: "Zone ${n} at max limit"
+
+viv_schedule:
+  zones:
+    - name: "Zone ${n}"
+      temperature: z${n}_temp
+      humidity: z${n}_humidity
+      target: z${n}_target
+      min: z${n}_min
+      max: z${n}_max
+      default_schedule: "${schedule}"
+      schedule_text:
+        name: "Zone ${n} schedule"

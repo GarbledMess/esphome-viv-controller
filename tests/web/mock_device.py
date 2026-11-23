@@ -15,7 +15,7 @@ import threading
 import time
 import urllib.parse
 
-WEB = Path(__file__).resolve().parents[2] / "components" / "reptile_schedule" / "web"
+WEB = Path(__file__).resolve().parents[2] / "components" / "viv_schedule" / "web"
 CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 
 NOW = int(time.time())
