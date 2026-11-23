@@ -1,0 +1,54 @@
+name: SonarQube
+
+# Static analysis and the quality gate. Needs two repository secrets:
+#   SONAR_TOKEN     an analysis token
+#   SONAR_HOST_URL  https://sonarcloud.io, or your own SonarQube server
+# Without them this workflow does nothing. Settings are in sonar-project.properties.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  sonar:
+    name: Analyse
+    runs-on: ubuntu-latest
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+    steps:
+      - name: Configured?
+        id: gate
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "SonarQube isn't set up (SONAR_TOKEN / SONAR_HOST_URL secrets): skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.run == 'true'
+        with:
+          fetch-depth: 0  # blame information for new-code detection
+      - uses: actions/setup-python@v7
+        if: steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.13"
+      - name: Build and test with coverage (compile_commands.json for the C++ analysis)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build/unit -j
+          build/unit/unit_tests
+          pip install gcovr pytest pytest-cov
+          gcovr -r . --object-directory build/unit --filter 'components/' --sonarqube build/coverage-sonar.xml
+          pytest tests/python --cov=tools --cov-report=xml:build/coverage-python.xml
+      - name: Analyse and wait for the quality gate (sonar.qualitygate.wait)
+        if: steps.gate.outputs.run == 'true'
+        uses: SonarSource/sonarqube-scan-action@v8
+        timeout-minutes: 15

@@ -1,0 +1,323 @@
+// The whole controller against a simulated vivarium (sim.h).
+#include <doctest/doctest.h>
+
+#include "sim.h"
+
+using namespace esphome::viv_control;
+using sim::Vivarium;
+
+namespace {
+/// Faster faults and checks than the real ones, so scenarios run in a few simulated minutes.
+Timing quick() {
+  Timing t;
+  t.lamp_settle = 20 * SECOND_MS;
+  t.lamp_watch = MINUTE_MS;
+  t.lamp_off = 40 * SECOND_MS;
+  t.lamp_retry = 3 * MINUTE_MS;
+  t.runaway = MINUTE_MS;
+  t.tune_hold = 2 * MINUTE_MS;
+  return t;
+}
+}  // namespace
+
+TEST_CASE("boot: SCRAM closes once the probes report, then the zones reach their targets") {
+  Vivarium v;
+  v.in.auto_tune = false;  // the gentle default gains
+  v.run(10);
+  CHECK_FALSE(v.ctl->scram_closed());  // waits 15 s after boot
+  v.run(10);
+  CHECK(v.ctl->scram_closed());
+  CHECK(v.relay);
+  CHECK(v.reason == "Normal");
+  v.run(3600);
+  for (int z = 0; z < 3; z++)
+    CHECK(v.temp[z] == doctest::Approx(30.0f).epsilon(0.01));
+  CHECK(v.ctl->alarms().empty());
+  CHECK(v.ctl->self_test_summary() == "All OK");
+}
+
+TEST_CASE("no heater active: SCRAM stays open") {
+  Vivarium v;
+  for (auto &h : v.in.heaters)
+    h.mode = HeaterMode::OFF;
+  v.run(60);
+  CHECK_FALSE(v.ctl->scram_closed());
+  CHECK_FALSE(v.relay);
+}
+
+TEST_CASE("targets follow the schedule, clamped inside min .. max - 1") {
+  Vivarium v;
+  v.in.zones[0].scheduled = 50.0f;
+  v.in.zones[1].scheduled = 10.0f;
+  v.in.zones[2].scheduled = NAN;
+  v.run(1);
+  CHECK(v.ctl->zone_target(0) == 44.0f);
+  CHECK(v.ctl->zone_target(1) == 18.0f);
+  CHECK(std::isnan(v.ctl->zone_target(2)));
+}
+
+TEST_CASE("over-temperature trips SCRAM and latches until reset") {
+  Vivarium v;
+  v.run(30);
+  v.temp[1] = 56.0f;  // max 45 + margin 10 = 55
+  v.run(6);
+  CHECK(v.ctl->scram_latched());
+  CHECK_FALSE(v.relay);
+  CHECK(v.reason.find("Zone 2 over-temperature") == 0);
+  CHECK(v.logged("SCRAM TRIP: Zone 2 over-temperature"));
+  CHECK(v.stored.scram_latched);
+  v.temp[1] = 30.0f;
+  v.run(30);
+  CHECK_FALSE(v.ctl->scram_closed());  // latched
+  v.ctl->reset_scram();
+  CHECK(v.reason == "Reset by user");
+  v.run(5);
+  CHECK(v.ctl->scram_closed());
+}
+
+TEST_CASE("a trip latched before a restart stays latched") {
+  Vivarium v;
+  v.stored.scram_latched = true;
+  v.ctl->begin(0, v.stored);
+  v.run(60);
+  CHECK_FALSE(v.ctl->scram_closed());
+  CHECK(v.ctl->alarms().find("SCRAM tripped: Tripped before restart") == 0);
+}
+
+TEST_CASE("a lost probe cuts its heater at once and trips SCRAM after 5 minutes") {
+  Vivarium v;
+  v.run(120);
+  v.probe_ok[0] = false;
+  v.run(40);
+  CHECK(v.ctl->applied(0) == 0.0f);
+  CHECK(v.ctl->applied(1) > 0.0f);
+  CHECK(v.ctl->alarms().find("Zone 1 probe not reporting") != std::string::npos);
+  CHECK_FALSE(v.ctl->scram_latched());
+  v.run(300);
+  CHECK(v.ctl->scram_latched());
+  CHECK(v.reason == "Zone 1 probe lost for 5 min");
+}
+
+TEST_CASE("a probe stuck at one value for an hour while its heater swings is treated as failed") {
+  Vivarium v;
+  v.in.zones[0].scheduled = 34.0f;
+  v.stuck_probe[0] = true;    // reads 30.0, under target: the heater runs flat out
+  v.in.zones[0].min = 31.0f;  // and the min boost swings it... make the output change:
+  v.run(10);
+  v.in.heaters[0].mode = HeaterMode::MANUAL;
+  v.in.heaters[0].manual = 0.1f;
+  v.run(1200);
+  v.in.heaters[0].manual = 0.9f;
+  v.run(2500);
+  CHECK(v.ctl->zone_stuck(0));
+  CHECK(v.logged("Zone 1 probe stuck at 30.0 C for 1 h"));
+  CHECK(v.ctl->self_test_summary().find("Zone 1 probe stuck") != std::string::npos);
+  CHECK(v.ctl->applied(0) == 0.0f);
+}
+
+TEST_CASE("a blown lamp is found from the heat: 'gives no heat', then cleared when it heats again") {
+  Vivarium v(quick());
+  v.blown[0] = true;
+  REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(0) == LampFault::NO_HEAT; }, 600));
+  CHECK(v.logged("Heater 1 at full power"));
+  CHECK(v.logged("SELF-TEST FAULT: heater 1 gives no heat"));
+  CHECK(v.ctl->alarms().find("Heater 1 gives no heat") != std::string::npos);
+  CHECK(v.ctl->lamp_fault(1) == LampFault::NONE);
+  v.blown[0] = false;  // lamp replaced
+  REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(0) == LampFault::NONE; }, 600));
+  CHECK(v.logged("Heater 1 heating again"));
+}
+
+TEST_CASE("a lamp too weak for its target: 'can't reach target'") {
+  Vivarium v(quick());
+  v.in.heaters[2].kp = 0.5f;  // tuned gains: full power when it's well short
+  v.in.heaters[2].ki = 0.005f;
+  v.in.zones[2].max = 55.0f;
+  v.in.zones[2].scheduled = 48.0f;  // full power only reaches 45 C
+  REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(2) == LampFault::CANT_REACH; }, 1200));
+  CHECK(v.logged("Heater 3 works"));
+  v.in.zones[2].scheduled = 40.0f;
+  REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(2) == LampFault::NONE; }, 600));
+}
+
+TEST_CASE("a dimmer channel stuck on: the zone keeps rising with it off, SCRAM names it") {
+  Vivarium v(quick());
+  v.run(300);
+  v.shorted[1] = true;
+  REQUIRE(v.run_until([&] { return v.ctl->scram_latched(); }, 900));
+  CHECK(v.reason.find("Heater 2 dimmer channel stuck on: zone 2 kept rising with it off") == 0);
+  CHECK(v.ctl->lamp_fault(1) == LampFault::STUCK_ON);
+  CHECK(v.ctl->self_test_summary().find("Heater 2 dimmer channel stuck on") != std::string::npos);
+}
+
+TEST_CASE("proof test: SCRAM relay and watcher pass, heating resumes") {
+  Vivarium v;
+  v.watcher_fitted_hw = true;
+  v.in.watcher_fitted = true;
+  v.run(300);
+  const float before = v.temp[0];
+  v.ctl->request_self_test();
+  REQUIRE(v.run_until([&] { return v.logged("Relay self-test: watcher back, passed"); }, 60));
+  CHECK(v.logged("Relay self-test: SCRAM relay passed"));
+  CHECK(v.logged("Relay self-test: watcher relay opened"));
+  CHECK_FALSE(v.ctl->scram_latched());
+  CHECK(v.ctl->relay_fault() == RelayFault::NONE);
+  v.run(120);
+  CHECK(v.temp[0] == doctest::Approx(before).epsilon(0.03));
+}
+
+TEST_CASE("proof test: a welded SCRAM relay is found") {
+  Vivarium v;
+  v.run(300);
+  v.relay_welded = true;
+  v.ctl->request_self_test();
+  REQUIRE(v.run_until([&] { return v.logged("Relay self-test: SCRAM relay FAILED (stuck closed)"); }, 60));
+  CHECK(v.ctl->relay_fault() == RelayFault::STUCK_CLOSED);
+  CHECK(v.ctl->alarms().find("SCRAM relay stuck closed") != std::string::npos);
+}
+
+TEST_CASE("no mains at the dimmer with the relay on") {
+  Vivarium v;
+  v.watcher_fitted_hw = true;  // wired in and holding its relay open, but not switched on here
+  v.watcher_cut = true;
+  v.run(60);
+  CHECK(v.ctl->relay_fault() == RelayFault::NO_MAINS);
+  CHECK(v.logged("no mains at the dimmer with the SCRAM relay on"));
+}
+
+TEST_CASE("the watcher cutting power on its own trips SCRAM") {
+  Vivarium v;
+  v.watcher_fitted_hw = true;
+  v.in.watcher_fitted = true;
+  v.run(60);
+  REQUIRE(v.ctl->scram_closed());
+  v.watcher_cut = true;
+  v.run(3);
+  CHECK(v.ctl->scram_latched());
+  CHECK(v.reason == "Independent watcher cut heater power");
+  CHECK(v.ctl->alarms().find("Watcher not allowing heating") != std::string::npos);
+}
+
+TEST_CASE("SCRAM doesn't close while a fitted watcher isn't allowing heating") {
+  Vivarium v;
+  v.watcher_fitted_hw = true;
+  v.watcher_cut = true;
+  v.in.watcher_fitted = true;
+  v.run(60);
+  CHECK_FALSE(v.ctl->scram_closed());
+  CHECK_FALSE(v.ctl->scram_latched());
+}
+
+TEST_CASE("buzzer: SCRAM beeps every 30 s in 'Jobs and SCRAM'; silence stops it") {
+  Vivarium v;
+  v.in.buzzer = BuzzerMode::JOBS_SCRAM;
+  v.run(30);
+  v.ctl->trip("Manual test trip");
+  v.run(65);
+  CHECK(std::count(v.tunes.begin(), v.tunes.end(), "scram") == 3);
+  v.ctl->silence_buzzer();
+  v.run(65);
+  CHECK(std::count(v.tunes.begin(), v.tunes.end(), "scram") == 3);
+  CHECK(v.logged("Buzzer silenced"));
+}
+
+TEST_CASE("job sounds wait for SCRAM beeps, and need a fitted buzzer") {
+  Vivarium v;
+  CHECK_FALSE(v.ctl->play_if_allowed("chime", BuzzerMode::OFF));
+  CHECK(v.ctl->play_if_allowed("chime", BuzzerMode::JOBS));
+  v.ctl->trip("test");
+  CHECK_FALSE(v.ctl->play_if_allowed("chime", BuzzerMode::JOBS));  // still playing, SCRAM showing
+  v.playing = false;
+  CHECK(v.ctl->play_if_allowed("chime", BuzzerMode::JOBS));
+}
+
+TEST_CASE("aux relays: Off, On, or switched by jobs") {
+  Vivarium v;
+  v.in.aux_modes = {AuxMode::OFF, AuxMode::ON, AuxMode::JOBS, AuxMode::JOBS};
+  v.in.aux_job_demand = {true, false, true, false};
+  v.run(2);
+  CHECK_FALSE(v.aux[0]);
+  CHECK(v.aux[1]);
+  CHECK(v.aux[2]);
+  CHECK_FALSE(v.aux[3]);
+  v.in.aux_job_demand[2] = false;
+  v.run(2);
+  CHECK_FALSE(v.aux[2]);
+}
+
+TEST_CASE("clock battery: a clock that lost time while off is reported once network time arrives") {
+  Vivarium v;
+  v.ctl->network_time_synced();  // first ever sync: just remembers the clock has been set
+  CHECK(v.stored.rtc_ever_set);
+  CHECK_FALSE(v.ctl->clock_battery_fault());
+
+  Vivarium after_restart;
+  after_restart.stored.rtc_ever_set = true;
+  after_restart.ctl->begin(0, after_restart.stored);
+  after_restart.ctl->set_clock_ok_at_boot(false);
+  after_restart.ctl->network_time_synced();
+  CHECK(after_restart.ctl->clock_battery_fault());
+  CHECK(after_restart.logged("check the DS3231 battery"));
+}
+
+TEST_CASE("self-tune: first tune once the target's been held, PI gains stored, peers held") {
+  Vivarium v(quick());
+  v.in.heaters[3].mode = HeaterMode::AUTO;  // heater 4 shares zone 1 with heater 1
+  v.in.heaters[3].links = 0b001;
+  REQUIRE(v.run_until([&] { return v.ctl->tuning(0) || v.ctl->tuning(3); }, 3600));
+  const int h = v.ctl->tuning(0) ? 0 : 3;
+  CHECK(v.logged("self-tune started (first tune)"));
+  CHECK(v.logged("heaters sharing its zones held"));
+  REQUIRE(v.run_until([&] { return !v.ctl->tuning(h); }, 3600));
+  CHECK(v.logged("self-tune done"));
+  CHECK(v.in.heaters[h].kp == doctest::Approx(0.15f));  // 0.75 x the autotuner's 0.2
+  CHECK(v.in.heaters[h].ki == doctest::Approx(0.0009f));
+  CHECK(v.stored.tuned[h].links == 0b001);
+  CHECK(v.stored.tuned[h].peers != 0);
+  v.run(60);
+  CHECK(v.pids[h].kp() == doctest::Approx(0.075f));  // shared between the two Auto heaters on zone 1
+}
+
+TEST_CASE("self-tune: 'retune now' starts at once; a request for a heater not in Auto is dropped") {
+  Vivarium v;
+  v.in.auto_tune = false;
+  v.run(300);
+  v.ctl->request_retune(3);
+  v.run(20);
+  CHECK(v.logged("Retune request dropped: heater not in Auto"));
+  v.ctl->request_retune(1);
+  v.run(20);
+  CHECK(v.ctl->tuning(1));
+  CHECK(v.logged("Heater 2 self-tune started (requested)"));
+}
+
+TEST_CASE("alarms: below min, at max, job faults") {
+  Vivarium v;
+  for (auto &h : v.in.heaters)
+    h.mode = HeaterMode::OFF;
+  v.in.zones[0].min = 25.0f;
+  v.in.zones[2].max = 43.0f;
+  v.temp[2] = 44.5f;
+  v.in.job_faults = "Job 2: switch.fogger didn't turn on";
+  v.run(5);
+  CHECK(v.ctl->zone_below_min(0));
+  CHECK(v.ctl->zone_at_max(2));
+  CHECK(v.ctl->alarms().find("Zone 1 below min (2") == 0);
+  CHECK(v.ctl->alarms().find("; Zone 3 at max (4") != std::string::npos);
+  CHECK(v.ctl->alarms().find("; Job 2: switch.fogger didn't turn on") != std::string::npos);
+  CHECK(v.logged("Alarm raised: Zone 1 below min"));
+  v.in.zones[0].min = 18.0f;
+  v.in.job_faults.clear();
+  v.temp[2] = 30.0f;
+  v.run(2);
+  CHECK(v.ctl->alarms().empty());
+  CHECK(v.logged("All alarms cleared"));
+}
+
+TEST_CASE("a heater active with no zone linked gets no power and is reported") {
+  Vivarium v;
+  v.in.heaters[0].links = 0;
+  v.run(30);
+  CHECK(v.ctl->no_zone_linked(0));
+  CHECK_FALSE(v.ctl->scram_closed());  // never closes with an active heater linked to nothing
+}

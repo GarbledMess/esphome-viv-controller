@@ -1,0 +1,126 @@
+# The controller itself: SCRAM, self-tests, buzzer, schedules, history and the /schedule page.
+# Hardware-independent: the hardware package supplies scram_relay, watcher_ok, watcher_test,
+# buzzer_out and the clocks (rtc_time, network time).
+
+rtttl:
+  id: buzzer
+  output: buzzer_out
+  gain: 100%
+
+switch:
+  - platform: template
+    id: auto_tune
+    name: "Automatic PID tuning"
+    icon: mdi:tune-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: watcher_fitted
+    name: "Independent watcher fitted"
+    icon: mdi:shield-check-outline
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+select:
+  - platform: template
+    id: buzzer_mode
+    name: "Buzzer"
+    icon: mdi:volume-high
+    entity_category: config
+    options: ["Off (not fitted)", "Jobs only", "Jobs and SCRAM", "Jobs, SCRAM and alarms"]
+    initial_option: "Off (not fitted)"
+    optimistic: true
+    restore_value: true
+
+number:
+  - platform: template
+    id: buzzer_volume
+    name: "Buzzer volume"
+    entity_category: config
+    unit_of_measurement: "%"
+    min_value: 10
+    max_value: 100
+    step: 10
+    initial_value: 100
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: scram_margin
+    name: "SCRAM margin above zone max"
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 2
+    max_value: 20
+    step: 0.5
+    initial_value: 10
+    optimistic: true
+    restore_value: true
+
+text_sensor:
+  - platform: version
+    name: "Firmware version"
+
+sensor:
+  - platform: uptime
+    name: "Uptime"
+
+button:
+  - platform: restart
+    name: "Restart"
+
+# Schedules, jobs, 24 h history and the /schedule page
+reptile_schedule:
+  id: sched
+  time_id: rtc_time
+  update_interval: 60s
+  relays:
+    - name: "SCRAM"
+      switch: scram_relay
+
+viv_control:
+  id: viv
+  schedule_id: sched
+  time_id: rtc_time
+  auto_tune: auto_tune
+  scram:
+    relay: scram_relay
+    margin: scram_margin
+    tripped:
+      name: "SCRAM tripped"
+    heater_power:
+      name: "Heater power (SCRAM closed)"
+    reason:
+      name: "SCRAM reason"
+    reset:
+      name: "SCRAM reset"
+    test_trip:
+      name: "SCRAM test (trip now)"
+  watcher:
+    fitted: watcher_fitted
+    ok: watcher_ok
+    test: watcher_test
+  buzzer:
+    rtttl: buzzer
+    mode: buzzer_mode
+    volume: buzzer_volume
+    silence:
+      name: "Silence buzzer"
+    test:
+      name: "Test buzzer"
+  status:
+    relay_fault:
+      name: "SCRAM relay fault"
+    clock_battery_fault:
+      name: "Clock battery fault"
+    clock_not_set:
+      name: "Clock not set"
+    any_alarm:
+      name: "Any alarm"
+    self_test:
+      name: "Self-test"
+    alarms:
+      name: "Alarms"
+    run_self_test:
+      name: "Run self-test"

@@ -9,12 +9,12 @@
 #include <cmath>
 #include <cstdint>
 
-#ifdef REPTILE_ZC
+#ifdef VIV_ZERO_CROSS
 #include "driver/pulse_cnt.h"
 #endif
 
 namespace esphome {
-namespace reptile_schedule {
+namespace viv_control {
 
 class ZeroCrossMonitor {
  public:
@@ -30,11 +30,11 @@ class ZeroCrossMonitor {
   int pin_{-1};
   float hz_{NAN};
   uint32_t last_ms_{0};
-#ifdef REPTILE_ZC
+#ifdef VIV_ZERO_CROSS
   pcnt_unit_handle_t unit_{nullptr};
   pcnt_channel_handle_t chan_{nullptr};
 #endif
 };
 
-}  // namespace reptile_schedule
+}  // namespace viv_control
 }  // namespace esphome

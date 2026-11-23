@@ -39,10 +39,6 @@ substitutions:
 esphome:
   name: ${name}
   friendly_name: Viv Watcher
-  on_boot:
-    - priority: -100
-      then:
-        - lambda: "id(boot_ms) = millis();"
 
 esp32:
   board: esp32-c3-devkitm-1
@@ -99,29 +95,33 @@ uart:
 rs485_watch:
   id: watch
   uart_id: uart_bus
+  relay: watcher_relay
+  ok_line: ok_line
+  test_line: test_line
   zones:
     - address: ${probe1_address}
+      cut_off: z1_cut
+      watched: z1_watched
       temperature:
         name: "Zone 1 temperature (watcher)"
     - address: ${probe2_address}
+      cut_off: z2_cut
+      watched: z2_watched
       temperature:
         name: "Zone 2 temperature (watcher)"
     - address: ${probe3_address}
+      cut_off: z3_cut
+      watched: z3_watched
       temperature:
         name: "Zone 3 temperature (watcher)"
-
-globals:
-  - id: boot_ms
-    type: uint32_t
-    initial_value: "0"
-  - id: tripped              # latched cut, survives restarts
-    type: bool
-    restore_value: true
-    initial_value: "false"
-  - id: trip_reason
-    type: std::string
-  - id: state_text
-    type: std::string
+  allowing_heating:
+    name: "Watcher allows heating"
+  tripped:
+    name: "Watcher tripped"
+  state:
+    name: "Watcher state"
+  reset:
+    name: "Reset watcher"
 
 number:
   - platform: template
@@ -203,80 +203,7 @@ binary_sensor:
         pulldown: true
     filters:
       - delayed_on_off: 100ms
-  - platform: template
-    name: "Watcher allows heating"
-    lambda: "return id(watcher_relay).state;"
-  - platform: template
-    name: "Watcher tripped"
-    device_class: problem
-    lambda: "return id(tripped);"
-
-text_sensor:
-  - platform: template
-    name: "Watcher state"
-    icon: mdi:shield-check-outline
-    update_interval: 5s
-    lambda: "return id(state_text);"
 
 button:
-  - platform: template
-    name: "Reset watcher"
-    icon: mdi:restart-alert
-    on_press:
-      - lambda: |-
-          id(tripped) = false;
-          id(trip_reason) = "";
-          ESP_LOGW("watch", "Trip reset by user");
   - platform: restart
     name: "Restart watcher"
-
-interval:
-  - interval: 1s
-    then:
-      - lambda: |-
-          const uint32_t now = millis();
-          number::Number *cut[3] = {id(z1_cut), id(z2_cut), id(z3_cut)};
-          switch_::Switch *watched[3] = {id(z1_watched), id(z2_watched), id(z3_watched)};
-          auto trip = [&](const std::string &why) {
-            if (!id(tripped)) ESP_LOGE("watch", "CUT: %s", why.c_str());
-            if (!id(tripped) || id(trip_reason).empty()) id(trip_reason) = why;
-            id(tripped) = true;
-          };
-          char b[96];
-          bool ready = true;
-          std::string waiting;
-          for (int z = 0; z < 3; z++) {
-            if (!watched[z]->state) continue;
-            const uint32_t age = id(watch).age_ms(z);
-            const float t = id(watch).temperature(z);
-            if (age == UINT32_MAX) {   // not heard since start
-              ready = false;
-              snprintf(b, sizeof(b), "zone %d probe", z + 1);
-              waiting += (waiting.empty() ? "" : ", ") + std::string(b);
-              continue;
-            }
-            if (age > 10UL * 60UL * 1000UL) {
-              snprintf(b, sizeof(b), "Zone %d probe silent for 10 minutes", z + 1);
-              trip(b);
-            } else if (!std::isnan(t) && t >= cut[z]->state) {
-              snprintf(b, sizeof(b), "Zone %d at %.1f C (watcher cut-off %.1f C)", z + 1, t, cut[z]->state);
-              trip(b);
-            }
-          }
-          const uint32_t bus = id(watch).bus_age_ms();
-          if (bus != UINT32_MAX && bus > 120000) trip("Bus quiet for 2 minutes: the main controller has stopped polling");
-          if (bus == UINT32_MAX) { ready = false; if (waiting.empty()) waiting = "the bus"; }
-
-          const bool test = id(test_line).state;
-          const bool allow = !id(tripped) && ready && !test;
-          if (allow != id(watcher_relay).state) {
-            if (allow) id(watcher_relay).turn_on(); else id(watcher_relay).turn_off();
-          }
-          // "Allows heating" follows the relay, a moment after it closes.
-          const bool ok = allow && id(watcher_relay).state;
-          if (ok != id(ok_line).state) { if (ok) id(ok_line).turn_on(); else id(ok_line).turn_off(); }
-
-          if (id(tripped)) id(state_text) = "Cut: " + (id(trip_reason).empty() ? std::string("latched before a restart") : id(trip_reason)) + " (press Reset watcher)";
-          else if (test) id(state_text) = "Open for the proof test";
-          else if (!ready) id(state_text) = "Waiting for " + waiting;
-          else id(state_text) = "Allowing heating";

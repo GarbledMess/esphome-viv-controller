@@ -250,7 +250,7 @@ SdLogger::Flush SdLogger::flush_batch_() {
         f = nullptr;
         for (int i = 1; i < 10; i++) {
           const std::string alt = path.substr(0, path.size() - 4) + "-" + std::to_string(i) + ".rlg";
-          struct stat st {};
+          struct stat st{};
           if (stat(alt.c_str(), &st) != 0) {
             rename(path.c_str(), alt.c_str());
             ESP_LOGW(TAG, "Log layout changed; kept old %s as %s", name.c_str(), alt.c_str());

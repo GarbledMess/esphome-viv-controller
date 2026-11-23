@@ -39,11 +39,11 @@ static constexpr int BATCH_RECORDS = 5;  // write to the card every 5 minutes
 static constexpr uint32_t UNDATED = 0xFFFFFFFFu;
 
 struct SdMessage {
-  uint8_t kind;    // 0 = data record, 1 = event text
-  uint8_t len;     // payload length
-  uint16_t slot;   // data: minute of the UTC day, or rlog::NO_SLOT (undated)
-  uint32_t day;    // data: UTC day number, or UNDATED
-  char file[20];   // event: file name
+  uint8_t kind;   // 0 = data record, 1 = event text
+  uint8_t len;    // payload length
+  uint16_t slot;  // data: minute of the UTC day, or rlog::NO_SLOT (undated)
+  uint32_t day;   // data: UTC day number, or UNDATED
+  char file[20];  // event: file name
   uint8_t payload[SD_PAYLOAD_MAX];
 };
 

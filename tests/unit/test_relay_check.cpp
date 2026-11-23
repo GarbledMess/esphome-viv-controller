@@ -1,0 +1,173 @@
+#include <doctest/doctest.h>
+
+#include <cmath>
+
+#include <string>
+#include <vector>
+
+#include "relay_check.h"
+
+using namespace esphome::viv_control;
+
+namespace {
+const Timing T;
+struct Log {
+  std::vector<std::string> lines;
+  std::function<void(const std::string &)> fn() {
+    return [this](const std::string &s) { this->lines.push_back(s); };
+  }
+};
+constexpr uint32_t BOOT = 0;
+constexpr uint32_t LATER = 10 * SECOND_MS;
+}  // namespace
+
+TEST_CASE("relay monitor: welded contacts (mains with the relay off)") {
+  RelayMonitor m;
+  Log log;
+  m.update(false, false, 100.0f, LATER, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::STUCK_CLOSED);
+  REQUIRE(log.lines.size() == 1);
+  CHECK(log.lines[0].find("SCRAM relay stuck closed") != std::string::npos);
+  m.update(false, false, 0.0f, LATER + 1000, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::NONE);
+  CHECK(log.lines.back() == "Relay check OK again");
+}
+
+TEST_CASE("relay monitor: no mains with the relay on") {
+  RelayMonitor m;
+  Log log;
+  m.update(true, false, 0.0f, LATER, BOOT, T, log.fn());  // relay just changed: waits
+  CHECK(m.fault() == RelayFault::NONE);
+  m.update(true, false, 0.0f, LATER + T.relay_judge + 1, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::NO_MAINS);
+  m.update(true, false, 100.0f, LATER + T.relay_judge + 2, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::NONE);
+}
+
+TEST_CASE("relay monitor: the watcher's relay stuck closed") {
+  RelayMonitor m;
+  Log log;
+  m.update(true, true, 100.0f, LATER, BOOT, T, log.fn());
+  m.update(true, true, 100.0f, LATER + T.relay_judge + 1, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::WATCHER_STUCK);
+  m.update(true, true, 0.0f, LATER + T.relay_judge + 2, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::NONE);
+}
+
+TEST_CASE("relay monitor: nothing judged without a reading, or straight after boot") {
+  RelayMonitor m;
+  Log log;
+  m.update(false, false, NAN, LATER, BOOT, T, log.fn());
+  m.update(false, false, 100.0f, T.relay_boot_judge, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::NONE);
+  CHECK(log.lines.empty());
+}
+
+namespace {
+ProofTest::Input closed(RelayFault f = RelayFault::NONE) {
+  ProofTest::Input in{};
+  in.scram_closed = true;
+  in.clock_valid = true;
+  in.hour = 9;
+  in.day_of_year = 100;
+  in.relay_fault = f;
+  in.mains_hz = 100.0f;
+  in.watcher_ok = true;
+  return in;
+}
+}  // namespace
+
+TEST_CASE("proof test: the full sequence with a watcher") {
+  ProofTest p;
+  Log log;
+  auto in = closed();
+  in.watcher_fitted = true;
+  p.request();
+  uint32_t now = 1000;
+  CHECK(p.update(in, now, T, log.fn()) == ProofTest::Command::NONE);
+  CHECK(p.running());
+  CHECK(log.lines.back() == "Relay self-test started");
+  now += T.proof_outputs_off + 1;
+  CHECK(p.update(in, now, T, log.fn()) == ProofTest::Command::OPEN_RELAY);
+  now += T.proof_relay_open + 1;
+  CHECK(p.update(in, now, T, log.fn()) == ProofTest::Command::CLOSE_RELAY);
+  now += T.proof_relay_closed + 1;
+  CHECK(p.update(in, now, T, log.fn()) == ProofTest::Command::WATCHER_OPEN);
+  CHECK(log.lines.back() == "Relay self-test: SCRAM relay passed");
+  in.mains_hz = 0.0f;
+  in.watcher_ok = false;
+  now += T.proof_watcher_open + 1;
+  CHECK(p.update(in, now, T, log.fn()) == ProofTest::Command::WATCHER_CLOSE);
+  CHECK(log.lines.back() == "Relay self-test: watcher relay opened");
+  CHECK(p.update(in, now + 100, T, log.fn()) == ProofTest::Command::NONE);
+  in.watcher_ok = true;
+  CHECK(p.update(in, now + 200, T, log.fn()) == ProofTest::Command::RESETTLE);
+  CHECK(log.lines.back() == "Relay self-test: watcher back, passed");
+  CHECK_FALSE(p.running());
+}
+
+TEST_CASE("proof test: failures are reported") {
+  ProofTest p;
+  Log log;
+  p.request();
+  auto in = closed(RelayFault::NO_MAINS);
+  uint32_t now = 0;
+  p.update(in, now, T, log.fn());
+  now += T.proof_outputs_off + 1;
+  p.update(in, now, T, log.fn());
+  now += T.proof_relay_open + 1;
+  p.update(in, now, T, log.fn());
+  now += T.proof_relay_closed + 1;
+  CHECK(p.update(in, now, T, log.fn()) == ProofTest::Command::NONE);
+  CHECK(log.lines.back() == "Relay self-test: FAILED (no mains at dimmer with relay on)");
+  CHECK_FALSE(p.running());
+
+  ProofTest w;
+  auto win = closed();
+  win.watcher_fitted = true;
+  w.request();
+  now = 0;
+  w.update(win, now, T, log.fn());
+  for (uint32_t step : {T.proof_outputs_off, T.proof_relay_open, T.proof_relay_closed, T.proof_watcher_open}) {
+    now += step + 1;
+    w.update(win, now, T, log.fn());
+  }
+  CHECK(log.lines.back() == "Relay self-test: watcher relay FAILED to cut mains");
+  win.watcher_ok = false;
+  w.update(win, now + 1, T, log.fn());
+  w.update(win, now + 2 + T.proof_watcher_back, T, log.fn());
+  CHECK(log.lines.back() == "Relay self-test: watcher didn't allow heating again within 15 s");
+}
+
+TEST_CASE("proof test: daily at noon, once a day; waits for a self-tune; stops if SCRAM opens") {
+  ProofTest p;
+  Log log;
+  auto in = closed();
+  in.hour = 12;
+  p.update(in, 0, T, log.fn());
+  CHECK(p.running());
+  in.scram_closed = false;
+  p.update(in, 1, T, log.fn());
+  CHECK_FALSE(p.running());
+  CHECK(log.lines.back() == "Relay self-test stopped: SCRAM opened");
+  in.scram_closed = true;
+  p.update(in, 2, T, log.fn());
+  CHECK_FALSE(p.running());  // already done today
+
+  ProofTest q;
+  auto tuning = closed();
+  tuning.tuning = true;
+  q.request();
+  q.update(tuning, 0, T, log.fn());
+  CHECK_FALSE(q.running());
+  tuning.tuning = false;
+  q.update(tuning, 1, T, log.fn());
+  CHECK(q.running());
+
+  ProofTest open;
+  auto relay_open = closed();
+  relay_open.scram_closed = false;
+  open.request();
+  open.update(relay_open, 0, T, log.fn());
+  CHECK(log.lines.back() == "Relay self-test: relay open, no mains at dimmer: OK");
+}

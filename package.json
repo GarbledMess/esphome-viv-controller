@@ -1,0 +1,17 @@
+{
+  "name": "esphome-viv-controller-web",
+  "private": true,
+  "description": "Lint and test tooling for the controller's /schedule page (components/reptile_schedule/web)",
+  "type": "module",
+  "scripts": {
+    "lint": "eslint components/reptile_schedule/web && stylelint \"components/reptile_schedule/web/*.css\" && html-validate components/reptile_schedule/web/*.html"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.15.0",
+    "globals": "^17.14.0",
+    "html-validate": "^11.21.1",
+    "stylelint": "^18.1.0",
+    "stylelint-config-standard": "^41.1.0"
+  }
+}

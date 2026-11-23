@@ -3,12 +3,12 @@
 #include "esphome/core/log.h"
 
 namespace esphome {
-namespace reptile_schedule {
+namespace viv_control {
 
-static const char *const TAG = "reptile_zc";
+static const char *const TAG = "viv_control.zero_cross";
 
 void ZeroCrossMonitor::setup() {
-#ifdef REPTILE_ZC
+#ifdef VIV_ZERO_CROSS
   if (this->pin_ < 0)
     return;
   pcnt_unit_config_t ucfg{};
@@ -40,7 +40,7 @@ void ZeroCrossMonitor::setup() {
 }
 
 void ZeroCrossMonitor::poll(uint32_t now_ms) {
-#ifdef REPTILE_ZC
+#ifdef VIV_ZERO_CROSS
   if (this->unit_ == nullptr)
     return;
   if (this->last_ms_ == 0) {
@@ -59,5 +59,5 @@ void ZeroCrossMonitor::poll(uint32_t now_ms) {
 #endif
 }
 
-}  // namespace reptile_schedule
+}  // namespace viv_control
 }  // namespace esphome

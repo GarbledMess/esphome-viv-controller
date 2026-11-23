@@ -1,0 +1,81 @@
+#include "viv_sim.h"
+
+#include "esphome/components/viv_control/power_curve.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/log.h"
+
+namespace esphome {
+namespace viv_sim {
+
+static const char *const TAG = "viv_sim";
+static constexpr float ROOM = 20.0f;
+static constexpr float LAMP_RISE = 25.0f;
+static constexpr float TAU_S = 60.0f;
+static constexpr uint32_t PROBE_EVERY_MS = 5000;
+
+void SimOutput::write_state(float state) {
+  this->level_ = state;
+  if (this->channel_ < 0 && state > 0.0f)
+    ESP_LOGI(TAG, "buzz %.2f", state);
+}
+
+void VivSim::setup() {
+  this->temp_.fill(22.0f);
+  if (this->controller_ != nullptr)
+    this->controller_->set_mains_source([this]() { return this->mains_() ? 100.0f : 0.0f; });
+  this->register_service(&VivSim::fake, "fake", {"what", "heater", "flag"});
+}
+
+bool VivSim::mains_() const {
+  const bool watcher_closed = !this->watcher_trip_ && !(this->watcher_test_ != nullptr && this->watcher_test_->state);
+  return this->scram_ != nullptr && this->scram_->state && watcher_closed;
+}
+
+void VivSim::fake(std::string what, int32_t heater, bool flag) {
+  const int h = heater - 1;
+  if (what == "blown" && h >= 0 && h < 8)
+    this->blown_[h] = flag;
+  else if (what == "short" && h >= 0 && h < 8)
+    this->shorted_[h] = flag;
+  else if (what == "wtrip")
+    this->watcher_trip_ = flag;
+  ESP_LOGW(TAG, ">>> fake %s %d = %d", what.c_str(), (int) heater, (int) flag);
+}
+
+void VivSim::step_() {
+  // Heater h heats zone h.
+  for (size_t z = 0; z < this->temp_sensors_.size(); z++) {
+    float p = 0.0f;
+    if (z < this->dimmers_.size())
+      p = viv_control::power_at_setting(this->dimmers_[z]->level());
+    if (this->blown_[z])
+      p = 0.0f;
+    if (this->shorted_[z])
+      p = 1.0f;
+    if (!this->mains_())
+      p = 0.0f;
+    this->temp_[z] += (ROOM + LAMP_RISE * p - this->temp_[z]) / TAU_S;
+  }
+}
+
+void VivSim::loop() {
+  const uint32_t now = millis();
+  if (now - this->last_step_ >= 1000) {
+    this->last_step_ = now;
+    this->step_();
+    if (this->watcher_ok_ != nullptr)
+      this->watcher_ok_->publish_state(!this->watcher_trip_ &&
+                                       !(this->watcher_test_ != nullptr && this->watcher_test_->state));
+  }
+  if (now - this->last_report_ >= PROBE_EVERY_MS) {
+    this->last_report_ = now;
+    for (size_t z = 0; z < this->temp_sensors_.size(); z++) {
+      this->temp_sensors_[z]->publish_state(roundf(this->temp_[z] * 10.0f) / 10.0f);
+      if (this->humidity_sensors_[z] != nullptr)
+        this->humidity_sensors_[z]->publish_state(60.0f);
+    }
+  }
+}
+
+}  // namespace viv_sim
+}  // namespace esphome

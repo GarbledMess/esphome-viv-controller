@@ -9,16 +9,17 @@ namespace rlog {
 
 uint16_t record_size_for(int n_values) {
   const int raw = 4 + 2 * n_values + 1;
-  uint16_t s = 8;
+  int s = 8;
   while (s < raw)
-    s <<= 1;
-  return s;
+    s *= 2;
+  return static_cast<uint16_t>(s);
 }
 
 std::vector<uint8_t> build_header(const Layout &l, bool slotted, uint32_t day) {
   std::vector<uint8_t> h(HEADER_SIZE, 0);
   uint8_t *p = h.data();
-  memcpy(p, "RLG1", 4);
+  static const char MAGIC[4] = {'R', 'L', 'G', '1'};
+  std::copy(MAGIC, MAGIC + 4, p);
   p[4] = l.n_values;
   p[5] = l.n_relays;
   put_u16(p + 6, l.record_size);
@@ -36,7 +37,7 @@ std::vector<uint8_t> build_header(const Layout &l, bool slotted, uint32_t day) {
     const size_t len = std::min(n.size(), (size_t) 63);
     if (pos + len + 1 > SECTOR)
       break;
-    memcpy(p + SECTOR + pos, n.data(), len);
+    std::copy(n.data(), n.data() + len, p + SECTOR + pos);
     pos += len + 1;  // NUL already present
   }
   put_u16(p + 14, (uint16_t) pos);
@@ -87,8 +88,8 @@ bool read_info(FILE *f, Info &out, bool with_names) {
 }
 
 bool matches(const Info &i, const Layout &l) {
-  return i.n_values == l.n_values && i.n_relays == l.n_relays && i.record_size == l.record_size &&
-         i.slots == SLOTS && i.header_size == HEADER_SIZE;
+  return i.n_values == l.n_values && i.n_relays == l.n_relays && i.record_size == l.record_size && i.slots == SLOTS &&
+         i.header_size == HEADER_SIZE;
 }
 
 bool create_slotted(FILE *f, const Layout &l, uint32_t day) {
@@ -112,7 +113,8 @@ bool write_slots(FILE *f, const Layout &l, const uint16_t *slots, const uint8_t 
     return false;
   uint8_t *s = sum + SUMMARY_OFFSET;
   uint16_t filled = get_u16(s);
-  uint8_t *mn = s + 2, *mx = mn + 2 * l.n_values, *on = mx + 2 * l.n_values;
+  const size_t nv2 = 2 * static_cast<size_t>(l.n_values);
+  uint8_t *mn = s + 2, *mx = mn + nv2, *on = mx + nv2;
 
   for (int k = 0; k < n; k++) {
     if (slots[k] >= SLOTS)
@@ -127,21 +129,21 @@ bool write_slots(FILE *f, const Layout &l, const uint16_t *slots, const uint8_t 
       return false;
     // Summary
     for (int i = 0; i < l.n_values; i++) {
-      const int16_t v = get_i16(r + 4 + 2 * i);
+      const int16_t v = get_i16(r + 4 + 2 * static_cast<size_t>(i));
       if (v == NO_VALUE)
         continue;
-      const int16_t a = get_i16(mn + 2 * i), b = get_i16(mx + 2 * i);
+      const int16_t a = get_i16(mn + 2 * static_cast<size_t>(i)), b = get_i16(mx + 2 * static_cast<size_t>(i));
       if (a == NO_VALUE || v < a)
-        put_u16(mn + 2 * i, (uint16_t) v);
+        put_u16(mn + 2 * static_cast<size_t>(i), (uint16_t) v);
       if (b == NO_VALUE || v > b)
-        put_u16(mx + 2 * i, (uint16_t) v);
+        put_u16(mx + 2 * static_cast<size_t>(i), (uint16_t) v);
     }
     if (was_empty) {
       filled++;
-      const uint8_t bits = r[4 + 2 * l.n_values];
+      const uint8_t bits = r[4 + nv2];
       for (int i = 0; i < l.n_relays; i++)
         if (bits & (1 << i))
-          put_u16(on + 2 * i, get_u16(on + 2 * i) + 1);
+          put_u16(on + 2 * static_cast<size_t>(i), get_u16(on + 2 * static_cast<size_t>(i)) + 1);
     }
   }
   put_u16(s, filled);

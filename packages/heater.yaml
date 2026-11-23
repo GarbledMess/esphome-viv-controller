@@ -1,0 +1,149 @@
+# One heater: a dimmer channel (dim${n}, from the hardware) with its own PID, regulating on any
+# set of zones. vars: n (1-based), and link_z1..link_z3: RESTORE_DEFAULT_ON or RESTORE_DEFAULT_OFF
+# (whether it starts linked to each zone).
+
+climate:
+  - platform: pid
+    id: h${n}_pid
+    name: "Heater ${n} PID"
+    sensor: h${n}_ctrl_temp
+    default_target_temperature: 25
+    heat_output: h${n}_pid_out
+    visual:
+      min_temperature: 15
+      max_temperature: 60
+      temperature_step: 0.5
+    # Gentle defaults, stable across a wide range of vivariums in simulation. The controller
+    # self-tunes each heater and stores proper gains (Heater N PID Kp / Ki).
+    control_parameters:
+      kp: 0.07
+      ki: 0.0001
+      kd: 0.0
+      min_integral: 0     # heat only: a lamp cannot cool, so no negative integral
+      max_integral: 1
+      output_averaging_samples: 3
+
+sensor:
+  - platform: pid
+    climate_id: h${n}_pid
+    name: "Heater ${n} PID error"
+    type: ERROR
+
+select:
+  - platform: template
+    id: h${n}_mode
+    name: "Heater ${n} mode"
+    options: ["Off", "Auto", "Manual"]
+    initial_option: "Off"
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h${n}_regulate
+    name: "Heater ${n} regulates on"
+    entity_category: config
+    options: ["Average of linked zones", "Coolest linked zone", "Hottest linked zone"]
+    initial_option: "Hottest linked zone"
+    optimistic: true
+    restore_value: true
+
+number:
+  - platform: template
+    id: h${n}_manual
+    name: "Heater ${n} manual output"
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h${n}_kp
+    name: "Heater ${n} PID Kp"
+    entity_category: config
+    min_value: 0
+    max_value: 2
+    step: 0.0001
+    initial_value: 0.07
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h${n}_ki
+    name: "Heater ${n} PID Ki"
+    entity_category: config
+    min_value: 0
+    max_value: 0.05
+    step: 0.000001
+    initial_value: 0.0001
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: h${n}_kd
+    name: "Heater ${n} PID Kd"
+    entity_category: config
+    min_value: 0
+    max_value: 50
+    step: 0.01
+    initial_value: 0
+    optimistic: true
+    restore_value: true
+
+switch:
+  - platform: template
+    id: link_h${n}_z1
+    name: "Heater ${n} linked to zone 1"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: ${link_z1}
+  - platform: template
+    id: link_h${n}_z2
+    name: "Heater ${n} linked to zone 2"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: ${link_z2}
+  - platform: template
+    id: link_h${n}_z3
+    name: "Heater ${n} linked to zone 3"
+    icon: mdi:link-variant
+    entity_category: config
+    optimistic: true
+    restore_mode: ${link_z3}
+
+viv_control:
+  heaters:
+    - pid: h${n}_pid
+      dimmer: dim${n}
+      mode: h${n}_mode
+      regulate: h${n}_regulate
+      manual: h${n}_manual
+      kp: h${n}_kp
+      ki: h${n}_ki
+      kd: h${n}_kd
+      links:
+        - link_h${n}_z1
+        - link_h${n}_z2
+        - link_h${n}_z3
+      regulated_temperature:
+        id: h${n}_ctrl_temp
+        name: "Heater ${n} regulated temperature"
+      demand: h${n}_pid_out
+      output:
+        id: h${n}_output
+        name: "Heater ${n} output"
+      tuning:
+        name: "Heater ${n} autotune running"
+      lamp_fault:
+        name: "Heater ${n} lamp or dimmer fault"
+      cant_reach_target:
+        name: "Heater ${n} can't reach target"
+      no_zone_linked:
+        name: "Heater ${n} has no zone linked"
+      retune:
+        name: "Heater ${n} retune now"
+
+reptile_schedule:
+  heaters:
+    - name: "Heater ${n}"
+      output: h${n}_output

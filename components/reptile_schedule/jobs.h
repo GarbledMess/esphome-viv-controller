@@ -38,19 +38,19 @@ struct Job {
   std::string error;  // why the text didn't parse ("" if it did, or if empty)
   std::string name;
   Run run{Run::NONE};
-  int from{-1}, to{-1};          // window, minutes of day; -1 = all day
-  std::vector<int> at;           // TIMES: minutes of day
-  int every{0};                  // EVERY: minutes
-  uint32_t for_s{0};             // pulse length; 0 = follow the trigger
+  int from{-1}, to{-1};  // window, minutes of day; -1 = all day
+  std::vector<int> at;   // TIMES: minutes of day
+  int every{0};          // EVERY: minutes
+  uint32_t for_s{0};     // pulse length; 0 = follow the trigger
   bool has_cond{false};
   Source src;
   Op op{Op::FLAG};
-  bool negate{false};            // flags: "!alarm"
+  bool negate{false};                      // flags: "!alarm"
   std::vector<std::pair<int, float>> thr;  // (minute, threshold); one entry = fixed
-  std::string text;              // EQ / NE: the state to compare with
+  std::string text;                        // EQ / NE: the state to compare with
   float hys{-1};
-  uint32_t max_s{0};             // longest single run, 0 = no limit
-  uint32_t rest_s{0};            // off at least this long between runs
+  uint32_t max_s{0};   // longest single run, 0 = no limit
+  uint32_t rest_s{0};  // off at least this long between runs
   // One Home Assistant entity (optionally an attribute) a job can read, in if= and/or level=.
   std::string ha_entity, ha_attr;
   // level=: a value worked out continuously from a source, sent as {level} while running.
@@ -59,9 +59,9 @@ struct Job {
   std::vector<std::pair<float, float>> level_pts;  // (input, output), sorted by input
   float step{1.0f};
   Target target{Target::NONE};
-  int aux{0};                    // 0-based
+  int aux{0};  // 0-based
   std::string start, stop, entity;
-  std::string sound;             // buzzer tune when it starts: chirp, chime, alert, scram, or an RTTTL string
+  std::string sound;  // buzzer tune when it starts: chirp, chime, alert, scram, or an RTTTL string
   std::vector<std::pair<std::string, std::string>> data;
 };
 
@@ -90,9 +90,9 @@ class Engine {
   static constexpr int MAX_JOBS = 16;
   struct Inputs {
     uint32_t now_ms{0};
-    int minute{-1};        // local minute of day, -1 = clock not set
-    float minute_f{-1};    // the same with seconds, for smooth time levels
-    int32_t day{0};        // any number that changes once a day (with minute: unique event key)
+    int minute{-1};                              // local minute of day, -1 = clock not set
+    float minute_f{-1};                          // the same with seconds, for smooth time levels
+    int32_t day{0};                              // any number that changes once a day (with minute: unique event key)
     std::function<float(const Source &)> value;  // controller readings; NaN = no reading
     std::function<const std::string *(int job)> ha_state;  // job's HA input; nullptr = nothing yet
   };
@@ -130,7 +130,7 @@ class Engine {
     bool max_latched{false};  // stopped by max run: wait for the trigger to clear
     bool manual{false};
     uint32_t since{0};
-    uint32_t end{0};          // pulse end (valid while running && end != 0)
+    uint32_t end{0};  // pulse end (valid while running && end != 0)
     uint32_t rest_until{0};
     bool resting{false};
     int64_t last_event{-1};
@@ -138,7 +138,7 @@ class Engine {
     float level{0.0f};
     float sent_level{0.0f};
     uint32_t sent_ms{0};
-    std::string note;         // e.g. "08:00 skipped: resting"
+    std::string note;  // e.g. "08:00 skipped: resting"
   };
   bool in_window_(const Job &j, int m) const;
   void start_(int i, uint32_t now, const std::string &why, uint32_t for_s);

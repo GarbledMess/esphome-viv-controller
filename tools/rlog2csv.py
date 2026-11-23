@@ -10,6 +10,7 @@
 
 No dependencies beyond the Python 3 standard library.
 """
+
 import argparse
 import csv
 import datetime as dt
@@ -34,7 +35,8 @@ class Rlog:
         if len(s0) < SECTOR or s0[:4] != b"RLG1":
             raise ValueError(f"{path}: not an RLOG v1 file")
         (self.nv, self.nr, self.rs, self.interval, self.slots, self.hs, names_len, self.day) = struct.unpack_from(
-            "<BBHHHHHI", s0, 4)
+            "<BBHHHHHI", s0, 4
+        )
         p = 32
         (self.filled,) = struct.unpack_from("<H", s0, p)
         p += 2
@@ -53,7 +55,7 @@ class Rlog:
         return self.names[: self.nv]
 
     def relay_names(self):
-        return self.names[self.nv:]
+        return self.names[self.nv :]
 
     def records(self, slots=None):
         """Yield (time, values, relay_bits). Empty slots are skipped.
@@ -72,7 +74,7 @@ class Rlog:
                 if not chunk:
                     break
                 for i in range(0, len(chunk) - self.rs + 1, self.rs):
-                    yield from self._decode(chunk[i:i + self.rs])
+                    yield from self._decode(chunk[i : i + self.rs])
 
     def _decode(self, r):
         t, *rest = struct.unpack_from(self.fmt, r)
@@ -93,7 +95,7 @@ def expand(paths):
     out = []
     for p in paths:
         out.extend(sorted(glob.glob(p)) if any(c in p for c in "*?[") else [p])
-    return sorted(set(out), key=lambda p: os.path.basename(p))
+    return sorted(set(out), key=os.path.basename)
 
 
 def to_csv(files, dest):
@@ -101,13 +103,16 @@ def to_csv(files, dest):
     header = None
     for path in files:
         lg = Rlog(path)
-        h = ["unix_time", "local_time"] + lg.names
+        h = ["unix_time", "local_time", *lg.names]
         if h != header:
             w.writerow(h)
             header = h
         for t, vals, bits in lg.records():
-            w.writerow(list(fmt_time(t)) + ["" if v is None else f"{v:.1f}" for v in vals] +
-                       [(bits >> i) & 1 for i in range(lg.nr)])
+            w.writerow(
+                list(fmt_time(t))
+                + ["" if v is None else f"{v:.1f}" for v in vals]
+                + [(bits >> i) & 1 for i in range(lg.nr)]
+            )
 
 
 def summary(files):
