@@ -7,7 +7,7 @@
 
 #include "rlog.h"
 
-using namespace esphome::reptile_schedule::rlog;
+using namespace esphome::viv_core::rlog;
 
 TEST_CASE("rlog: value encoding") {
   CHECK(to_value(23.46f) == 235);

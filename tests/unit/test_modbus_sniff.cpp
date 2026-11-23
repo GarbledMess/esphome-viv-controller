@@ -5,7 +5,7 @@
 
 #include "modbus_sniff.h"
 
-using namespace esphome::rs485_watch;
+using namespace esphome::viv_core::watch;
 
 namespace {
 std::vector<uint8_t> frame(std::vector<uint8_t> f) {

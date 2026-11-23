@@ -1,0 +1,64 @@
+# Control: zones, heaters, tuning and schedules
+
+## How control works
+
+- **Zones 1–3** are the three probes. Each zone has:
+  - a **schedule** (up to 12 points per day)
+  - a **min temperature**
+  - a **max temperature**
+- **Heaters 1–4** are the four dimmer channels.
+  - **Linking:** each heater can be linked to **any combination of zones**, and a zone can be linked to several heaters. Use the "Heater N linked to zone M" switches. The default is heater 1 ↔ zone 1, 2 ↔ 2 and 3 ↔ 3, with heater 4 unlinked.
+  - **Mode:** Off, Auto or Manual.
+  - **Regulation:** an Auto heater regulates on the **average**, **coolest** or **hottest** of its linked zones ("Heater N regulates on"), against that zone's target (or the average target).
+  - **Shared zones:** when several Auto heaters regulate the same zone, their efforts add up. Each heater's gains are divided by the number of Auto heaters on its busiest zone, so two lamps on one zone push no harder together than one would alone. In simulation, two self-tuned heaters on one zone without this oscillated by up to 12.5 °C peak to peak.
+- **Limits** apply in every mode:
+  - **Within 1 °C of a zone's max**, every heater linked to that zone throttles down to 0.
+  - **Below a zone's min**, its linked Auto heaters go to full output until the zone is 0.5 °C above min. The max limit still wins.
+  - **Targets** are always kept between min and max − 1 °C.
+- **SCRAM** cuts all heater power when any zone reaches **max + SCRAM margin** (10 °C by default, adjustable 2–20 °C). The trip point never goes above **58 °C**, inside the probes' rated range (−40 to +60 °C); zone max is limited to 55 °C.
+- **Soft start:** heater output rises at most 25 % a second (0 to full in 4 s), so cold lamps warm up gradually with no inrush. Output falls instantly.
+
+## PID tuning: automatic, nothing to do
+
+Each Auto heater is a standard PI controller: it adjusts the lamp until its zone sits on the target. Two things make it behave the same all year without anyone tuning it.
+
+**Output is lamp power, not dimmer setting.** A phase-angle dimmer's power isn't proportional to its setting: for a resistive lamp, the same step changes power about three times more at 50 % than at 20 %. Left alone, a heater tuned while holding at 20 % in summer would respond roughly three times harder at 50 % in winter, enough to make it oscillate. The firmware converts the power it wants into the right dimmer setting, so the controller sees the same response at any operating point. "Heater N output", manual % and minimum boost are all lamp power. In simulation, this alone took vivariums that oscillated in winter (and some in summer) to settling identically in both.
+
+**Each heater measures its own vivarium and tunes itself:**
+
+- **Out of the box** every heater runs on safe default gains (Kp 0.07, Ki 0.0001): stable in every vivarium simulated, but slow to settle.
+- **A heater retunes itself** when any of these is true:
+  - it has never been tuned, or its zone links changed;
+  - at the same target (within 1 °C), it now needs clearly more or less lamp power to hold it than when it was tuned (more than 15 percentage points). Typical causes are a change of season, a colder room or a different lamp;
+  - 60 days have passed since its last tune (backstop).
+- **When it runs:** only once it has held its target for 20 minutes with its schedule flat for at least the next 4 hours, and one heater at a time. Auto heaters sharing a zone with it hold their output during the test, so it measures this heater alone. They're released if the test runs past 12 hours or the heater leaves Auto. The "holding power changed" check only compares like with like: same target, and the same heaters sharing its zones as when it was tuned.
+- **The test:** ESPHome's built-in relay test. It holds the target and steps the lamp's power up and down by the same amount either side of the level holding it (e.g. 0–34 % around 17 % in summer, 46–100 % around 73 % in winter), then measures how the zone responds. Expect a deliberate swing around the target, typically ±0.5 °C and up to about ±1.5 °C in a small vivarium with a slow-reacting probe, for 1–10 hours.
+- **The result** is converted to the Ziegler–Nichols PI rule (no derivative) and saved as that heater's Kp/Ki, kept across reboots. The event log records each start, with the reason, and each result. "Heater N autotune running" shows a test in progress.
+
+Optional controls: **Automatic PID tuning** (on by default) turns self-tuning off, and **Heater N retune now** forces a fresh test. While something overrides the PID (minimum boost, the max throttle, SCRAM or a stale probe), its integral tracks the power the lamp is actually getting. When the override ends it carries on from there, with no jump and no wind-up. In testing, the old approach (zeroing the integral) could lock into an 18–23 °C cycle between boost and PID after a sudden cold room; tracking settled. The integral never goes negative, because a lamp can't cool. A reboot cancels a running test; it starts again at the next suitable hold.
+
+## Schedules
+
+Each point means: *at this time, start moving to this temperature over the ramp duration, using this ramp style*. If a new point starts while a ramp is still running, the next ramp starts from the current value.
+
+| Style | Shape |
+|---|---|
+| `step` | Jumps immediately |
+| `linear` | Straight line |
+| `smooth` | S-curve: slow start and finish |
+| `ease-in` | Slow start, faster finish (sunrise-like) |
+| `ease-out` | Fast start, gentle settle |
+
+The text format is used by Home Assistant and shown in the "Zone N schedule" sensor:
+
+```
+07:30=34/ease-in/90;19:30=24/smooth/90
+```
+
+Format: `HH:MM=temperature/style/ramp-minutes`, with points separated by `;`.
+- Temperatures from 5 to 65 °C.
+- Ramps from 0 to 720 minutes.
+- Up to 12 points per zone.
+- An invalid schedule is rejected, and the old one is kept.
+
+If the clock isn't set, each zone uses the **coolest temperature in its schedule**.

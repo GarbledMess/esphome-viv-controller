@@ -1,0 +1,64 @@
+# Development
+
+## Where things live
+
+```
+components/                ESPHome external components
+  viv_core/                plain C++ logic, no ESPHome headers, unit-tested on a PC
+                             controller.cpp runs the controller; zone_guard, lamp_check,
+                             relay_check, output_stage, self_tune and buzzer_policy each own one
+                             rule; schedule, jobs, rlog, watch_logic and modbus_sniff serve the
+                             other components
+  viv_control/             the controller as an ESPHome component: entities in, hardware out
+  viv_schedule/            schedules, jobs, history, SD logging, the /schedule page and its API
+    web/                   the page: index.html, style.css and ES modules
+  viv_watcher/             the independent watcher
+packages/                  ESPHome configuration
+  viv-controller.yaml      the controller (all but name and network): what an instance imports
+  viv-watcher.yaml         the watcher, likewise
+  probe-readdress.yaml     the one-off probe re-addressing tool, likewise
+  hardware/                the board and the probes
+  controller/              the controller's entities: core, and one file per zone, heater, aux
+                           relay and job; vivarium.yaml lists how many of each
+  standalone/              for the ESPHome command line: network, secrets template, device configs
+docs/                      user documentation and the design and wiring drawings
+tests/
+  unit/                    doctest, CMake; sim.h is a simulated vivarium
+  integration/             the controller on ESPHome's host platform, driven like Home Assistant
+  web/                     the page in Chromium against mock_device.py
+  python/                  tools/rlog2csv.py
+  ci/                      dummy secrets for CI builds
+tools/
+  rlog2csv.py              decodes SD card logs on a PC
+  dev/                     repository checks (no embedded languages)
+  web-lint/                ESLint, Stylelint and html-validate for the page
+```
+
+Guidelines:
+
+- **Controller decisions** go in `components/viv_core/` as plain C++. Add a doctest case in
+  `tests/unit/` for each change. New delays go in `timing.h` (and the `timing:` list in
+  `components/viv_control/__init__.py`) so the tests can shorten them.
+- **Entities** are declared in `packages/controller/`; `viv_control.cpp` reads and publishes them.
+- **No language embedded in another:** no C++ lambdas in YAML, no HTML, CSS or JSON written as
+  strings in C++ (JSON is built with ArduinoJson), no HTML strings in JavaScript (the page builds
+  elements with `dom.js`'s `h()`), no inline styles or scripts. `tools/dev/check_no_embedded_code.py`
+  enforces it.
+
+## Checks
+
+Everything below runs in CI on every push and pull request (`.github/workflows/ci.yml`).
+
+| Check | Run it locally |
+|---|---|
+| Formatting and lint (clang-format, ruff, yamllint, no embedded languages, no secrets) | `pip install pre-commit && pre-commit run --all-files` (`pre-commit install` runs it on every commit) |
+| Page lint (ESLint, Stylelint, html-validate) | `cd tools/web-lint && npm ci && npm run lint` |
+| C++ static analysis (clang-tidy) | `cmake -S tests/unit -B build/unit -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` then `clang-tidy -p build/unit components/viv_core/*.cpp` |
+| Unit tests, with coverage and sanitisers | `cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DVIV_SANITIZE=ON && cmake --build build/unit && build/unit/unit_tests` |
+| Config validation and firmware builds | `cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml` (dummy values), then `esphome compile packages/standalone/viv-controller.yaml` (and `viv-watcher.yaml`, `probe-readdress.yaml`) |
+| End-to-end on the host platform | `esphome compile tests/integration/host.yaml && pytest tests/integration` |
+| Page in a browser | `pip install playwright pytest && playwright install chromium && pytest tests/web` (`python tests/web/mock_device.py` serves the page against a fake device while you work on it) |
+| Log tool | `pytest tests/python` |
+
+`.github/workflows/sonar.yml` runs SonarQube analysis and its quality gate once the repository
+has `SONAR_TOKEN` and `SONAR_HOST_URL` secrets; until then it does nothing.

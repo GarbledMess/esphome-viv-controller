@@ -1,4 +1,4 @@
-# Real credentials stay out of git: copy secrets.example.yaml to secrets.yaml
+# Real credentials stay out of git: copy packages/standalone/secrets.example.yaml to secrets.yaml
 secrets.yaml
 # Build output
 .esphome/

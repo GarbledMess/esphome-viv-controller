@@ -1,0 +1,214 @@
+# Hardware: Wemos LOLIN S3 PRO (ESP32-S3-WROOM-1 N16R8, octal PSRAM) with
+#   - a RobotDyn 4-channel AC dimmer (MOC3021 / BTA16), shared zero-cross
+#   - 3 x XY-MD0x RS485 Modbus temperature/humidity probes (addresses 1, 2, 3)
+#   - DFRobot DFR0251 relays (active-high): 1 SCRAM, 4 auxiliary
+#   - a DS3231 clock (ESPHome's ds1307 platform, register-compatible)
+#   - the optional piezo buzzer and the optional watcher's two lines
+# Pins and probe addresses are substitutions: override any of them in your device config.
+
+substitutions:
+  # --- Pin map (verified against sch_s3_pro_v1.0.0) ---
+  pin_zero_cross: GPIO4      # J3-3   dimmer Z-C
+  pin_dim1: GPIO5            # J3-4   dimmer D1 -> heater 1
+  pin_dim2: GPIO6            # J3-5   dimmer D2 -> heater 2
+  pin_dim3: GPIO7            # J3-6   dimmer D3 -> heater 3
+  pin_dim4: GPIO15           # J3-7   dimmer D4 -> heater 4
+  pin_rs485_tx: GPIO17       # J3-9
+  pin_rs485_rx: GPIO18       # J3-10  (high glitch at power-up: input only)
+  pin_rs485_de: GPIO16       # J3-8   only if the RS485 board has DE/RE pins
+  pin_i2c_sda: GPIO9         # J3-13
+  pin_i2c_scl: GPIO10        # J3-14
+  pin_scram: GPIO1           # J4-2   SCRAM relay, on the live feed to the dimmer (self-tested)
+  pin_aux1: GPIO2            # J4-3
+  pin_aux2: GPIO8            # J3-11
+  pin_aux3: GPIO40           # J4-8
+  pin_aux4: GPIO41           # J4-7
+  # Optional independent watcher: only used with "Independent watcher fitted" on
+  pin_watcher_ok: GPIO39     # J4-9   input: high = the watcher allows heating
+  pin_watcher_test: GPIO42   # J4-6   output: asks the watcher to open its relay (daily proof test)
+  # Optional piezo buzzer (TDK PS1240): this pin and GND; set "Buzzer" once it's fitted
+  pin_buzzer: GPIO3          # J3-12
+  # --- Probe Modbus addresses (set with probe-readdress) ---
+  probe1_address: "0x01"
+  probe2_address: "0x02"
+  probe3_address: "0x03"
+
+esphome:
+  on_boot:
+    - priority: 600
+      then:
+        # Pull the time from the battery-backed DS3231 before anything uses it
+        - ds1307.read_time:
+            id: rtc_time
+
+packages:
+  probe1: !include {file: xymd-probe.yaml, vars: {n: 1, address: "${probe1_address}"}}
+  probe2: !include {file: xymd-probe.yaml, vars: {n: 2, address: "${probe2_address}"}}
+  probe3: !include {file: xymd-probe.yaml, vars: {n: 3, address: "${probe3_address}"}}
+
+esp32:
+  board: lolin_s3_pro
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+# Time: the DS3231 is the master clock. Network time corrects it whenever it's available, and
+# the corrected time is written back to the DS3231.
+i2c:
+  id: bus_i2c
+  sda: ${pin_i2c_sda}
+  scl: ${pin_i2c_scl}
+  frequency: 400kHz
+
+time:
+  - platform: ds1307
+    id: rtc_time
+    i2c_id: bus_i2c
+    timezone: Europe/London
+    update_interval: never
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/London
+    on_time_sync:
+      then:
+        - ds1307.write_time:
+            id: rtc_time
+
+# RS485 probe bus
+uart:
+  id: uart_rs485
+  tx_pin: ${pin_rs485_tx}
+  rx_pin: ${pin_rs485_rx}
+  baud_rate: 9600
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+
+modbus:
+  id: modbus_bus
+  uart_id: uart_rs485
+  send_wait_time: 200ms
+  turnaround_time: 100ms
+  # Uncomment only if your RS485 board has DE/RE pins (auto-direction boards don't):
+  # flow_control_pin: ${pin_rs485_de}
+
+output:
+  # Optional piezo buzzer (TDK PS1240) between ${pin_buzzer} and GND. Silent until "Buzzer" is set.
+  - platform: ledc
+    id: buzzer_out
+    pin: ${pin_buzzer}
+  # Dimmer channels. Strongest pin drive gives the MOC3021 LEDs as much current as the board's
+  # series resistors allow at 3.3 V.
+  - platform: ac_dimmer
+    id: dim1
+    gate_pin:
+      number: ${pin_dim1}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+  - platform: ac_dimmer
+    id: dim2
+    gate_pin:
+      number: ${pin_dim2}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+  - platform: ac_dimmer
+    id: dim3
+    gate_pin:
+      number: ${pin_dim3}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+  - platform: ac_dimmer
+    id: dim4
+    gate_pin:
+      number: ${pin_dim4}
+      drive_strength: 40mA
+    zero_cross_pin:
+      number: ${pin_zero_cross}
+      mode: INPUT
+      allow_other_uses: true
+    method: leading pulse
+
+# Relays (DFR0251, active-high, NO contacts). Internal: their state is shown by the controller.
+switch:
+  - platform: gpio
+    id: scram_relay
+    pin: ${pin_scram}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux1_relay
+    pin: ${pin_aux1}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux2_relay
+    pin: ${pin_aux2}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux3_relay
+    pin: ${pin_aux3}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: aux4_relay
+    pin: ${pin_aux4}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  # Asks the watcher to open its relay, for the daily proof test (only driven when it's fitted)
+  - platform: gpio
+    id: watcher_test
+    pin: ${pin_watcher_test}
+    restore_mode: ALWAYS_OFF
+    internal: true
+
+binary_sensor:
+  # Independent watcher (optional ESP32-C3 with its own relay in series): high = it allows heating
+  - platform: gpio
+    id: watcher_ok
+    name: "Watcher allows heating"
+    entity_category: diagnostic
+    pin:
+      number: ${pin_watcher_ok}
+      mode:
+        input: true
+        pulldown: true
+    filters:
+      - delayed_on_off: 300ms
+
+viv_control:
+  network_time_id: sntp_time
+  # Mains at the dimmer: its zero-cross pulses, counted in hardware on the same pin as the dimmer
+  # (~100 Hz with the SCRAM relay closed, 0 open). Used by the relay self-tests.
+  zero_cross_pin: ${pin_zero_cross}
+  zero_cross_rate:
+    name: "Dimmer mains (zero-cross)"
+
+viv_schedule:
+  # Onboard microSD slot. Logs go to the card whenever one is inserted; control never depends on it.
+  sd_card:
+    cs_pin: 46
+    clk_pin: 12
+    mosi_pin: 11
+    miso_pin: 13
+    present:
+      name: "SD card present"
+    free_space:
+      name: "SD card free space"

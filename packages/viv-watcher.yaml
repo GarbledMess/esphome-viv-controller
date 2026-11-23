@@ -1,0 +1,189 @@
+# Independent watcher: an optional second controller (ESP32-C3) with its own
+# relay in series with the SCRAM relay. It only listens to the RS485 probe bus
+# (it never transmits), so it needs no probes of its own, and it applies its
+# own fixed cut-off temperatures. It cuts heater power if:
+#   - any watched zone reaches its watcher cut-off,
+#   - a watched probe hasn't answered for 10 minutes,
+#   - the bus goes quiet for 2 minutes (the main controller has stopped polling).
+# A cut latches (survives restarts) until "Reset watcher" is pressed.
+#
+# It covers what the main controller can't check in itself: a firmware bug or a
+# wrong setting that leaves the SCRAM relay closed while a zone overheats.
+#
+# Wiring (see docs/design-and-wiring.html, sheets 2 and 3):
+#   5V / GND        from the controller's 5 V rail
+#   ${pin_rx}       <- RS485 board TXD (the same wire as the main board's GPIO18)
+#   ${pin_relay}    -> watcher relay (DFR0251) D. Its contacts sit between the
+#                      supply live and the SCRAM relay's COM.
+#   ${pin_ok}       -> main board GPIO39 (J4-9): high = the watcher allows heating
+#   ${pin_test}     <- main board GPIO42 (J4-6): the daily proof test asks it to open
+# Then turn on "Independent watcher fitted" on the main controller.
+#
+# Import it like packages/viv-controller.yaml (see the top of that file), or run it with the
+# ESPHome command line: packages/standalone/viv-watcher.yaml.
+#
+# To take the watcher out (e.g. to use its relay elsewhere): turn "Independent
+# watcher fitted" off, then replace its relay contacts with a link.
+#
+# Pin defaults suit an ESP32-C3 SuperMini; change them to suit your board.
+
+substitutions:
+  pin_rx: GPIO20
+  pin_relay: GPIO5
+  pin_ok: GPIO6
+  pin_test: GPIO7
+  probe1_address: "1"
+  probe2_address: "2"
+  probe3_address: "3"
+
+esphome:
+  min_version: 2026.11.0
+
+esp32:
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  reboot_timeout: 0s   # works with no Home Assistant
+
+wifi:
+  reboot_timeout: 0s   # works with no Wi-Fi
+
+web_server:
+  port: 80
+  version: 3
+  ota: false   # firmware updates only via the encrypted ESPHome OTA
+  auth:
+    type: digest
+    username: !secret web_username
+    password: !secret web_password
+
+# Receive only: the watcher never drives the bus.
+uart:
+  id: uart_bus
+  rx_pin: ${pin_rx}
+  baud_rate: 9600
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+  rx_buffer_size: 512
+
+viv_watcher:
+  id: watch
+  uart_id: uart_bus
+  relay: watcher_relay
+  ok_line: ok_line
+  test_line: test_line
+  zones:
+    - address: ${probe1_address}
+      cut_off: z1_cut
+      watched: z1_watched
+      temperature:
+        name: "Zone 1 temperature (watcher)"
+    - address: ${probe2_address}
+      cut_off: z2_cut
+      watched: z2_watched
+      temperature:
+        name: "Zone 2 temperature (watcher)"
+    - address: ${probe3_address}
+      cut_off: z3_cut
+      watched: z3_watched
+      temperature:
+        name: "Zone 3 temperature (watcher)"
+  allowing_heating:
+    name: "Watcher allows heating"
+  tripped:
+    name: "Watcher tripped"
+  state:
+    name: "Watcher state"
+  reset:
+    name: "Reset watcher"
+
+number:
+  - platform: template
+    id: z1_cut
+    name: "Zone 1 watcher cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 57
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z2_cut
+    name: "Zone 2 watcher cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 52
+    optimistic: true
+    restore_value: true
+  - platform: template
+    id: z3_cut
+    name: "Zone 3 watcher cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 48
+    optimistic: true
+    restore_value: true
+
+switch:
+  - platform: template
+    id: z1_watched
+    name: "Zone 1 watched"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: z2_watched
+    name: "Zone 2 watched"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: z3_watched
+    name: "Zone 3 watched"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: gpio
+    id: watcher_relay
+    pin: ${pin_relay}
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: gpio
+    id: ok_line
+    pin: ${pin_ok}
+    restore_mode: ALWAYS_OFF
+    internal: true
+
+binary_sensor:
+  - platform: gpio
+    id: test_line
+    name: "Proof test requested"
+    entity_category: diagnostic
+    pin:
+      number: ${pin_test}
+      mode:
+        input: true
+        pulldown: true
+    filters:
+      - delayed_on_off: 100ms
+
+button:
+  - platform: restart
+    name: "Restart watcher"

@@ -1,0 +1,20 @@
+# The optional independent watcher (ESP32-C3), built with the ESPHome command line:
+#   esphome run viv-watcher.yaml        (secrets.yaml as for viv-controller.yaml)
+# With an ESPHome instance, import ../viv-watcher.yaml instead.
+
+substitutions:
+  name: viv-watcher
+  friendly_name: Viv Watcher
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+external_components:
+  - source:
+      type: local
+      path: ../../components
+
+packages:
+  watcher: !include ../viv-watcher.yaml
+  network: !include {file: network.yaml, vars: {api_key: !secret watcher_api_encryption_key}}

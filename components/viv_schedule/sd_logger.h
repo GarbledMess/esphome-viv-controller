@@ -1,0 +1,112 @@
+#pragma once
+// microSD logger running on its own FreeRTOS task, so card access (which can
+// stall for hundreds of milliseconds) never blocks the control loop.
+//
+// - Detects the card automatically: tries to mount every 15 s while absent,
+//   checks it every 30 s while mounted, and unmounts on any write failure.
+// - The main loop only ever does a non-blocking queue send; if the card is
+//   missing or slow, records are dropped (and counted), control carries on.
+// - Data: RLOG v1 fixed-slot binary day files (see rlog.h), batched in RAM and
+//   written every BATCH_RECORDS minutes:
+//     /sd/logs/YYYYMMDD.rlg (UTC day), /sd/logs/undated.rlg (clock not set)
+// - Events (rare): text lines appended straight away to /sd/logs/events-YYYYMM.txt
+//   (events.txt while the clock is not set).
+
+#ifdef VIV_SD
+
+#include <atomic>
+#include <cmath>
+#include <string>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "driver/sdspi_host.h"
+#include "driver/spi_common.h"
+#include "esp_vfs_fat.h"
+#include "sdmmc_cmd.h"
+
+#include "esphome/components/viv_core/rlog.h"
+
+namespace esphome {
+namespace viv_schedule {
+
+namespace rlog = viv_core::rlog;
+
+static constexpr const char *SD_MOUNT = "/sd";
+static constexpr const char *SD_LOG_DIR = "/sd/logs";
+static constexpr size_t SD_PAYLOAD_MAX = 192;
+static constexpr int BATCH_RECORDS = 5;  // write to the card every 5 minutes
+static constexpr uint32_t UNDATED = 0xFFFFFFFFu;
+
+struct SdMessage {
+  uint8_t kind;   // 0 = data record, 1 = event text
+  uint8_t len;    // payload length
+  uint16_t slot;  // data: minute of the UTC day, or rlog::NO_SLOT (undated)
+  uint32_t day;   // data: UTC day number, or UNDATED
+  char file[20];  // event: file name
+  uint8_t payload[SD_PAYLOAD_MAX];
+};
+
+class SdLogger {
+ public:
+  void configure(int cs, int clk, int mosi, int miso) {
+    this->cs_ = cs;
+    this->clk_ = clk;
+    this->mosi_ = mosi;
+    this->miso_ = miso;
+  }
+  void set_layout(const rlog::Layout &l) { this->layout_ = l; }
+  const rlog::Layout &layout() const { return this->layout_; }
+  void start();
+
+  /// Non-blocking. rec must be layout().record_size bytes. day = UNDATED for no clock.
+  bool enqueue_record(uint32_t day, uint16_t slot, const uint8_t *rec);
+  bool enqueue_event(const char *file, const std::string &line);
+
+  bool present() const { return this->mounted_.load(); }
+  float free_mb() const { return this->free_mb_.load(); }
+  float total_mb() const { return this->total_mb_.load(); }
+  uint32_t dropped() const { return this->dropped_.load(); }
+
+  // For the web handler (HTTP task). All file access happens under the mutex;
+  // hold it briefly (open, read a chunk, close) so logging is never starved.
+  bool lock(TickType_t wait = pdMS_TO_TICKS(2000)) {
+    return this->mutex_ != nullptr && xSemaphoreTake(this->mutex_, wait) == pdTRUE;
+  }
+  void unlock() { xSemaphoreGive(this->mutex_); }
+
+ protected:
+  enum Flush { FLUSH_OK, FLUSH_BUSY, FLUSH_FAIL };
+  static void task_trampoline_(void *arg);
+  void task_();
+  bool try_mount_();
+  void unmount_();
+  Flush flush_batch_();
+  Flush write_event_(const SdMessage &m);
+  void refresh_space_();
+
+  int cs_{-1}, clk_{-1}, mosi_{-1}, miso_{-1};
+  rlog::Layout layout_;
+  QueueHandle_t queue_{nullptr};
+  SemaphoreHandle_t mutex_{nullptr};
+  sdmmc_card_t *card_{nullptr};
+  bool bus_ok_{false};
+
+  // Batch buffer (task-owned)
+  uint8_t batch_[BATCH_RECORDS * rlog::RECORD_MAX];
+  uint16_t batch_slots_[BATCH_RECORDS];
+  int batch_n_{0};
+  uint32_t batch_day_{UNDATED};
+
+  std::atomic<bool> mounted_{false};
+  std::atomic<float> free_mb_{NAN};
+  std::atomic<float> total_mb_{NAN};
+  std::atomic<uint32_t> dropped_{0};
+};
+
+}  // namespace viv_schedule
+}  // namespace esphome
+
+#endif  // VIV_SD

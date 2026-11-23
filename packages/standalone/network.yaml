@@ -1,0 +1,21 @@
+# The network part of a device: Wi-Fi, the fallback hotspot, the encrypted API and OTA.
+# An ESPHome instance (the Device Builder in Home Assistant) gives each device these itself, so
+# this file is only for running from the ESPHome command line.
+# vars: api_key (the device's 32-byte base64 API key, normally !secret ...)
+
+api:
+  encryption:
+    key: ${api_key}
+
+ota:
+  - platform: esphome
+    encryption: {}   # uses the API encryption key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:

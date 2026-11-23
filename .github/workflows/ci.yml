@@ -37,7 +37,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: tools/web-lint/package-lock.json
       - name: Page lint (ESLint, Stylelint, html-validate)
+        working-directory: tools/web-lint
         run: |
           npm ci
           npm run lint
@@ -68,8 +70,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends clang-tidy
           clang-tidy -p build/unit \
-            components/viv_control/{buzzer_policy,controller,lamp_check,output_stage,power_curve,relay_check,self_tune,text,zone_guard,zone_math}.cpp \
-            components/reptile_schedule/{jobs,rlog,schedule}.cpp components/rs485_watch/watch_logic.cpp
+            components/viv_core/*.cpp
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -106,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [reptile-thermostat.yaml, watcher.yaml, probe-readdress.yaml]
+        config: [viv-controller.yaml, viv-watcher.yaml, probe-readdress.yaml]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -124,11 +125,11 @@ jobs:
       - name: Install ESPHome
         run: pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)"
       - name: Dummy secrets
-        run: cp tests/ci/ci-secrets.yaml secrets.yaml
+        run: cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml
       - name: Validate
-        run: esphome config ${{ matrix.config }} > /dev/null
+        run: esphome config packages/standalone/${{ matrix.config }} > /dev/null
       - name: Compile
-        run: esphome compile ${{ matrix.config }}
+        run: esphome compile packages/standalone/${{ matrix.config }}
 
   integration:
     name: End-to-end (host platform)

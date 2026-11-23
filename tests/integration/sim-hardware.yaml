@@ -1,4 +1,4 @@
-# Test stand-in for packages/lolin-s3-pro.yaml: the same entity ids, driven by the simulated
+# Test stand-in for packages/hardware/lolin-s3-pro.yaml: the same entity ids, driven by the simulated
 # vivarium (components/viv_sim) instead of real pins and probes.
 
 host:
