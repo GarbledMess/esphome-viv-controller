@@ -1,0 +1,27 @@
+# What this controller has: 3 zones (one per probe), 4 heaters (one per dimmer channel), 4 aux
+# relays and 8 jobs, with their starting settings. Each line makes one set of entities from the
+# part files beside it. Hardware-independent: the hardware package supplies the probes' sensors
+# (z<n>_temp, z<n>_humidity), dimmer channels (dim<n>), relays and clocks.
+
+packages:
+  core: !include core.yaml
+  zone1: !include {file: zone.yaml, vars: {n: 1, min: 20, max: 45, schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"}}
+  zone2: !include {file: zone.yaml, vars: {n: 2, min: 20, max: 40, schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"}}
+  zone3: !include {file: zone.yaml, vars: {n: 3, min: 18, max: 36, schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"}}
+  # Heater n starts linked to zone n; heater 4 to none.
+  heater1: !include {file: heater.yaml, vars: {n: 1, link_z1: RESTORE_DEFAULT_ON, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_OFF}}
+  heater2: !include {file: heater.yaml, vars: {n: 2, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_ON, link_z3: RESTORE_DEFAULT_OFF}}
+  heater3: !include {file: heater.yaml, vars: {n: 3, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_ON}}
+  heater4: !include {file: heater.yaml, vars: {n: 4, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_OFF}}
+  aux1: !include {file: aux.yaml, vars: {n: 1}}
+  aux2: !include {file: aux.yaml, vars: {n: 2}}
+  aux3: !include {file: aux.yaml, vars: {n: 3}}
+  aux4: !include {file: aux.yaml, vars: {n: 4}}
+  job1: !include {file: job.yaml, vars: {n: 1, definition: "name=Lights;run=window;from=08:00;to=20:00;do=aux1"}}
+  job2: !include {file: job.yaml, vars: {n: 2, definition: ""}}
+  job3: !include {file: job.yaml, vars: {n: 3, definition: ""}}
+  job4: !include {file: job.yaml, vars: {n: 4, definition: ""}}
+  job5: !include {file: job.yaml, vars: {n: 5, definition: ""}}
+  job6: !include {file: job.yaml, vars: {n: 6, definition: ""}}
+  job7: !include {file: job.yaml, vars: {n: 7, definition: ""}}
+  job8: !include {file: job.yaml, vars: {n: 8, definition: ""}}

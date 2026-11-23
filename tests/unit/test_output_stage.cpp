@@ -4,7 +4,7 @@
 
 #include "output_stage.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 namespace {
 OutputRequest request(HeaterMode mode, float demand) {

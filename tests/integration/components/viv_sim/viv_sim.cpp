@@ -1,6 +1,6 @@
 #include "viv_sim.h"
 
-#include "esphome/components/viv_control/power_curve.h"
+#include "esphome/components/viv_core/power_curve.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -47,7 +47,7 @@ void VivSim::step_() {
   for (size_t z = 0; z < this->temp_sensors_.size(); z++) {
     float p = 0.0f;
     if (z < this->dimmers_.size())
-      p = viv_control::power_at_setting(this->dimmers_[z]->level());
+      p = viv_core::power_at_setting(this->dimmers_[z]->level());
     if (this->blown_[z])
       p = 0.0f;
     if (this->shorted_[z])

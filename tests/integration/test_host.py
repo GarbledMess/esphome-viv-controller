@@ -18,6 +18,8 @@ def test_boots_and_heats(device):
     async def scenario():
         async with FakeHomeAssistant() as ha:
             ha.switch("Automatic PID tuning", False)
+            for zone, target in ((1, 30), (2, 30), (3, 28)):  # flat, whatever the time of day
+                await ha.action("set_zone_schedule", zone=zone, schedule=f"00:00={target}")
             for h in (1, 2, 3):
                 ha.select(f"Heater {h} mode", "Auto")
             await ha.wait_state("Heater power (SCRAM closed)", True, timeout=40)

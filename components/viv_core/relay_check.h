@@ -1,0 +1,73 @@
+#pragma once
+// SCRAM relay checks. The dimmer's zero-cross pulses only exist while mains reaches it, so the
+// pulse rate shows whether the relays really did what they were told.
+//
+//  * RelayMonitor runs all the time: relay off but pulses present = stuck closed (welded);
+//    relay on but no pulses = not closing, or a fuse or wire to the dimmer is open; with the
+//    watcher fitted, its relay is in series, so pulses with it open = it's stuck closed.
+//  * ProofTest runs daily at 12:00 (or on request) while heating: outputs to 0, open the SCRAM
+//    relay (pulses must stop), close it (pulses must return); with a watcher fitted, then ask it
+//    to open its relay (pulses must stop) and close it again. 10-25 s without heat.
+
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include "timing.h"
+#include "types.h"
+
+namespace esphome::viv_core {
+
+static constexpr float MAINS_PRESENT_HZ = 20.0f;  ///< pulse rate above this: mains at the dimmer
+static constexpr float MAINS_ABSENT_HZ = 5.0f;    ///< below this: none
+
+class RelayMonitor {
+ public:
+  using Log = std::function<void(const std::string &)>;
+  /// `watcher_open`: a watcher is fitted and its relay should be open now.
+  /// `mains_hz`: zero-cross pulse rate, NAN if unknown.
+  void update(bool relay_on, bool watcher_open, float mains_hz, uint32_t now, uint32_t boot_ms, const Timing &t,
+              const Log &log);
+  RelayFault fault() const { return this->fault_; }
+
+ protected:
+  RelayFault fault_{RelayFault::NONE};
+  bool last_on_{false};
+  bool last_watcher_open_{false};
+  uint32_t changed_ms_{0};
+};
+
+class ProofTest {
+ public:
+  using Log = std::function<void(const std::string &)>;
+
+  struct Input {
+    bool scram_closed;
+    bool scram_latched;
+    bool tuning;  ///< a self-tune is running: wait for it
+    bool clock_valid;
+    int hour;
+    int day_of_year;
+    RelayFault relay_fault;
+    bool watcher_fitted;
+    bool watcher_ok;  ///< the watcher allows heating
+    float mains_hz;
+  };
+  /// What the controller must do this step.
+  enum class Command : uint8_t { NONE, OPEN_RELAY, CLOSE_RELAY, WATCHER_OPEN, WATCHER_CLOSE, RESETTLE };
+
+  Command update(const Input &in, uint32_t now, const Timing &t, const Log &log);
+  void request() { this->requested_ = true; }
+  /// Testing: outputs must be 0 and the PIDs held.
+  bool running() const { return this->phase_ != Phase::IDLE; }
+
+ protected:
+  enum class Phase : uint8_t { IDLE, OUTPUTS_OFF, RELAY_OPEN, RELAY_CLOSED, WATCHER_OPEN, WATCHER_BACK };
+  static constexpr int DAILY_HOUR = 12;
+  Phase phase_{Phase::IDLE};
+  uint32_t phase_ms_{0};
+  int last_day_{-1};
+  bool requested_{false};
+};
+
+}  // namespace esphome::viv_core

@@ -1,0 +1,21 @@
+# Viv Climate Controller, built with the ESPHome command line (no ESPHome instance):
+#   cp secrets.example.yaml secrets.yaml      # then fill it in
+#   esphome run viv-controller.yaml
+# With an ESPHome instance, import ../viv-controller.yaml instead (see the top of that file).
+
+substitutions:
+  name: viv-controller
+  friendly_name: Viv Controller
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+external_components:
+  - source:
+      type: local
+      path: ../../components
+
+packages:
+  controller: !include ../viv-controller.yaml
+  network: !include {file: network.yaml, vars: {api_key: !secret api_encryption_key}}

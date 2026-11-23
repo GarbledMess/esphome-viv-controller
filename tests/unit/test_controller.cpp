@@ -3,7 +3,7 @@
 
 #include "sim.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 using sim::Vivarium;
 
 namespace {

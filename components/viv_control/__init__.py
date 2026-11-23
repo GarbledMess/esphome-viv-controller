@@ -1,7 +1,7 @@
 """Vivarium controller: heaters regulated on linked zones, safety (SCRAM), self-tests.
 
-All the control logic is C++ in this folder (controller.cpp and the modules it uses); this
-file only wires the YAML entities to it and creates the entities the controller publishes.
+All the control logic is plain C++ in components/viv_core (controller.cpp and the modules it
+uses); this component wires the YAML entities to it and creates the entities it publishes.
 """
 
 import esphome.codegen as cg
@@ -23,8 +23,8 @@ from esphome.const import CONF_ID, CONF_MODE, CONF_OUTPUT, CONF_TEMPERATURE, CON
 from esphome.core import CORE
 
 CODEOWNERS = ["@GarbledMess"]
-DEPENDENCIES = ["reptile_schedule"]
-AUTO_LOAD = ["binary_sensor", "button", "sensor", "text_sensor", "output"]
+DEPENDENCIES = ["viv_schedule"]
+AUTO_LOAD = ["viv_core", "binary_sensor", "button", "sensor", "text_sensor", "output"]
 
 viv_ns = cg.esphome_ns.namespace("viv_control")
 VivControl = viv_ns.class_("VivControl", cg.Component)
@@ -34,8 +34,8 @@ ButtonKind = VivButton.enum("Kind")
 ZoneEntities = viv_ns.struct("ZoneEntities")
 HeaterEntities = viv_ns.struct("HeaterEntities")
 AuxEntities = viv_ns.struct("AuxEntities")
-Timing = viv_ns.struct("Timing")
-ReptileSchedule = cg.esphome_ns.namespace("reptile_schedule").class_("ReptileSchedule")
+Timing = cg.esphome_ns.namespace("viv_core").struct("Timing")
+VivSchedule = cg.esphome_ns.namespace("viv_schedule").class_("VivSchedule")
 PIDClimate = cg.esphome_ns.namespace("pid").class_("PIDClimate", climate.Climate)
 
 CONF_MIN = "min"
@@ -248,7 +248,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(VivControl),
-            cv.Required(CONF_SCHEDULE_ID): cv.use_id(ReptileSchedule),
+            cv.Required(CONF_SCHEDULE_ID): cv.use_id(VivSchedule),
             cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
             cv.Optional(CONF_NETWORK_TIME_ID): cv.use_id(time.RealTimeClock),
             cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1, max=8)),

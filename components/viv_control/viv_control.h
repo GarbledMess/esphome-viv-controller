@@ -13,7 +13,7 @@
 #include "esphome/components/number/number.h"
 #include "esphome/components/output/float_output.h"
 #include "esphome/components/pid/pid_climate.h"
-#include "esphome/components/reptile_schedule/reptile_schedule.h"
+#include "esphome/components/viv_schedule/viv_schedule.h"
 #include "esphome/components/rtttl/rtttl.h"
 #include "esphome/components/select/select.h"
 #include "esphome/components/sensor/sensor.h"
@@ -27,11 +27,14 @@
 #include "esphome/components/api/custom_api_device.h"
 #endif
 
-#include "controller.h"
+#include "esphome/components/viv_core/controller.h"
 #include "zero_cross.h"
 
 namespace esphome {
 namespace viv_control {
+
+// The controller logic this component wires up (components/viv_core).
+using namespace viv_core;  // NOLINT(google-build-using-namespace)
 
 class VivControl;
 
@@ -135,7 +138,7 @@ class VivControl : public Component,
   void dump_config() override;
 
   // --- Configuration (from __init__.py) ---
-  void set_schedule(reptile_schedule::ReptileSchedule *s) { this->sched_ = s; }
+  void set_schedule(viv_schedule::VivSchedule *s) { this->sched_ = s; }
   void set_clock(time::RealTimeClock *c) { this->clock_ = c; }
   void set_network_time(time::RealTimeClock *c) { this->network_time_ = c; }
   void set_timing(const Timing &t) { this->timing_ = t; }
@@ -213,7 +216,7 @@ class VivControl : public Component,
   Timing timing_;
   ESPPreferenceObject pref_;
 
-  reptile_schedule::ReptileSchedule *sched_{nullptr};
+  viv_schedule::VivSchedule *sched_{nullptr};
   time::RealTimeClock *clock_{nullptr};
   time::RealTimeClock *network_time_{nullptr};
   std::vector<ZoneEntities> zones_;

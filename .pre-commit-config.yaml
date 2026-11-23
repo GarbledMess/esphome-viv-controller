@@ -37,9 +37,10 @@ repos:
     hooks:
       - id: no-embedded-code
         name: no language embedded in another
-        entry: python3 tools/check_no_embedded_code.py
+        entry: python3 tools/dev/check_no_embedded_code.py
         language: system
         types_or: [yaml, c++, javascript, html]
+        exclude: ^tools/web-lint/
       - id: no-secrets-file
         name: secrets.yaml is never committed
         entry: secrets.yaml must not be committed (use secrets.example.yaml)

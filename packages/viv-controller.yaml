@@ -1,0 +1,53 @@
+# Viv Climate Controller: everything except the device's name and its network.
+#
+#   From an ESPHome instance (the ESPHome Device Builder in Home Assistant): keep the name, Wi-Fi,
+#   API key and OTA the instance gave your device, and import this file and the components:
+#
+#     external_components:
+#       - source: github://GarbledMess/esphome-viv-controller@main
+#     packages:
+#       viv: github://GarbledMess/esphome-viv-controller/packages/viv-controller.yaml@main
+#
+#   With the ESPHome command line and no instance: packages/standalone/viv-controller.yaml.
+#
+# Needs two secrets for the web pages' login: web_username and web_password (in the instance's
+# secrets, or packages/standalone/secrets.yaml). See docs/getting-started.md.
+#
+# Covers: zone/heater linking, self-tuning PID per heater, per-zone schedules with ramp styles,
+# min/max limits, manual mode, jobs (aux relays or Home Assistant actions on a schedule or a
+# condition), SCRAM and self-tests, 24 h history, microSD logging, the /schedule page, and Home
+# Assistant integration (native API and actions). The logic is in components/; this YAML and
+# the files it includes only say what's connected where.
+
+esphome:
+  min_version: 2026.11.0
+
+packages:
+  hardware: !include hardware/lolin-s3-pro.yaml
+  vivarium: !include controller/vivarium.yaml
+
+logger:
+  level: INFO
+
+wifi:
+  # Never reboot because Wi-Fi is down (default 15 min): control must not depend on it.
+  reboot_timeout: 0s
+
+# Local control page; works with no Home Assistant and no internet.
+web_server:
+  port: 80
+  version: 3
+  # Entity controls at /, schedule editor and graphs at /schedule
+  ota: false   # firmware updates only via the encrypted ESPHome OTA
+  # Login for every page and API on the device, including /schedule, /api/* and /logs
+  # (custom handlers registered with add_handler() go through the same check). Digest
+  # authentication: the password is never sent over the network in plain form.
+  auth:
+    type: digest
+    username: !secret web_username
+    password: !secret web_password
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 60s

@@ -1,0 +1,33 @@
+# Safety and self-tests
+
+| Condition | Response |
+|---|---|
+| Zone ≥ max + SCRAM margin, capped at 58 °C (always armed) | SCRAM trip |
+| Probe lost 5 min on a zone linked to an active heater | SCRAM trip |
+| Every heater linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one heater serves the zone) |
+| Independent watcher (if fitted) cuts power | SCRAM trip here too |
+| A linked probe not reporting | That heater's output forced to 0 immediately |
+| Zone within 1 °C of max | Linked heaters throttle to 0 |
+| Auto heater at 80 %+ for 20 min, 1 °C under target and not warming | It's switched off for 5 min to check its lamp: "gives no heat" or "can't reach target" alarm |
+| Heater active with no zone linked | Alarm; the heater never runs |
+| Boot | Everything off; SCRAM closes after 15 s, only when the linked probes report |
+
+- A SCRAM trip latches and survives reboots. Only "SCRAM reset" clears it.
+
+## Self-tests
+
+The controller checks its own safety hardware, with no extra wiring. The dimmer's zero-cross pulses only exist while mains reaches it, so they show whether the SCRAM relay is passing power. The ESP32's hardware pulse counter reads them on the dimmer's own pin without disturbing the dimmer.
+
+| Check | When | On failure |
+|---|---|---|
+| SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no heater is active, after every trip, and a daily proof test at 12:00 | "SCRAM relay fault" alarm. Heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced |
+| Watcher relay stuck closed or bypassed (if fitted): the watcher has opened, but mains still reaches the dimmer | Daily proof test, and whenever the watcher is open | "SCRAM relay fault" alarm, "Watcher relay stuck closed" |
+| No mains at the dimmer with the relay on: relay not closing, blown fuse, loose wire | Continuously while the relay is on | "SCRAM relay fault" alarm |
+| Stuck probe: reading unchanged by even 0.1 °C for an hour while its lamps' output swung by 30 points or more | Continuously | Treated as a failed probe: its heaters go to 0 (then SCRAM after 5 min if they stay active) |
+| Clock battery: the DS3231 came up without valid time after being set before | At the first network time sync after boot | "Clock battery fault" alarm |
+| Lamp or dimmer channel gives no heat: an Auto heater at 80 %+ for 20 min, 1 °C or more under target, and its zone not warming | Whenever that happens (at most every 2 h per heater) | The heater is switched off for 5 min. If its zone cools faster than it already was, the lamp works but can't keep up: "Heater N can't reach target". If nothing changes, the lamp gives no heat: "Heater N lamp or dimmer fault" (blown or unplugged lamp, or dead channel). Clears once the zone warms 1 °C with the heater on |
+| Dimmer channel stuck on: every heater on a zone at 0 for 5 min, yet the zone rose 2 °C and is above target | Continuously | SCRAM trip, naming the heater when it's the only one on that zone |
+
+- **Daily proof test:** lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 10–25 s with heat interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
+- **Lamp checks use the heat itself**, so they need nothing extra but take time: a blown lamp shows up within about 25 minutes of its zone falling below target, a stuck channel within about 5 minutes of its zone overshooting.
+- **Results:** every result goes to the event log. "Self-test" in HA shows "All OK" or lists the faults, and every fault counts as an alarm ("Alarms", "Any alarm", and the jobs' "any alarm" trigger).

@@ -5,7 +5,7 @@
 
 #include "schedule.h"
 
-using namespace esphome::reptile_schedule;
+using namespace esphome::viv_core::schedule;
 
 namespace {
 std::vector<SchedulePoint> parse(const char *text) {

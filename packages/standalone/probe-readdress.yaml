@@ -1,0 +1,14 @@
+# One-off: set each probe's Modbus address (see ../probe-readdress.yaml), built with the ESPHome
+# command line:  esphome run probe-readdress.yaml        (secrets.yaml as for viv-controller.yaml)
+
+substitutions:
+  name: probe-readdress
+  friendly_name: Probe Readdress
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+packages:
+  tool: !include ../probe-readdress.yaml
+  network: !include {file: network.yaml, vars: {api_key: !secret api_encryption_key}}

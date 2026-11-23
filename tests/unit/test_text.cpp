@@ -2,7 +2,7 @@
 
 #include "text.h"
 
-using namespace esphome::viv_control;
+using namespace esphome::viv_core;
 
 TEST_CASE("format") {
   CHECK(format("Zone %d at %.1f C", 2, 31.25f) == "Zone 2 at 31.2 C");
