@@ -293,15 +293,15 @@ Job parse_job(const std::string &text) {
       if (!parse_duration(val, 1, j.for_s) || j.for_s == 0)
         return fail("for: a duration such as 30s or 5m");
       have_for = true;
-    } else if (key == "if")
+    } else if (key == "if") {
       cond = val;
-    else if (key == "hys")
+    } else if (key == "hys") {
       hys = val;
-    else if (key == "level")
+    } else if (key == "level") {
       level = val;
-    else if (key == "step")
+    } else if (key == "step") {
       step = val;
-    else if (key == "max") {
+    } else if (key == "max") {
       if (!parse_duration(val, 60, j.max_s))
         return fail("max: a duration such as 10 (minutes) or 30s");
     } else if (key == "rest") {
@@ -309,30 +309,32 @@ Job parse_job(const std::string &text) {
         return fail("rest: a duration such as 10 (minutes) or 30s");
     } else if (key == "do") {
       const std::string d = lower(val);
-      if (d == "ha")
+      if (d == "ha") {
         j.target = Target::HA;
-      else if (d == "sound")
+      } else if (d == "sound") {
         j.target = Target::SOUND;
-      else if (d.size() == 4 && d.rfind("aux", 0) == 0 && d[3] >= '1' && d[3] <= '4') {
+      } else if (d.size() == 4 && d.rfind("aux", 0) == 0 && d[3] >= '1' && d[3] <= '4') {
         j.target = Target::AUX;
         j.aux = d[3] - '1';
-      } else
+      } else {
         return fail("do: aux1 to aux4, ha, or sound");
-    } else if (key == "start")
+      }
+    } else if (key == "start") {
       j.start = lower(val);
-    else if (key == "stop") {
+    } else if (key == "stop") {
       j.stop = lower(val);
       have_stop = true;
-    } else if (key == "entity")
+    } else if (key == "entity") {
       j.entity = lower(val);
-    else if (key == "sound") {
+    } else if (key == "sound") {
       j.sound = val;
       const std::string l = lower(val);
       const bool preset = l == "chirp" || l == "chime" || l == "alert" || l == "scram";
       if (!preset && val.find(':') == std::string::npos)
         return fail("sound: chirp, chime, alert, scram, or an RTTTL tune (name:d=8,o=6,b=140:c,e,g)");
-    } else
+    } else {
       return fail("unknown field '" + key + "'");
+    }
   }
 
   // Window
@@ -467,13 +469,14 @@ Job parse_job(const std::string &text) {
     const std::string ls = lower(trim(level.substr(0, colon)));
     std::string err;
     const bool by_time = ls == "time";
-    if (by_time)
+    if (by_time) {
       j.level_src = {Src::TIME, 0};
-    else if (ls.rfind("ha:", 0) == 0) {
+    } else if (ls.rfind("ha:", 0) == 0) {
       if (!parse_ha(ls, j, j.level_src, err))
         return fail("level: " + err);
-    } else if (!parse_source(ls, j.level_src) || is_flag(j.level_src.kind))
+    } else if (!parse_source(ls, j.level_src) || is_flag(j.level_src.kind)) {
       return fail("level: source is time, z1t-z3t, z1h-z3h, z1d-z3d, h1-h4 or ha:entity");
+    }
     const std::string pts = level.substr(colon + 1);
     size_t p = 0;
     while (p <= pts.size()) {
