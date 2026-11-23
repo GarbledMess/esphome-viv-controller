@@ -12,6 +12,8 @@ option(VIV_COVERAGE "Build with coverage instrumentation" OFF)
 option(VIV_WERROR "Treat warnings as errors" ON)
 option(VIV_SANITIZE "Build with address and undefined-behaviour sanitisers" OFF)
 
+# doctest 2.4.11 asks for CMake < 3.5 compatibility, which CMake 4 dropped.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 include(FetchContent)
 FetchContent_Declare(
   doctest

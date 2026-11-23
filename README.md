@@ -341,7 +341,7 @@ request can only merge when it's green.
 | Page lint (ESLint, Stylelint, html-validate) | `npm ci && npm run lint` |
 | C++ static analysis (clang-tidy) | `cmake -S tests/unit -B build/unit -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` then `clang-tidy -p build/unit components/viv_control/controller.cpp …` (CI runs every pure source) |
 | Unit tests, with coverage and sanitisers | `cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DVIV_SANITIZE=ON && cmake --build build/unit && build/unit/unit_tests` |
-| Config validation | `cp tests/ci/secrets.yaml secrets.yaml` (dummy values), then `esphome config reptile-thermostat.yaml` (and `watcher.yaml`, `probe-readdress.yaml`) |
+| Config validation | `cp tests/ci/ci-secrets.yaml secrets.yaml` (dummy values), then `esphome config reptile-thermostat.yaml` (and `watcher.yaml`, `probe-readdress.yaml`) |
 | Firmware builds (ESP32-S3 controller, ESP32-C3 watcher) | `esphome compile reptile-thermostat.yaml` / `esphome compile watcher.yaml` |
 | End-to-end on the host platform | `esphome compile tests/integration/host.yaml && pytest tests/integration` |
 | Page in a browser | `pip install pytest-playwright && playwright install chromium && pytest tests/web` (`python tests/web/mock_device.py` serves the page against a fake device for working on it) |

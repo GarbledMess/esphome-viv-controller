@@ -122,9 +122,9 @@ jobs:
           key: esphome-${{ matrix.config }}-${{ hashFiles('requirements-dev.txt') }}
           restore-keys: esphome-${{ matrix.config }}-
       - name: Install ESPHome
-        run: pip install "$(grep '^esphome==' requirements-dev.txt)"
+        run: pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)"
       - name: Dummy secrets
-        run: cp tests/ci/secrets.yaml secrets.yaml
+        run: cp tests/ci/ci-secrets.yaml secrets.yaml
       - name: Validate
         run: esphome config ${{ matrix.config }} > /dev/null
       - name: Compile
@@ -147,7 +147,7 @@ jobs:
           key: esphome-host-${{ hashFiles('requirements-dev.txt') }}
       - name: Install
         run: |
-          pip install "$(grep '^esphome==' requirements-dev.txt)" "$(grep '^aioesphomeapi==' requirements-dev.txt)" pytest
+          pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)" pytest
       - name: Build the controller for the PC, with a simulated vivarium
         run: esphome compile tests/integration/host.yaml
       - name: Scenarios (boot, proof test, jobs and Home Assistant, lamp check, watcher, SCRAM)
