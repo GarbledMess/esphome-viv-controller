@@ -1,0 +1,147 @@
+/* Schedule, jobs and history page served at /schedule. No external resources: works offline. */
+
+:root {
+  --bg: #f6f5f2;
+  --card: #fff;
+  --ink: #22231f;
+  --mute: #6d6e66;
+  --line: #dcdad3;
+  --acc: #3f6b4f;
+  --warn: #b5532f;
+  --cool: #3d6b9e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171816;
+    --card: #21231f;
+    --ink: #e9e8e2;
+    --mute: #9a9b92;
+    --line: #373833;
+    --acc: #7fb08f;
+    --warn: #e0855f;
+    --cool: #7ea6d6;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+a { color: var(--acc); }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+.sp { flex: 1; }
+.st { color: var(--mute); font-size: 13px; }
+.bad { color: var(--warn); font-weight: 600; }
+.on { color: var(--acc); font-weight: 600; }
+.err { color: var(--warn); }
+
+main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+
+.tabs button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  padding: 7px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.tabs button.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.card h2 { font-size: 15px; margin: 0 0 10px; font-weight: 600; }
+.card h2.sub { margin-top: 16px; }
+
+.kpis { display: flex; gap: 28px; flex-wrap: wrap; margin-bottom: 6px; }
+.kpi b { display: block; font-size: 24px; font-weight: 600; }
+.kpi span { color: var(--mute); font-size: 12px; }
+
+canvas { width: 100%; height: 260px; display: block; }
+#cout { height: 150px; margin-top: 10px; }
+
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; color: var(--mute); font-weight: 500; }
+td.actions { white-space: nowrap; }
+
+input, select, textarea {
+  font: inherit;
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+input[type="number"] { width: 82px; }
+
+.btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+.btns.tight { margin: 0 0 8px; }
+
+.btn {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  padding: 7px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.btn.pri { background: var(--acc); border-color: var(--acc); color: #fff; }
+.btn.x { padding: 4px 9px; color: var(--warn); }
+.btn.x.go { color: var(--acc); }
+.btn.x.plain { color: var(--ink); }
+
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--mute); margin-top: 6px; }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 5px; }
+.sw.acc { background: var(--acc); }
+.sw.warn { background: var(--warn); }
+.sw.mute { background: var(--mute); }
+.sw.cool { background: var(--cool); }
+.sw.ink { background: var(--ink); }
+.sw.thin { height: 1px; }
+
+.msg { font-size: 13px; }
+.help { font-size: 12px; color: var(--mute); margin-top: 8px; }
+#qres, #qspan { margin-top: 8px; }
+#events { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
+
+/* Job editor */
+#jed { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.jg { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px 18px; }
+.jg label, .jg .field, label.raw { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--mute); }
+.jg label > span, .jg .field > span { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.jg label.wide { grid-column: 1 / -1; }
+.jg small { font-size: 11px; }
+#jha { width: 230px; }
+#jthr { width: 170px; }
+label.raw { margin-top: 10px; }
+#jraw { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }

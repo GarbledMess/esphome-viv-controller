@@ -1,0 +1,155 @@
+"""End-to-end scenarios on the host build (ESPHome host platform) with a simulated vivarium.
+
+The tests run in order against one running controller, as Home Assistant would see it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from harness import FakeHomeAssistant
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def test_boots_and_heats(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.switch("Automatic PID tuning", False)
+            for h in (1, 2, 3):
+                ha.select(f"Heater {h} mode", "Auto")
+            await ha.wait_state("Heater power (SCRAM closed)", True, timeout=40)
+            await ha.wait_state("Self-test", "All OK")
+            await ha.wait_state("SCRAM reason", "Normal")
+            await ha.wait_for(lambda: (ha.states.get("Zone 1 temperature") or 0) > 25, 60, "zone 1 warming")
+            assert ha.states["Zone 1 current target"] == 30
+
+    run(scenario())
+
+
+def test_relay_proof_test(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.press("Run self-test")
+            await ha.wait_log("Relay self-test started")
+            await ha.wait_log("Relay self-test: SCRAM relay passed", timeout=30)
+            await ha.wait_state("Heater power (SCRAM closed)", True)
+
+    run(scenario())
+
+
+def test_job_switches_an_aux_relay(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.text("Job 2", "name=Lights;run=always;do=aux1")
+            ha.switch("Job 2 enabled", True)
+            await ha.wait_state("Aux 1 relay", True, timeout=15)
+            await ha.wait_state("Job 2 running", True)
+            ha.select("Aux 1 mode", "Off")
+            await ha.wait_state("Aux 1 relay", False, timeout=10)
+            ha.select("Aux 1 mode", "Jobs")
+
+    run(scenario())
+
+
+def test_job_calls_home_assistant_and_checks_it_switched(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.text("Job 1", "name=Fan;run=when;if=z1t>21;do=ha;entity=fan.viv_fan")
+            ha.switch("Job 1 enabled", True)
+            call = await ha.wait_call(
+                lambda c: c.service == "homeassistant.turn_on" and dict(c.data).get("entity_id") == "fan.viv_fan",
+                20,
+                "turn_on for fan.viv_fan",
+            )
+            assert call.call_id  # asks for confirmation
+            ha.set_ha_state("fan.viv_fan", "on")
+            await ha.wait_state("Job 1 running", True)
+            await ha.wait_for(
+                lambda: "didn't" not in (ha.states.get("Job 1 status") or ""), 10, "no feedback fault on job 1"
+            )
+
+    run(scenario())
+
+
+def test_job_reads_a_home_assistant_entity(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.set_ha_state("sensor.room_temperature", "19.0")
+            ha.text("Job 3", "name=Cold;run=when;if=ha:sensor.room_temperature<18;do=aux2")
+            ha.switch("Job 3 enabled", True)
+            await ha.wait_for(
+                lambda: any(e == "sensor.room_temperature" for e, _ in ha.subscribed),
+                20,
+                "subscription to the room sensor",
+            )
+            await asyncio.sleep(2)
+            assert ha.states.get("Aux 2 relay") is False
+            ha.set_ha_state("sensor.room_temperature", "17.5")
+            await ha.wait_state("Aux 2 relay", True, timeout=10)
+
+    run(scenario())
+
+
+def test_play_tune_action(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.select("Buzzer", "Jobs only")
+            await asyncio.sleep(1)
+            await ha.action("play_tune", tune="chime")
+            await ha.wait_log("buzz", timeout=5)
+
+    run(scenario())
+
+
+def test_blown_lamp_is_found_from_the_heat(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.number("Heater 1 PID Kp", 0.5)  # tuned gains: full power when it's well short
+            ha.number("Heater 1 PID Ki", 0.005)
+            await ha.fake("blown", 1, True)
+            await ha.wait_state("Heater 1 lamp or dimmer fault", True, timeout=240)
+            await ha.wait_log("gives no heat")
+            assert "Heater 1 gives no heat" in ha.states["Alarms"]
+            await ha.fake("blown", 1, False)
+            await ha.wait_state("Heater 1 lamp or dimmer fault", False, timeout=120)
+
+    run(scenario())
+
+
+def test_watcher_cut_trips_scram_until_reset(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.switch("Independent watcher fitted", True)
+            await asyncio.sleep(5)
+            assert ha.states["SCRAM tripped"] is False
+            await ha.fake("wtrip", 0, True)
+            await ha.wait_state("SCRAM tripped", True, timeout=15)
+            await ha.wait_state("SCRAM reason", "Independent watcher cut heater power")
+            await ha.wait_state("Heater power (SCRAM closed)", False)
+            await ha.fake("wtrip", 0, False)
+            await asyncio.sleep(3)
+            assert ha.states["SCRAM tripped"] is True  # latched
+            ha.press("SCRAM reset")
+            await ha.wait_state("Heater power (SCRAM closed)", True, timeout=20)
+
+    run(scenario())
+
+
+def test_manual_trip_and_set_heater_links(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            ha.press("SCRAM test (trip now)")
+            await ha.wait_state("SCRAM tripped", True, timeout=10)
+            await ha.wait_state("SCRAM reason", "Manual test trip")
+            ha.press("SCRAM reset")
+            await ha.wait_state("SCRAM tripped", False, timeout=10)
+            await ha.action("set_heater_links", heater=4, zones=[1, 3])
+            await ha.wait_state("Heater 4 linked to zone 1", True, timeout=5)
+            await ha.wait_state("Heater 4 linked to zone 3", True)
+            await ha.action("set_zone_schedule", zone=3, schedule="00:00=26")
+            await ha.wait_state("Zone 3 schedule", "00:00=26/linear/0", timeout=5)
+
+    run(scenario())

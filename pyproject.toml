@@ -1,0 +1,31 @@
+# Tooling for the repository (the firmware itself is built by ESPHome from the YAML).
+
+[project]
+name = "esphome-viv-controller"
+version = "0.0.0"
+description = "Vivarium climate controller for ESPHome: tools and tests"
+requires-python = ">=3.11"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = [".esphome"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "N", "RUF", "PL", "C4", "PT"]
+ignore = [
+  "PLR0913",  # ESPHome codegen helpers take many arguments
+  "PLR2004",  # magic values are fine in tests
+  "PLR0915",
+  "RUF001",   # en dashes and degree signs in user-facing text are intended
+]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["mock_device", "harness"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/python", "tests/web"]

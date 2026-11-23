@@ -16,8 +16,13 @@
 #include "esphome/components/time/real_time_clock.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/button/button.h"
+#include "esphome/components/json/json_util.h"
+#ifdef USE_API
+#include "esphome/components/api/custom_api_device.h"
+#endif
 #include "rlog.h"
-#include "zero_cross.h"
+#include "schedule.h"
 #include "jobs.h"
 #include <map>
 #include <mutex>
@@ -34,27 +39,10 @@ namespace esphome {
 namespace reptile_schedule {
 
 static constexpr int MAX_ZONES = 4;
-static constexpr int MAX_POINTS = 12;
 static constexpr int HISTORY_SLOTS = 1440;  // 24 h at 1-minute resolution
 static constexpr int MAX_SERIES = 16;
 static constexpr int MAX_RELAYS = 8;
 static constexpr int EVENT_RING = 40;
-
-enum RampStyle : uint8_t {
-  RAMP_STEP = 0,
-  RAMP_LINEAR = 1,
-  RAMP_SMOOTH = 2,    // S-curve (smoothstep)
-  RAMP_EASE_IN = 3,   // slow start, like a sunrise
-  RAMP_EASE_OUT = 4,  // fast start, gentle settle
-  RAMP_STYLE_COUNT = 5,
-};
-
-struct __attribute__((packed)) SchedulePoint {
-  uint16_t minute;  // 0..1439
-  int16_t temp10;   // target x10 (degC)
-  uint8_t style;    // RampStyle
-  uint16_t ramp;    // minutes to reach temp, starting at `minute`
-};
 
 struct __attribute__((packed)) ScheduleStore {
   uint32_t magic;
@@ -64,8 +52,8 @@ struct __attribute__((packed)) ScheduleStore {
 
 struct __attribute__((packed)) RelayStore {
   uint32_t magic;
-  uint32_t count[MAX_RELAYS];   // OFF->ON transitions
-  uint32_t on_s[MAX_RELAYS];    // accumulated on-time, seconds
+  uint32_t count[MAX_RELAYS];  // OFF->ON transitions
+  uint32_t on_s[MAX_RELAYS];   // accumulated on-time, seconds
 };
 
 struct RelayConfig {
@@ -117,31 +105,45 @@ struct JobSlot {
   switch_::Switch *enabled{nullptr};
   binary_sensor::BinarySensor *running{nullptr};
   text_sensor::TextSensor *status{nullptr};
-  std::string ha_result;   // last Home Assistant answer for this job ("" = none / OK)
+  std::string ha_result;  // last Home Assistant answer for this job ("" = none / OK)
   std::string last_status;
   // Home Assistant states this job reads: its input (if= / level=) and, for on/off actions, the
   // target's own state, to confirm it really switched. Buffers the API subscriptions point at.
   std::array<char, 72> in_entity{}, in_attr{}, fb_entity{};
   bool in_registered{false}, fb_registered{false};
-  bool in_used{false}, fb_used{false};   // a registered subscription stays put when a job stops using it
+  bool in_used{false}, fb_used{false};  // a registered subscription stays put when a job stops using it
   std::string in_state, fb_state;
   bool in_have{false}, fb_have{false};
-  int fb_expect{0};          // 0 nothing pending, 1 expect on, 2 expect off
+  int fb_expect{0};  // 0 nothing pending, 1 expect on, 2 expect off
   uint32_t fb_deadline{0};
   int fb_tries{0};
-  std::string fb_fault;      // "switch.viv1_fogger didn't turn on (unavailable)"
+  std::string fb_fault;  // "switch.viv1_fogger didn't turn on (unavailable)"
 };
 
-class ReptileSchedule : public PollingComponent {
+/// "Job N run now".
+class RunJobButton : public button::Button {
+ public:
+  void set_parent(ReptileSchedule *parent, int job) {
+    this->parent_ = parent;
+    this->job_ = job;
+  }
+
+ protected:
+  void press_action() override;
+  ReptileSchedule *parent_{nullptr};
+  int job_{0};
+};
+
+class ReptileSchedule : public PollingComponent
+#ifdef USE_API
+    ,
+                        public api::CustomAPIDevice
+#endif
+{
  public:
   void setup() override;
-  void loop() override;    // zero-cross monitor polling
+  void loop() override;
   void update() override;  // history sampling
-  /// Dimmer zero-cross pulse rate (Hz): ~100 while mains reaches the dimmer, 0 when it doesn't.
-  /// NAN if not configured or not measured yet.
-  float zero_cross_hz() const { return this->zc_.hz(); }
-  void set_zero_cross_pin(int pin) { this->zc_.set_pin(pin); }
-  void set_zero_cross_sensor(sensor::Sensor *s) { this->zc_sensor_ = s; }
   void dump_config() override;
 
   // --- Jobs (aux relays or Home Assistant actions, on a schedule or a condition) ---
@@ -165,10 +167,12 @@ class ReptileSchedule : public PollingComponent {
   std::string job_faults() const;
   /// A zone's probe is live (reporting, not stuck). Stale zones read as "no reading".
   void set_zone_fresh(int zone, bool fresh) {
-    if (zone >= 0 && zone < MAX_ZONES) this->zone_fresh_[zone] = fresh;
+    if (zone >= 0 && zone < MAX_ZONES)
+      this->zone_fresh_[zone] = fresh;
   }
   void job_run_now(int i) {
-    if (i >= 0 && i < (int) this->jobs_.size()) this->engine_.run_now(i, millis());
+    if (i >= 0 && i < (int) this->jobs_.size())
+      this->engine_.run_now(i, millis());
   }
   /// Any running job wants aux relay a (0-based) on.
   bool job_aux_demand(int a) const;
@@ -176,10 +180,14 @@ class ReptileSchedule : public PollingComponent {
   /// Plays a job's sound (set from YAML, where the buzzer lives).
   void set_sound_handler(std::function<void(const std::string &)> &&f) { this->sound_handler_ = std::move(f); }
   /// Home Assistant (re)connected: re-send every job's current state a few seconds later.
-  void jobs_resync() { this->resync_at_ = millis() + 5000; this->resync_pending_ = true; }
+  void jobs_resync() {
+    this->resync_at_ = millis() + 5000;
+    this->resync_pending_ = true;
+  }
   /// Thread-safe (web server task): apply on the main loop. enabled: -1 leave, 0 off, 1 on.
   /// Returns why the definition was refused, "" if accepted.
   std::string queue_job(int i, bool set_def, const std::string &def, int enabled, bool run_now);
+  /// The jobs list for the web page (JSON). Thread-safe.
   std::string jobs_json();
   int job_count() const { return (int) this->jobs_.size(); }
 
@@ -253,7 +261,6 @@ class ReptileSchedule : public PollingComponent {
   void queue_schedule(int zone, const std::string &text) {
     this->defer([this, zone, text]() { this->set_schedule_string(zone, text); });
   }
-  static bool parse_schedule(const std::string &text, std::vector<SchedulePoint> &pts);
   std::string get_schedule_string(int zone) const;
 
   int zone_count() const { return (int) this->zones_.size(); }
@@ -263,9 +270,8 @@ class ReptileSchedule : public PollingComponent {
   std::string logs_json();
   std::string history_json(int step) const;
 
-  static const char *style_name(uint8_t s);
-  static int parse_style(const std::string &s);
-  static float ease(uint8_t style, float f);
+  // Home Assistant action
+  void api_set_zone_schedule(int32_t zone, std::string schedule);
 
  protected:
   void jobs_tick_();
@@ -282,18 +288,15 @@ class ReptileSchedule : public PollingComponent {
   std::string job_alarm_text_;
   std::function<void(const std::string &)> sound_handler_;
   std::array<bool, MAX_ZONES> zone_fresh_{};
-  std::map<std::string, bool> ha_on_;   // last state sent per Home Assistant entity (or one-shot key)
+  std::map<std::string, bool> ha_on_;  // last state sent per Home Assistant entity (or one-shot key)
   uint32_t jobs_tick_ms_{0};
   uint32_t jobs_pub_ms_{0};
   uint32_t resync_at_{0};
   bool resync_pending_{false};
   int ha_unanswered_{0};
   std::mutex jobs_json_mutex_;
-  std::string jobs_json_cache_{"{\"jobs\":[]}"};
-  ZeroCrossMonitor zc_;
-  sensor::Sensor *zc_sensor_{nullptr};
-  uint32_t zc_published_ms_{0};
-  float target_at_point_start_(int zone, int idx, int depth) const;
+  std::string jobs_json_cache_;
+  bool api_connected_{false};
   void apply_defaults_();
   void save_();
   void publish_texts_();

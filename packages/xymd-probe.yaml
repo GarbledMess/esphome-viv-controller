@@ -1,0 +1,37 @@
+# One XY-MD0x RS485 Modbus temperature/humidity probe on the shared bus (modbus_bus).
+# Register map: input reg 0x0001 = temperature x10, 0x0002 = RH x10, function code 0x04.
+# vars: n (zone number, 1-based), address (the probe's Modbus address)
+
+modbus_controller:
+  - id: probe${n}
+    modbus_id: modbus_bus
+    address: ${address}
+    update_interval: 5s
+
+sensor:
+  - platform: modbus_controller
+    modbus_controller_id: probe${n}
+    id: z${n}_temp
+    name: "Zone ${n} temperature"
+    register_type: read
+    address: 0x0001
+    value_type: S_WORD
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1
+  - platform: modbus_controller
+    modbus_controller_id: probe${n}
+    id: z${n}_humidity
+    name: "Zone ${n} humidity"
+    register_type: read
+    address: 0x0002
+    value_type: U_WORD
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 1
+    filters:
+      - multiply: 0.1

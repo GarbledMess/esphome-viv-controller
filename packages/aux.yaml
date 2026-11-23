@@ -1,0 +1,23 @@
+# One auxiliary relay (aux${n}_relay, from the hardware): Off, On, or switched by jobs.
+# vars: n (1-based)
+
+select:
+  - platform: template
+    id: aux${n}_mode
+    name: "Aux ${n} mode"
+    options: ["Off", "On", "Jobs"]
+    initial_option: "Jobs"
+    optimistic: true
+    restore_value: true
+
+viv_control:
+  aux:
+    - relay: aux${n}_relay
+      mode: aux${n}_mode
+      state:
+        name: "Aux ${n} relay"
+
+reptile_schedule:
+  relays:
+    - name: "Aux ${n}"
+      switch: aux${n}_relay

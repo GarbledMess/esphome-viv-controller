@@ -1,0 +1,47 @@
+# Run before each commit: pip install pre-commit && pre-commit install
+# CI runs the same hooks (.github/workflows/ci.yml), so they're the single source of truth.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+        args: [--unsafe]  # ESPHome's !include / !secret tags
+      - id: check-json
+      - id: check-added-large-files
+        args: [--maxkb=600]
+      - id: detect-private-key
+      - id: mixed-line-ending
+        args: [--fix=lf]
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  - repo: https://github.com/pre-commit/mirrors-clang-format
+    rev: v23.1.5
+    hooks:
+      - id: clang-format
+        types_or: [c++, c]
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.38.0
+    hooks:
+      - id: yamllint
+        args: [--strict]
+
+  - repo: local
+    hooks:
+      - id: no-embedded-code
+        name: no language embedded in another
+        entry: python3 tools/check_no_embedded_code.py
+        language: system
+        types_or: [yaml, c++, javascript, html]
+      - id: no-secrets-file
+        name: secrets.yaml is never committed
+        entry: secrets.yaml must not be committed (use secrets.example.yaml)
+        language: fail
+        files: (^|/)secrets\.yaml$

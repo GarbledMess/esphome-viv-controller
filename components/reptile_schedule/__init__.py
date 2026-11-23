@@ -1,14 +1,17 @@
-"""Reptile thermostat schedule engine, history buffer and self-hosted web UI."""
+"""Reptile thermostat schedule engine, history buffer, jobs and self-hosted web UI."""
+
+import gzip
+from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import binary_sensor, number, sensor, switch, text, text_sensor, time
+from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_NAME, CONF_TEMPERATURE, CONF_TIME_ID
 from esphome.core import CORE
 
 CODEOWNERS = ["@jack"]
 DEPENDENCIES = ["time"]
-AUTO_LOAD = ["sensor", "number", "text_sensor", "binary_sensor", "switch", "text"]
+AUTO_LOAD = ["sensor", "number", "text_sensor", "binary_sensor", "switch", "text", "json", "button"]
 
 CONF_ZONES = "zones"
 CONF_HEATERS = "heaters"
@@ -23,8 +26,7 @@ CONF_HUMIDITY = "humidity"
 CONF_RELAYS = "relays"
 CONF_SWITCH = "switch"
 CONF_SD_CARD = "sd_card"
-CONF_ZERO_CROSS_PIN = "zero_cross_pin"
-CONF_ZERO_CROSS_RATE = "zero_cross_rate"
+CONF_RUN_NOW = "run_now"
 CONF_JOBS = "jobs"
 CONF_DEFINITION = "definition"
 CONF_ENABLED = "enabled"
@@ -33,12 +35,6 @@ CONF_STATUS = "status"
 CONF_HA_ACTION_STATUS = "ha_action_status"
 
 
-def _gpio_number(value):
-    """Accept 4, "4" or "GPIO4"."""
-    v = str(value).strip().upper()
-    if v.startswith("GPIO"):
-        v = v[4:]
-    return cv.int_range(min=0, max=48)(cv.int_(v))
 CONF_CS_PIN = "cs_pin"
 CONF_CLK_PIN = "clk_pin"
 CONF_MOSI_PIN = "mosi_pin"
@@ -48,6 +44,7 @@ CONF_FREE_SPACE = "free_space"
 
 reptile_schedule_ns = cg.esphome_ns.namespace("reptile_schedule")
 ReptileSchedule = reptile_schedule_ns.class_("ReptileSchedule", cg.PollingComponent)
+RunJobButton = reptile_schedule_ns.class_("RunJobButton", button.Button)
 
 ZONE_SCHEMA = cv.Schema(
     {
@@ -84,6 +81,7 @@ JOB_SCHEMA = cv.Schema(
         cv.Optional(CONF_STATUS): text_sensor.text_sensor_schema(
             icon="mdi:information-outline", entity_category="diagnostic"
         ),
+        cv.Optional(CONF_RUN_NOW): button.button_schema(RunJobButton, icon="mdi:play"),
     }
 )
 
@@ -95,9 +93,7 @@ SD_SCHEMA = cv.Schema(
         cv.Required(CONF_CLK_PIN): cv.int_range(min=0, max=48),
         cv.Required(CONF_MOSI_PIN): cv.int_range(min=0, max=48),
         cv.Required(CONF_MISO_PIN): cv.int_range(min=0, max=48),
-        cv.Optional(CONF_PRESENT): binary_sensor.binary_sensor_schema(
-            device_class="connectivity", icon="mdi:sd"
-        ),
+        cv.Optional(CONF_PRESENT): binary_sensor.binary_sensor_schema(device_class="connectivity", icon="mdi:sd"),
         cv.Optional(CONF_FREE_SPACE): sensor.sensor_schema(
             unit_of_measurement="MB", accuracy_decimals=0, icon="mdi:sd"
         ),
@@ -117,87 +113,107 @@ CONFIG_SCHEMA = cv.Schema(
         # Ask Home Assistant to confirm each action, so a mistyped action or entity is reported.
         cv.Optional(CONF_HA_ACTION_STATUS, default=True): cv.boolean,
         cv.Optional(CONF_WEB_UI, default=True): cv.boolean,
-        # Dimmer zero-cross pin, also used by ac_dimmer: counted in the hardware pulse counter
-        # without touching its interrupt, to check mains reaches the dimmer (relay self-tests).
-        cv.Optional(CONF_ZERO_CROSS_PIN): _gpio_number,
-        cv.Optional(CONF_ZERO_CROSS_RATE): sensor.sensor_schema(
-            unit_of_measurement="Hz", accuracy_decimals=0, icon="mdi:sine-wave", entity_category="diagnostic"
-        ),
     }
 ).extend(cv.polling_component_schema("60s"))
+
+
+async def _maybe(new, conf, key):
+    return await new(conf[key]) if key in conf else cg.nullptr
+
+
+async def _var(conf, key):
+    return await cg.get_variable(conf[key]) if key in conf else cg.nullptr
+
+
+async def _add_zones(var, zones):
+    for i, zone in enumerate(zones):
+        txt = await _maybe(text_sensor.new_text_sensor, zone, CONF_SCHEDULE_TEXT)
+        cg.add(
+            var.add_zone(
+                zone[CONF_NAME],
+                await cg.get_variable(zone[CONF_TEMPERATURE]),
+                await cg.get_variable(zone[CONF_TARGET]),
+                await _var(zone, CONF_MIN),
+                await _var(zone, CONF_MAX),
+                txt,
+            )
+        )
+        if CONF_DEFAULT_SCHEDULE in zone:
+            cg.add(var.set_default_schedule(i, zone[CONF_DEFAULT_SCHEDULE]))
+        if CONF_HUMIDITY in zone:
+            cg.add(var.set_zone_humidity(i, await cg.get_variable(zone[CONF_HUMIDITY])))
+
+
+async def _add_jobs(var, config):
+    for i, job in enumerate(config[CONF_JOBS]):
+        cg.add(
+            var.add_job(
+                await cg.get_variable(job[CONF_DEFINITION]),
+                await _var(job, CONF_ENABLED),
+                await _maybe(binary_sensor.new_binary_sensor, job, CONF_RUNNING),
+                await _maybe(text_sensor.new_text_sensor, job, CONF_STATUS),
+            )
+        )
+        if CONF_RUN_NOW in job:
+            b = await button.new_button(job[CONF_RUN_NOW])
+            cg.add(b.set_parent(var, i))
+    if config[CONF_JOBS] and config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
+        cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")
+
+
+async def _add_sd_card(var, sd):
+    if CONF_PRESENT in sd:
+        cg.add(var.set_sd_present_sensor(await binary_sensor.new_binary_sensor(sd[CONF_PRESENT])))
+    if CONF_FREE_SPACE in sd:
+        cg.add(var.set_sd_free_sensor(await sensor.new_sensor(sd[CONF_FREE_SPACE])))
+    if not CORE.is_esp32:
+        return
+    # Imported here: the esp32 component only loads on ESP32 builds.
+    from esphome.components.esp32 import (  # noqa: PLC0415
+        include_builtin_idf_component,
+        require_fatfs,
+        require_vfs_dir,
+    )
+
+    for comp in ("fatfs", "sdmmc", "esp_driver_sdmmc", "esp_driver_sdspi", "wear_levelling"):
+        include_builtin_idf_component(comp)
+    require_fatfs()  # keeps FATFS in, enables long file names
+    require_vfs_dir()  # mkdir / opendir / readdir for the log folder
+    cg.add_define("REPTILE_SD")
+    cg.add(var.set_sd_pins(sd[CONF_CS_PIN], sd[CONF_CLK_PIN], sd[CONF_MOSI_PIN], sd[CONF_MISO_PIN]))
 
 
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+    cg.add(var.set_time(await cg.get_variable(config[CONF_TIME_ID])))
 
-    rtc = await cg.get_variable(config[CONF_TIME_ID])
-    cg.add(var.set_time(rtc))
-
-    for i, zone in enumerate(config[CONF_ZONES]):
-        temp = await cg.get_variable(zone[CONF_TEMPERATURE])
-        target = await cg.get_variable(zone[CONF_TARGET])
-        mn = await cg.get_variable(zone[CONF_MIN]) if CONF_MIN in zone else cg.nullptr
-        mx = await cg.get_variable(zone[CONF_MAX]) if CONF_MAX in zone else cg.nullptr
-        txt = cg.nullptr
-        if CONF_SCHEDULE_TEXT in zone:
-            txt = await text_sensor.new_text_sensor(zone[CONF_SCHEDULE_TEXT])
-        cg.add(var.add_zone(zone[CONF_NAME], temp, target, mn, mx, txt))
-        if CONF_DEFAULT_SCHEDULE in zone:
-            cg.add(var.set_default_schedule(i, zone[CONF_DEFAULT_SCHEDULE]))
-        if CONF_HUMIDITY in zone:
-            hum = await cg.get_variable(zone[CONF_HUMIDITY])
-            cg.add(var.set_zone_humidity(i, hum))
-
+    await _add_zones(var, config[CONF_ZONES])
     for heater in config[CONF_HEATERS]:
-        out = await cg.get_variable(heater[CONF_OUTPUT])
-        cg.add(var.add_heater(heater[CONF_NAME], out))
-
+        cg.add(var.add_heater(heater[CONF_NAME], await cg.get_variable(heater[CONF_OUTPUT])))
     for relay in config[CONF_RELAYS]:
-        sw = await cg.get_variable(relay[CONF_SWITCH])
-        cg.add(var.add_relay(relay[CONF_NAME], sw))
-
-    for job in config[CONF_JOBS]:
-        d = await cg.get_variable(job[CONF_DEFINITION])
-        en = await cg.get_variable(job[CONF_ENABLED]) if CONF_ENABLED in job else cg.nullptr
-        run = await binary_sensor.new_binary_sensor(job[CONF_RUNNING]) if CONF_RUNNING in job else cg.nullptr
-        st = await text_sensor.new_text_sensor(job[CONF_STATUS]) if CONF_STATUS in job else cg.nullptr
-        cg.add(var.add_job(d, en, run, st))
-    if config[CONF_JOBS] and config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
-        cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")
-
+        cg.add(var.add_relay(relay[CONF_NAME], await cg.get_variable(relay[CONF_SWITCH])))
+    await _add_jobs(var, config)
     if sd := config.get(CONF_SD_CARD):
-        if CONF_PRESENT in sd:
-            b = await binary_sensor.new_binary_sensor(sd[CONF_PRESENT])
-            cg.add(var.set_sd_present_sensor(b))
-        if CONF_FREE_SPACE in sd:
-            s = await sensor.new_sensor(sd[CONF_FREE_SPACE])
-            cg.add(var.set_sd_free_sensor(s))
-        if CORE.is_esp32:
-            from esphome.components.esp32 import (
-                include_builtin_idf_component,
-                require_fatfs,
-                require_vfs_dir,
-            )
-
-            for comp in ("fatfs", "sdmmc", "esp_driver_sdmmc", "esp_driver_sdspi", "wear_levelling"):
-                include_builtin_idf_component(comp)
-            require_fatfs()  # keeps FATFS in, enables long file names
-            require_vfs_dir()  # mkdir / opendir / readdir for the log folder
-            cg.add_define("REPTILE_SD")
-            cg.add(
-                var.set_sd_pins(sd[CONF_CS_PIN], sd[CONF_CLK_PIN], sd[CONF_MOSI_PIN], sd[CONF_MISO_PIN])
-            )
-
-    if CONF_ZERO_CROSS_PIN in config and CORE.is_esp32:
-        from esphome.components.esp32 import include_builtin_idf_component
-
-        include_builtin_idf_component("esp_driver_pcnt")
-        cg.add_define("REPTILE_ZC")
-        cg.add(var.set_zero_cross_pin(config[CONF_ZERO_CROSS_PIN]))
-        if CONF_ZERO_CROSS_RATE in config:
-            s = await sensor.new_sensor(config[CONF_ZERO_CROSS_RATE])
-            cg.add(var.set_zero_cross_sensor(s))
-
+        await _add_sd_card(var, sd)
     if config[CONF_WEB_UI] and "web_server_base" in CORE.loaded_integrations:
         cg.add_define("REPTILE_SCHEDULE_WEB")
+        _add_web_assets()
+
+
+WEB_DIR = Path(__file__).parent / "web"
+CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+
+
+def _add_web_assets():
+    """Compresses web/ into flash: index.html at /schedule, everything else at /schedule/<name>."""
+    entries = []
+    for i, f in enumerate(sorted(p for p in WEB_DIR.iterdir() if p.suffix in CONTENT_TYPES)):
+        data = gzip.compress(f.read_bytes(), mtime=0)
+        name = f"REPTILE_WEB_ASSET_{i}"
+        cg.extern_progmem_array(name, cg.uint8, cg.ArrayInitializer(*data))
+        path = "/schedule" if f.name == "index.html" else f"/schedule/{f.name}"
+        entries.append(f'{{"{path}", "{CONTENT_TYPES[f.suffix]}", {name}, {len(data)}}}')
+    ns = "esphome::reptile_schedule"
+    cg.add_global(cg.RawStatement(f"const {ns}::WebAsset {ns}::WEB_ASSETS[] = {{{', '.join(entries)}}};"))
+    cg.add_global(cg.RawStatement(f"const size_t {ns}::WEB_ASSET_COUNT = {len(entries)};"))

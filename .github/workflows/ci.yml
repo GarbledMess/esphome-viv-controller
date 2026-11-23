@@ -1,0 +1,159 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: pre-commit (clang-format, ruff, yamllint, no embedded languages, no secrets)
+        run: |
+          pip install pre-commit
+          pre-commit run --all-files --show-diff-on-failure
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Page lint (ESLint, Stylelint, html-validate)
+        run: |
+          npm ci
+          npm run lint
+
+  unit:
+    name: Unit tests, coverage, clang-tidy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build (coverage, address and undefined-behaviour sanitisers)
+        run: |
+          cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DVIV_SANITIZE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build/unit -j
+      - name: Run
+        run: build/unit/unit_tests --reporters=junit --out=build/unit/junit.xml && build/unit/unit_tests
+      - name: Coverage (fails under 85 % of lines)
+        run: |
+          pip install gcovr
+          gcovr -r . --object-directory build/unit --filter 'components/' \
+            --exclude-unreachable-branches --exclude-throw-branches \
+            --sonarqube build/coverage-sonar.xml --cobertura build/coverage.xml \
+            --markdown-summary build/coverage.md --print-summary --fail-under-line 85
+          cat build/coverage.md >> "$GITHUB_STEP_SUMMARY"
+      - name: clang-tidy
+        run: |
+          sudo apt-get install -y --no-install-recommends clang-tidy
+          clang-tidy -p build/unit \
+            components/viv_control/{buzzer_policy,controller,lamp_check,output_stage,power_curve,relay_check,self_tune,text,zone_guard,zone_math}.cpp \
+            components/reptile_schedule/{jobs,rlog,schedule}.cpp components/rs485_watch/watch_logic.cpp
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: unit-coverage
+          path: |
+            build/coverage-sonar.xml
+            build/coverage.xml
+            build/unit/junit.xml
+
+  python:
+    name: Tool and page tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install
+        run: |
+          pip install pytest pytest-cov playwright
+          playwright install --with-deps chromium
+      - name: rlog2csv and the /schedule page (Chromium, against a mock device)
+        run: pytest tests/python tests/web --cov=tools --cov-report=xml:build/coverage-python.xml
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: python-coverage
+          path: build/coverage-python.xml
+
+  firmware:
+    name: Firmware (${{ matrix.config }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [reptile-thermostat.yaml, watcher.yaml, probe-readdress.yaml]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.esphome
+            ~/.cache/esphome
+          key: esphome-${{ matrix.config }}-${{ hashFiles('requirements-dev.txt') }}
+          restore-keys: esphome-${{ matrix.config }}-
+      - name: Install ESPHome
+        run: pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)"
+      - name: Dummy secrets
+        run: cp tests/ci/ci-secrets.yaml secrets.yaml
+      - name: Validate
+        run: esphome config ${{ matrix.config }} > /dev/null
+      - name: Compile
+        run: esphome compile ${{ matrix.config }}
+
+  integration:
+    name: End-to-end (host platform)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.platformio
+            ~/.esphome
+          key: esphome-host-${{ hashFiles('requirements-dev.txt') }}
+      - name: Install
+        run: |
+          pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)" pytest
+      - name: Build the controller for the PC, with a simulated vivarium
+        run: esphome compile tests/integration/host.yaml
+      - name: Scenarios (boot, proof test, jobs and Home Assistant, lamp check, watcher, SCRAM)
+        run: pytest tests/integration -v
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: host-device-log
+          path: /tmp/pytest-of-*/**/device.log

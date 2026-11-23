@@ -4,14 +4,19 @@
 
 | Path | Purpose |
 |---|---|
-| `reptile-thermostat.yaml` | Main firmware |
+| `reptile-thermostat.yaml` | The controller: pins, network and which packages make it up. |
+| `packages/` | The rest of the configuration, one file per kind of thing: `lolin-s3-pro.yaml` (the board, dimmer, relays, clock), `xymd-probe.yaml` (one probe), `zone.yaml`, `heater.yaml`, `aux.yaml`, `job.yaml` (one of each, numbered through `vars`), and `controller.yaml` (SCRAM, self-tests, buzzer, schedules). To add a zone or heater, add a line to `packages:` in the main file. |
+| `components/viv_control/` | The controller logic: regulation, output stage, SCRAM and every safety rule, self-tests, self-tuning, buzzer. Plain C++ (`controller.cpp` and the modules it uses), unit-tested on a PC; `viv_control.cpp` connects it to the ESPHome entities. |
+| `components/reptile_schedule/` | Schedule engine, jobs, 24 h history, binary SD logging, relay statistics, event log, and the `/schedule` page (`web/`: HTML, CSS and JavaScript files, compressed into the firmware at build time) with its JSON API. |
+| `watcher.yaml`, `components/rs485_watch/` | Optional independent watcher: an ESP32-C3 with its own relay in series (see "Independent watcher"). |
+| `probe-readdress.yaml` | One-off tool to give each probe its own Modbus address. |
 | `tools/rlog2csv.py` | Decodes, summarises and searches the SD card's `.rlg` log files on a PC. |
-| `components/reptile_schedule/` | Custom component: schedule engine, jobs, 24 h history, binary SD logging, relay statistics, event log, `/schedule` web page and JSON API. Keep this folder next to the YAML. |
-| `probe-readdress.yaml` | One-off tool to give each probe its own Modbus address |
-| `watcher.yaml` | Optional independent watcher: an ESP32-C3 with its own relay in series (see "Independent watcher") |
-| `components/rs485_watch/` | The watcher's receive-only RS485 listener. Keep this folder next to the YAML too. |
-| `secrets.example.yaml` | Copy to `secrets.yaml` and fill in |
-| `gen_body.py` | Generator for the repetitive part of the YAML (optional, for changing zone/heater counts) |
+| `secrets.example.yaml` | Copy to `secrets.yaml` and fill in. `secrets.yaml` is never committed. |
+| `tests/` | Unit tests (`unit/`), end-to-end tests on ESPHome's host platform (`integration/`), browser tests of the page (`web/`) and tool tests (`python/`). See "Development". |
+
+The YAML has no C++ in it: everything the controller decides is in the components, where it can be
+tested. Each language stays in its own files (C++, YAML, HTML, CSS, JavaScript); a check in CI
+(`tools/check_no_embedded_code.py`) keeps it that way.
 
 ## How control works
 
@@ -324,3 +329,32 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 - **Daily proof test:** lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 10–25 s with heat interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
 - **Lamp checks use the heat itself**, so they need nothing extra but take time: a blown lamp shows up within about 25 minutes of its zone falling below target, a stuck channel within about 5 minutes of its zone overshooting.
 - **Results:** every result goes to the event log. "Self-test" in HA shows "All OK" or lists the faults, and every fault counts as an alarm ("Alarms", "Any alarm", and the jobs' "any alarm" trigger).
+
+## Development
+
+Everything below runs in CI on every push and pull request (`.github/workflows/ci.yml`); a pull
+request can only merge when it's green.
+
+| Check | Run it locally |
+|---|---|
+| Formatting and lint (clang-format, ruff, yamllint, no embedded languages, no secrets) | `pip install pre-commit && pre-commit run --all-files` (or `pre-commit install` to run it on every commit) |
+| Page lint (ESLint, Stylelint, html-validate) | `npm ci && npm run lint` |
+| C++ static analysis (clang-tidy) | `cmake -S tests/unit -B build/unit -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` then `clang-tidy -p build/unit components/viv_control/controller.cpp …` (CI runs every pure source) |
+| Unit tests, with coverage and sanitisers | `cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DVIV_SANITIZE=ON && cmake --build build/unit && build/unit/unit_tests` |
+| Config validation | `cp tests/ci/ci-secrets.yaml secrets.yaml` (dummy values), then `esphome config reptile-thermostat.yaml` (and `watcher.yaml`, `probe-readdress.yaml`) |
+| Firmware builds (ESP32-S3 controller, ESP32-C3 watcher) | `esphome compile reptile-thermostat.yaml` / `esphome compile watcher.yaml` |
+| End-to-end on the host platform | `esphome compile tests/integration/host.yaml && pytest tests/integration` |
+| Page in a browser | `pip install pytest-playwright && playwright install chromium && pytest tests/web` (`python tests/web/mock_device.py` serves the page against a fake device for working on it) |
+| Log tool | `pytest tests/python` |
+
+Where things live:
+
+- **Controller decisions** go in `components/viv_control/` as plain C++ with no ESPHome includes
+  (`controller.cpp` orchestrates; `zone_guard`, `lamp_check`, `relay_check`, `output_stage`,
+  `self_tune`, `buzzer_policy` each own one rule). Add a doctest case in `tests/unit/` for each
+  change; `tests/unit/sim.h` is a simulated vivarium for whole-controller scenarios.
+- **Entities** are declared in `packages/`; the controller reads and publishes them through
+  `viv_control.cpp`. New delays go in `timing.h` (and the `timing:` list in `__init__.py`) so the
+  tests can shorten them.
+- **The page** is `components/reptile_schedule/web/` (ES modules, no build step). Elements are
+  created with `dom.js`'s `h()`, never from HTML strings.

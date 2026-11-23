@@ -1,0 +1,381 @@
+#include "viv_control.h"
+
+#include <cmath>
+
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
+#include "text.h"
+
+namespace esphome {
+namespace viv_control {
+
+static const char *const TAG = "viv_control";
+static constexpr uint32_t PREF_VERSION_HASH = 0x56495631;  // "VIV1": bump if Persistent changes
+static constexpr uint32_t INPUT_PERIOD_MS = 100;
+static constexpr uint32_t PUBLISH_PERIOD_MS = 1000;
+static constexpr uint32_t SLOW_PUBLISH_PERIOD_MS = 10000;
+static constexpr uint32_t ZERO_CROSS_PUBLISH_MS = 30000;
+
+namespace {
+
+template <typename E>
+E selected(select::Select *s, E fallback) {
+  if (s == nullptr)
+    return fallback;
+  const auto idx = s->active_index();
+  return idx.has_value() ? static_cast<E>(*idx) : fallback;
+}
+
+float state_or_nan(number::Number *n) { return n != nullptr ? n->state : NAN; }
+
+bool starts_with(const std::string &s, const char *prefix) { return s.rfind(prefix, 0) == 0; }
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Small entity classes
+// ---------------------------------------------------------------------------
+void DemandOutput::write_state(float state) {
+  if (this->parent_ != nullptr)
+    this->parent_->controller().set_demand(this->heater_, state);
+}
+
+void VivButton::press_action() {
+  if (this->parent_ != nullptr)
+    this->parent_->press(this->kind_, this->index_);
+}
+
+void PidAdapter::set_gains(float kp, float ki, float kd) {
+  this->pid_->set_kp(kp);
+  this->pid_->set_ki(ki);
+  this->pid_->set_kd(kd);
+}
+
+void PidAdapter::set_target(float target) {
+  auto call = this->pid_->make_call();
+  call.set_target_temperature(target);
+  call.set_mode(climate::CLIMATE_MODE_HEAT);
+  call.perform();
+}
+
+// ---------------------------------------------------------------------------
+// Setup and loop
+// ---------------------------------------------------------------------------
+void VivControl::setup() {
+  this->ctl_ = make_unique<Controller>(static_cast<int>(this->zones_.size()), static_cast<int>(this->heaters_.size()),
+                                       static_cast<int>(this->aux_.size()), *this, this->timing_);
+  for (auto &h : this->heaters_)
+    this->pids_.push_back(make_unique<PidAdapter>(h.pid, h.regulated));
+
+  Persistent stored;
+  this->pref_ = global_preferences->make_preference<Persistent>(PREF_VERSION_HASH);
+  if (!this->pref_.load(&stored))
+    stored = Persistent();
+  this->ctl_->begin(millis(), stored);
+  if (this->ts_scram_reason_ != nullptr)
+    this->ts_scram_reason_->publish_state(stored.scram_latched ? this->ctl_->scram_reason() : "Normal");
+
+  // The battery-backed clock was read at boot: did it keep time while powered off?
+  if (this->clock_ != nullptr)
+    this->ctl_->set_clock_ok_at_boot(this->clock_->now().is_valid());
+  if (this->network_time_ != nullptr)
+    this->network_time_->add_on_time_sync_callback([this]() { this->ctl_->network_time_synced(); });
+
+  for (int z = 0; z < static_cast<int>(this->zones_.size()); z++)
+    this->zones_[z].temperature->add_on_state_callback(
+        [this, z](float x) { this->ctl_->probe_reading(z, x, millis()); });
+
+  if (this->rtttl_ != nullptr && this->buzzer_volume_ != nullptr) {
+    this->buzzer_volume_->add_on_state_callback([this](float v) { this->rtttl_->set_gain(v / 100.0f); });
+    if (this->buzzer_volume_->has_state())
+      this->rtttl_->set_gain(this->buzzer_volume_->state / 100.0f);
+  }
+  if (this->sched_ != nullptr)
+    this->sched_->set_sound_handler(
+        [this](const std::string &tune) { this->ctl_->play_if_allowed(tune, this->buzzer_mode_now_()); });
+
+  this->zc_.setup();
+
+#ifdef USE_API_CUSTOM_SERVICES
+  this->register_service(&VivControl::api_play_tune, "play_tune", {"tune"});
+  this->register_service(&VivControl::api_set_heater_links, "set_heater_links", {"heater", "zones"});
+#endif
+}
+
+void VivControl::loop() {
+  const uint32_t now = millis();
+  this->zc_.poll(now);
+  if (this->zc_sensor_ != nullptr && now - this->zc_published_ms_ >= ZERO_CROSS_PUBLISH_MS &&
+      !std::isnan(this->zc_.hz())) {
+    this->zc_published_ms_ = now;
+    this->zc_sensor_->publish_state(roundf(this->zc_.hz()));
+  }
+  if (now - this->in_.now < INPUT_PERIOD_MS && this->in_.now != 0)
+    return;
+  this->read_inputs_(now);
+  this->ctl_->loop(this->in_);
+  if (now - this->published_ms_ >= PUBLISH_PERIOD_MS) {
+    this->published_ms_ = now;
+    this->publish_(now);
+  }
+}
+
+void VivControl::read_inputs_(uint32_t now) {
+  Inputs &in = this->in_;
+  in.now = now;
+  in.zones.resize(this->zones_.size());
+  for (size_t z = 0; z < this->zones_.size(); z++) {
+    const ZoneEntities &e = this->zones_[z];
+    ZoneInput &zi = in.zones[z];
+    zi.temp = e.temperature->state;
+    zi.min = state_or_nan(e.min);
+    zi.max = state_or_nan(e.max);
+    zi.scheduled = this->sched_ != nullptr ? this->sched_->current_target(static_cast<int>(z)) : NAN;
+  }
+  in.heaters.resize(this->heaters_.size());
+  for (size_t h = 0; h < this->heaters_.size(); h++) {
+    const HeaterEntities &e = this->heaters_[h];
+    HeaterInput &hi = in.heaters[h];
+    hi.mode = selected(e.mode, HeaterMode::OFF);
+    hi.regulate = selected(e.regulate, Aggregate::HOTTEST);
+    hi.links = 0;
+    for (size_t z = 0; z < e.links.size(); z++)
+      if (e.links[z]->state)
+        hi.links |= static_cast<uint8_t>(1U << z);
+    hi.manual = e.manual != nullptr && !std::isnan(e.manual->state) ? e.manual->state / 100.0f : 0.0f;
+    hi.kp = state_or_nan(e.kp);
+    hi.ki = state_or_nan(e.ki);
+    hi.kd = state_or_nan(e.kd);
+  }
+  in.aux_modes.resize(this->aux_.size());
+  in.aux_job_demand.resize(this->aux_.size());
+  for (size_t a = 0; a < this->aux_.size(); a++) {
+    in.aux_modes[a] = selected(this->aux_[a].mode, AuxMode::JOBS);
+    in.aux_job_demand[a] = this->sched_ != nullptr && this->sched_->job_aux_demand(static_cast<int>(a));
+  }
+  in.scram_margin = this->scram_margin_ != nullptr ? this->scram_margin_->state : 10.0f;
+  in.auto_tune = this->auto_tune_ == nullptr || this->auto_tune_->state;
+  if (this->sched_ != nullptr) {
+    in.time_valid = this->sched_->time_valid();
+    in.utc_day = this->sched_->utc_day();
+    in.minute_of_day = this->sched_->minute_of_day();
+    if (!in.scheduled_at) {
+      auto *sched = this->sched_;
+      in.scheduled_at = [sched](int zone, float minute) { return sched->scheduled_target(zone, minute); };
+    }
+    in.job_faults = this->sched_->job_faults();
+  }
+  in.hour = -1;
+  in.day_of_year = -1;
+  if (this->clock_ != nullptr) {
+    const ESPTime t = this->clock_->now();
+    if (t.is_valid()) {
+      in.hour = t.hour;
+      in.day_of_year = t.day_of_year;
+    }
+  }
+  in.watcher_fitted = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
+  in.watcher_ok = this->watcher_ok_ != nullptr && this->watcher_ok_->state;
+  in.mains_hz = this->mains_source_ ? this->mains_source_() : this->zc_.hz();
+  in.buzzer = this->buzzer_mode_now_();
+}
+
+BuzzerMode VivControl::buzzer_mode_now_() const {
+  return this->rtttl_ != nullptr ? selected(this->buzzer_mode_, BuzzerMode::OFF) : BuzzerMode::OFF;
+}
+
+void VivControl::publish_change_(binary_sensor::BinarySensor *b, bool v, const std::string &what) {
+  if (b == nullptr)
+    return;
+  if (b->has_state() && b->state != v)
+    this->event(what + (v ? " raised" : " cleared"));
+  b->publish_state(v);
+}
+
+void VivControl::publish_(uint32_t now) {
+  Controller &c = *this->ctl_;
+  for (int z = 0; z < c.zones(); z++) {
+    const ZoneEntities &e = this->zones_[z];
+    const std::string name = format("Zone %d", z + 1);
+    this->publish_change_(e.probe_fault, !c.zone_fresh(z, now), name + " probe fault");
+    this->publish_change_(e.below_min, c.zone_below_min(z), name + " below min");
+    this->publish_change_(e.at_max, c.zone_at_max(z), name + " at max limit");
+    if (this->sched_ != nullptr)
+      this->sched_->set_zone_fresh(z, c.zone_fresh(z, now));
+  }
+  for (int h = 0; h < c.heaters(); h++) {
+    const HeaterEntities &e = this->heaters_[h];
+    const LampFault f = c.lamp_fault(h);
+    this->publish_change_(e.lamp_fault, f == LampFault::NO_HEAT || f == LampFault::STUCK_ON,
+                          format("Heater %d lamp or dimmer fault", h + 1));
+    publish_bs_(e.cant_reach, f == LampFault::CANT_REACH);
+    publish_bs_(e.tuning, c.tuning(h));
+    publish_bs_(e.no_zone, c.no_zone_linked(h));
+  }
+  for (const auto &a : this->aux_)
+    publish_bs_(a.state, a.relay->state);
+  publish_bs_(this->bs_scram_tripped_, c.scram_latched());
+  publish_bs_(this->bs_heater_power_, c.scram_closed());
+  publish_bs_(this->bs_relay_fault_, c.relay_fault() != RelayFault::NONE);
+  publish_bs_(this->bs_clock_battery_, c.clock_battery_fault());
+  publish_bs_(this->bs_clock_not_set_, this->sched_ != nullptr && !this->sched_->time_valid());
+  publish_bs_(this->bs_any_alarm_, c.any_alarm());
+
+  const std::string alarms = c.alarms().empty() ? std::string("None") : c.alarms();
+  if (this->ts_alarms_ != nullptr && this->ts_alarms_->state != alarms)
+    this->ts_alarms_->publish_state(alarms);
+  if (this->sched_ != nullptr)
+    this->sched_->set_job_inputs(c.any_alarm(), c.scram_latched(), c.alarms());
+
+  if (now - this->slow_published_ms_ < SLOW_PUBLISH_PERIOD_MS && this->slow_published_ms_ != 0)
+    return;
+  this->slow_published_ms_ = now;
+  for (int z = 0; z < c.zones(); z++)
+    if (this->zones_[z].target != nullptr)
+      this->zones_[z].target->publish_state(c.zone_target(z));
+  for (int h = 0; h < c.heaters(); h++)
+    if (this->heaters_[h].output != nullptr)
+      this->heaters_[h].output->publish_state(c.applied(h) * 100.0f);
+  const std::string self_test = c.self_test_summary();
+  if (this->ts_self_test_ != nullptr && this->ts_self_test_->state != self_test)
+    this->ts_self_test_->publish_state(self_test);
+}
+
+void VivControl::dump_config() {
+  ESP_LOGCONFIG(TAG, "Vivarium controller: %u zones, %u heaters, %u aux relays", (unsigned) this->zones_.size(),
+                (unsigned) this->heaters_.size(), (unsigned) this->aux_.size());
+  ESP_LOGCONFIG(TAG, "  Watcher input: %s, buzzer: %s, zero-cross: %s", YESNO(this->watcher_ok_ != nullptr),
+                YESNO(this->rtttl_ != nullptr), YESNO(this->zc_.configured() || this->mains_source_));
+}
+
+// ---------------------------------------------------------------------------
+// Buttons and Home Assistant actions
+// ---------------------------------------------------------------------------
+void VivControl::press(VivButton::Kind kind, int index) {
+  switch (kind) {
+    case VivButton::SCRAM_RESET:
+      this->ctl_->reset_scram();
+      break;
+    case VivButton::SCRAM_TEST:
+      this->ctl_->trip("Manual test trip");
+      break;
+    case VivButton::SELF_TEST:
+      this->ctl_->request_self_test();
+      break;
+    case VivButton::SILENCE_BUZZER:
+      this->ctl_->silence_buzzer();
+      break;
+    case VivButton::TEST_BUZZER:
+      this->play("chime");
+      break;
+    case VivButton::RETUNE:
+      this->ctl_->request_retune(index);
+      break;
+  }
+}
+
+void VivControl::api_play_tune(std::string tune) {
+  if (this->buzzer_mode_now_() == BuzzerMode::OFF) {
+    ESP_LOGW(TAG, "play_tune: the buzzer is set to Off");
+    return;
+  }
+  this->play(tune);
+}
+
+void VivControl::api_set_heater_links(int32_t heater, std::vector<int32_t> zones) {
+  if (heater < 1 || heater > static_cast<int32_t>(this->heaters_.size())) {
+    ESP_LOGW(TAG, "set_heater_links: no heater %d", (int) heater);
+    return;
+  }
+  auto &links = this->heaters_[heater - 1].links;
+  for (size_t z = 0; z < links.size(); z++) {
+    bool want = false;
+    for (int32_t v : zones)
+      want |= v == static_cast<int32_t>(z) + 1;
+    if (want) {
+      links[z]->turn_on();
+    } else {
+      links[z]->turn_off();
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ControllerIo
+// ---------------------------------------------------------------------------
+void VivControl::set_dimmer(int heater, float setting) { this->heaters_[heater].dimmer->set_level(setting); }
+
+void VivControl::set_scram_relay(bool on) {
+  if (on) {
+    this->scram_relay_->turn_on();
+  } else {
+    this->scram_relay_->turn_off();
+  }
+}
+
+void VivControl::set_watcher_test(bool on) {
+  if (this->watcher_test_ == nullptr)
+    return;
+  if (on) {
+    this->watcher_test_->turn_on();
+  } else {
+    this->watcher_test_->turn_off();
+  }
+}
+
+void VivControl::set_aux(int aux, bool on) {
+  switch_::Switch *relay = this->aux_[aux].relay;
+  if (relay->state == on)
+    return;
+  if (on) {
+    relay->turn_on();
+  } else {
+    relay->turn_off();
+  }
+}
+
+void VivControl::play(const std::string &tune) {
+  if (this->rtttl_ != nullptr)
+    this->rtttl_->play(reptile_jobs::buzzer_tune(tune));
+}
+
+void VivControl::stop_sound() {
+  if (this->rtttl_ != nullptr)
+    this->rtttl_->stop();
+}
+
+bool VivControl::sound_playing() const { return this->rtttl_ != nullptr && this->rtttl_->is_playing(); }
+
+void VivControl::event(const std::string &text) {
+  if (starts_with(text, "SCRAM TRIP") || starts_with(text, "SELF-TEST FAULT")) {
+    ESP_LOGE(TAG, "%s", text.c_str());
+  } else {
+    ESP_LOGD(TAG, "%s", text.c_str());
+  }
+  if (this->sched_ != nullptr)
+    this->sched_->log_event(text);  // the event log (RAM ring, SD card), which also logs it at INFO
+}
+
+void VivControl::scram_reason(const std::string &text) {
+  if (this->ts_scram_reason_ != nullptr)
+    this->ts_scram_reason_->publish_state(text);
+}
+
+void VivControl::store_gains(int heater, float kp, float ki, float kd) {
+  const HeaterEntities &e = this->heaters_[heater];
+  if (e.kp != nullptr)
+    e.kp->make_call().set_value(kp).perform();
+  if (e.ki != nullptr)
+    e.ki->make_call().set_value(ki).perform();
+  if (e.kd != nullptr)
+    e.kd->make_call().set_value(kd).perform();
+}
+
+void VivControl::save() {
+  Persistent p = this->ctl_->persistent();
+  this->pref_.save(&p);
+}
+
+}  // namespace viv_control
+}  // namespace esphome

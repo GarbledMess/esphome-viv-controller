@@ -1,0 +1,16 @@
+extends: default
+ignore: |
+  .esphome/
+  node_modules/
+  secrets.yaml
+rules:
+  document-start: disable
+  line-length:
+    max: 160
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: disable
+  truthy:
+    check-keys: false
+  braces:
+    max-spaces-inside: 1
