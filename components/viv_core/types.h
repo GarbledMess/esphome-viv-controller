@@ -14,6 +14,16 @@ enum class Aggregate : uint8_t { AVERAGE = 0, COOLEST = 1, HOTTEST = 2 };
 
 enum class AuxMode : uint8_t { OFF = 0, ON = 1, JOBS = 2 };
 
+/// What a probe that stays lost does, once its zone's heaters have been held at 0 for
+/// `probe_lost_trip`. Either way, those heaters go to 0 the moment the probe stops reporting.
+enum class LostProbeAction : uint8_t {
+  SCRAM = 0,  ///< trip SCRAM: every heater off, latched until reset
+  /// Keep only that zone's heaters at 0, as long as another live probe can show they really are
+  /// off (see Controller::lost_zone_witnessed_); trip SCRAM as soon as nothing can.
+  STEPPED = 1,
+  LINKED_HEATERS = 2,  ///< keep only that zone's heaters at 0 and trust the dimmer, until it reports
+};
+
 /// What the optional piezo is allowed to sound for. Each level includes the ones before it.
 enum class BuzzerMode : uint8_t { OFF = 0, JOBS = 1, JOBS_SCRAM = 2, ALL = 3 };
 

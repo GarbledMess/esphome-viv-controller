@@ -3,7 +3,7 @@
 | Condition | Response |
 |---|---|
 | Zone ≥ max + SCRAM margin, capped at 58 °C (always armed) | SCRAM trip |
-| Probe lost 5 min on a zone linked to an active heater | SCRAM trip |
+| Probe lost (or stuck) 5 min on a zone linked to an active heater | Depends on **Lost probe** (below). Default: SCRAM trip |
 | Every heater linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one heater serves the zone) |
 | Independent watcher (if fitted) cuts power | SCRAM trip here too |
 | A linked probe not reporting | That heater's output forced to 0 immediately |
@@ -13,6 +13,23 @@
 | Boot | Everything off; SCRAM closes after 15 s, only when the linked probes report |
 
 - A SCRAM trip latches and survives reboots. Only "SCRAM reset" clears it.
+- A probe that no active heater is linked to never trips anything: it raises "probe not reporting", and any job using it stops.
+
+## Lost probe
+
+A probe stops reporting (or is found stuck). Its heaters go to 0 at once, whatever the setting, but with no reading from that zone nothing can see whether the dimmer really turned them off. If 5 minutes pass and it still isn't reporting, the **Lost probe** select decides what happens:
+
+| Setting | What happens | Covers a dimmer channel stuck on? |
+|---|---|---|
+| **SCRAM (all heaters off)** (default) | SCRAM trips: every heater off, latched until reset. | Yes: the relay cuts mains to the whole dimmer. |
+| **Stepped (its heaters off, SCRAM if unconfirmed)** | Its heaters stay at 0 and everything else keeps heating, as long as each of them is also linked to another live probe whose heaters are all at 0. That probe then sees any heat, and the runaway and over-temperature rules trip SCRAM. If that's not the case, or stops being the case, SCRAM trips. | Yes, through the other probe. |
+| **Only its own heaters off** | Its heaters stay at 0, everything else keeps heating, nothing latches. | **No.** It trusts the dimmer. |
+
+With Stepped or Only its own heaters off, the event log notes the lost probe once, and again when it's back. The heaters then resume by themselves.
+
+Stepped only helps where a heater has a second probe linked to it (for example a basking lamp linked to the basking probe and the cool-end probe, regulating on the hottest). A heater with only its own probe has nothing to confirm it's off, so Stepped trips SCRAM for it, just like the default.
+
+With the independent watcher fitted, it still cuts the heat if a *watched* probe is silent for 10 minutes. Turn its "watched" switch off for any probe no heater uses.
 
 ## Self-tests
 

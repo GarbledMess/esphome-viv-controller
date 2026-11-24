@@ -21,6 +21,7 @@ ZoneState state(float temp) {
   s.linked_active = true;
   s.linked_all_off = false;
   s.scram_closed = true;
+  s.lost_trips = true;
   return s;
 }
 }  // namespace
@@ -61,6 +62,25 @@ TEST_CASE("zone guard: a lost probe with no active heater, or one that comes bac
   g.update(state(30.0f), 20000, T);  // back: the timer restarts
   CHECK_FALSE(g.update(s, 30000, T).trip);
   CHECK_FALSE(g.update(s, 20000 + T.probe_lost_trip, T).trip);
+}
+
+TEST_CASE("zone guard: a lost probe set not to trip is reported once, and again when it's back") {
+  ZoneGuard g(1);
+  auto s = state(NAN);
+  s.fresh = false;
+  s.lost_trips = false;
+  CHECK(g.update(s, 1000, T).notice.empty());
+  const Trip t = g.update(s, 1001 + T.probe_lost_trip, T);
+  CHECK_FALSE(t.trip);
+  CHECK(t.notice ==
+        "Zone 2 probe lost for 5 min: its heaters stay off until it reports again (SCRAM not tripped, as set)");
+  CHECK(g.update(s, 2000 + T.probe_lost_trip, T).notice.empty());  // only once
+  // Becoming unconfirmed later trips at once: the timer has already run.
+  s.lost_trips = true;
+  CHECK(g.update(s, 3000 + T.probe_lost_trip, T).trip);
+  s.lost_trips = false;
+  const Trip back = g.update(state(30.0f), 4000 + T.probe_lost_trip, T);
+  CHECK(back.notice == "Zone 2 probe reporting again: its heaters resume");
 }
 
 TEST_CASE("zone guard: runaway names the only linked heater") {

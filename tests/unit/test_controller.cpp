@@ -98,6 +98,61 @@ TEST_CASE("a lost probe cuts its heater at once and trips SCRAM after 5 minutes"
   CHECK(v.reason == "Zone 1 probe lost for 5 min");
 }
 
+TEST_CASE("lost probe, only its own heaters off: the others keep heating, nothing latches") {
+  Vivarium v;
+  v.in.lost_probe = LostProbeAction::LINKED_HEATERS;
+  v.run(120);
+  v.probe_ok[0] = false;
+  v.run(600);
+  CHECK_FALSE(v.ctl->scram_latched());
+  CHECK(v.ctl->applied(0) == 0.0f);
+  CHECK(v.ctl->applied(1) > 0.0f);
+  CHECK(v.logged("Zone 1 probe lost for 5 min: its heaters stay off"));
+  v.probe_ok[0] = true;
+  v.run(30);
+  CHECK(v.ctl->applied(0) > 0.0f);
+  CHECK(v.logged("Zone 1 probe reporting again"));
+}
+
+TEST_CASE("lost probe, stepped: with nothing to confirm its heater is off, SCRAM trips") {
+  Vivarium v;
+  v.in.lost_probe = LostProbeAction::STEPPED;
+  v.run(120);
+  v.probe_ok[0] = false;  // heater 1 heats only zone 1: no other probe can see it
+  v.run(40);
+  CHECK_FALSE(v.ctl->scram_latched());
+  v.run(300);
+  CHECK(v.ctl->scram_latched());
+  CHECK(v.reason == "Zone 1 probe lost for 5 min");
+}
+
+TEST_CASE("lost probe, stepped: a second probe on the heater keeps the rest heating, and catches a stuck channel") {
+  Vivarium v;
+  v.in.lost_probe = LostProbeAction::STEPPED;
+  v.in.heaters[0].links = 0b011;  // heater 1 heats zones 1 and 2 (e.g. basking and cool end)
+  v.in.heaters[1].mode = HeaterMode::OFF;
+  v.run(300);
+  v.probe_ok[0] = false;
+  v.run(600);
+  CHECK_FALSE(v.ctl->scram_latched());  // zone 2's probe can see heater 1 is off
+  CHECK(v.ctl->applied(0) == 0.0f);
+  CHECK(v.ctl->applied(2) > 0.0f);  // zone 3 carries on
+  v.shorted[0] = true;              // heater 1's TRIAC fails on: zone 2 heats with it "off"
+  v.run(900);
+  CHECK(v.ctl->scram_latched());
+  CHECK(v.reason.find("stuck on") != std::string::npos);
+}
+
+TEST_CASE("lost probe, stepped: the witness's own heater running means it can't confirm") {
+  Vivarium v;
+  v.in.lost_probe = LostProbeAction::STEPPED;
+  v.in.heaters[0].links = 0b011;  // heater 1 on zones 1 and 2; heater 2 also heats zone 2
+  v.run(300);
+  v.probe_ok[0] = false;
+  v.run(400);
+  CHECK(v.ctl->scram_latched());
+}
+
 TEST_CASE("a probe stuck at one value for an hour while its heater swings is treated as failed") {
   Vivarium v;
   v.in.zones[0].scheduled = 34.0f;

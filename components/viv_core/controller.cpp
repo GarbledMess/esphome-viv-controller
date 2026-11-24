@@ -241,6 +241,17 @@ void Controller::step_supervisor(const Inputs &in) {
     s.only_heater = -1;
     s.linked_all_off = true;
     s.scram_closed = this->scram_closed_;
+    switch (in.lost_probe) {
+      case LostProbeAction::LINKED_HEATERS:
+        s.lost_trips = false;
+        break;
+      case LostProbeAction::STEPPED:
+        s.lost_trips = !this->lost_zone_witnessed_(in, z);
+        break;
+      default:
+        s.lost_trips = true;
+        break;
+    }
     for (int h = 0; h < this->nh_; h++) {
       if (!linked_to(in.heaters[h].links, z))
         continue;
@@ -254,6 +265,8 @@ void Controller::step_supervisor(const Inputs &in) {
     if (s.linked != 1)
       s.only_heater = -1;
     const Trip trip = this->guard_[z].update(s, now, this->t_);
+    if (!trip.notice.empty())
+      this->log_(trip.notice);
     if (trip.trip) {
       if (trip.stuck_heater >= 0)
         this->lamp_[trip.stuck_heater].set_stuck_on();
@@ -318,6 +331,30 @@ void Controller::step_supervisor(const Inputs &in) {
   const std::string tune = this->buzzer_.update(in.buzzer, this->persist_.scram_latched, this->alarms_, now, this->t_);
   if (!tune.empty())
     this->io_.play(tune);
+}
+
+// Stepped lost-probe handling: with zone `zone`'s probe gone, its heaters are held at 0 by the
+// dimmer, but nothing on that zone can show the dimmer obeyed. They're "witnessed" when every
+// active heater linked to it is also linked to another live zone whose heaters are all at 0: the
+// runaway and over-temperature rules on that zone then catch a channel that's still heating.
+bool Controller::lost_zone_witnessed_(const Inputs &in, int zone) const {
+  for (int h = 0; h < this->nh_; h++) {
+    if (in.heaters[h].mode == HeaterMode::OFF || !linked_to(in.heaters[h].links, zone))
+      continue;
+    bool witnessed = false;
+    for (int w = 0; w < this->nz_ && !witnessed; w++) {
+      if (w == zone || !linked_to(in.heaters[h].links, w) || !this->zone_fresh(w, in.now))
+        continue;
+      bool all_off = true;
+      for (int k = 0; k < this->nh_; k++)
+        if (linked_to(in.heaters[k].links, w) && this->out_[k].applied() > 0.0f)
+          all_off = false;
+      witnessed = all_off;
+    }
+    if (!witnessed)
+      return false;
+  }
+  return true;
 }
 
 void Controller::close_scram_if_safe_(const Inputs &in) {

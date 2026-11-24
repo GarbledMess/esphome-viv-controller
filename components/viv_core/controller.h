@@ -6,8 +6,10 @@
 //   A heater in Auto regulates on the average / coolest / hottest of its linked zones.
 //   Max limit: linked heaters throttle to 0 over the last 1 C below max.
 //   Min limit: linked heaters in Auto go to full output until min + 0.5 C.
-//   SCRAM: any zone reaching max + margin, a lost or stuck probe, a runaway or the watcher cuts
-//   all heater power and latches until reset.
+//   SCRAM: any zone reaching max + margin, a runaway or the watcher cuts all heater power and
+//   latches until reset. So does a probe lost (or stuck) for 5 min on a zone an active heater
+//   uses, unless "lost probe" is set to hold only that zone's heaters off (Stepped: only while
+//   another live probe can show they really are off).
 //
 // Pure logic: the outside world comes in through Inputs and goes out through ControllerIo.
 
@@ -69,6 +71,7 @@ struct Inputs {
   std::vector<AuxMode> aux_modes;
   std::vector<bool> aux_job_demand;
   float scram_margin{10.0f};
+  LostProbeAction lost_probe{LostProbeAction::SCRAM};
   bool auto_tune{true};
   // Clock
   bool time_valid{false};
@@ -159,6 +162,7 @@ class Controller {
   void close_scram_if_safe_(const Inputs &in);
   void run_proof_test_(const Inputs &in);
   void update_alarms_(const Inputs &in);
+  bool lost_zone_witnessed_(const Inputs &in, int zone) const;
 
   const int nz_;
   const int nh_;

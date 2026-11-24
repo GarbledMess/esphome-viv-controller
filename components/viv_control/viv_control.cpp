@@ -155,6 +155,7 @@ void VivControl::read_inputs_(uint32_t now) {
     in.aux_job_demand[a] = this->sched_ != nullptr && this->sched_->job_aux_demand(static_cast<int>(a));
   }
   in.scram_margin = this->scram_margin_ != nullptr ? this->scram_margin_->state : 10.0f;
+  in.lost_probe = selected(this->lost_probe_, LostProbeAction::SCRAM);
   in.auto_tune = this->auto_tune_ == nullptr || this->auto_tune_->state;
   if (this->sched_ != nullptr) {
     in.time_valid = this->sched_->time_valid();

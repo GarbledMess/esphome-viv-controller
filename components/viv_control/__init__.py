@@ -69,6 +69,7 @@ CONF_STATE = "state"
 CONF_SCRAM = "scram"
 CONF_MARGIN = "margin"
 CONF_AUTO_TUNE = "auto_tune"
+CONF_LOST_PROBE = "lost_probe"
 CONF_WATCHER = "watcher"
 CONF_FITTED = "fitted"
 CONF_OK = "ok"
@@ -192,6 +193,8 @@ SCRAM_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_RELAY): cv.use_id(switch.Switch),
         cv.Required(CONF_MARGIN): cv.use_id(number.Number),
+        # Options in LostProbeAction order (viv_core/types.h): SCRAM, stepped, its own heaters only.
+        cv.Optional(CONF_LOST_PROBE): cv.use_id(select.Select),
         cv.Optional(CONF_TRIPPED): _problem(),
         cv.Optional(CONF_HEATER_POWER): binary_sensor.binary_sensor_schema(device_class="power"),
         cv.Optional(CONF_REASON): text_sensor.text_sensor_schema(icon="mdi:alert-octagon"),
@@ -358,6 +361,8 @@ async def _add_safety(var, config):
     scram = config[CONF_SCRAM]
     cg.add(var.set_scram_relay(await cg.get_variable(scram[CONF_RELAY])))
     cg.add(var.set_scram_margin(await cg.get_variable(scram[CONF_MARGIN])))
+    if CONF_LOST_PROBE in scram:
+        cg.add(var.set_lost_probe(await cg.get_variable(scram[CONF_LOST_PROBE])))
     for key, kind in ((CONF_RESET, ButtonKind.SCRAM_RESET), (CONF_TEST_TRIP, ButtonKind.SCRAM_TEST)):
         if key in scram:
             await _new_button(var, scram[key], kind)
