@@ -585,7 +585,7 @@
       <tr><td>LOLIN S3 PRO with Wi-Fi and SD writes</td><td class="num">0.5 A</td><td>Peaks during Wi-Fi transmit; also feeds the 3V3 modules</td></tr>
       <tr><td>5 relay coils, all on (6 with a watcher)</td><td class="num">1.1 A</td><td>Allowing 0.9 W a coil; in normal use 2–4 are on</td></tr>
       <tr><td>Watcher ESP32-C3, if fitted</td><td class="num">0.1 A</td><td>Wi-Fi peaks</td></tr>
-      <tr><td>Probes, up to 8</td><td class="num">0.15 A</td><td>Rated 5–30 V supply; each port limited to 200 mA by its PTC</td></tr>
+      <tr><td>Probes (8 budgeted)</td><td class="num">0.15 A</td><td>Rated 5–30 V supply; each port limited to 200 mA by its PTC</td></tr>
       <tr><td>Enclosure fan, if 5 V</td><td class="num">0.2 A</td><td>Small 40–60 mm fan</td></tr>
       <tr><td><b>Total, worst case</b></td><td class="num"><b>≈ 2.1 A</b></td><td>Half the IRM-20-5's 4 A</td></tr>
     </tbody>
@@ -756,7 +756,7 @@
 <section id="commissioning">
   <h2><span class="no">PROCEDURE</span>Commissioning, in order</h2>
   <ol class="steps">
-    <li><b>Re-address the probes.</b> Flash <code>probe-readdress.yaml</code>, connect each new probe alone and give it the next free address (2, 3, …; up to 8 in all, across every port). Power-cycle it and write the address on it. Two probes on one address corrupt each other's readings.</li>
+    <li><b>Re-address the probes.</b> Flash <code>probe-readdress.yaml</code>, connect each new probe alone and give it the next free address (2, 3, …; each address used once across every port). Power-cycle it and write the address on it. Two probes on one address corrupt each other's readings.</li>
     <li><b>Probe ports.</b> With the power off, plug in each probe or star. Power up and check the log shows every probe answering, then measure 5 V at the furthest probe on each port (4.8 V or more). Short a spare port's pins 1 and 2 for a moment with the power on: the other ports' probes must keep reporting and the controller must not restart.</li>
     <li><b>First flash on the bench</b> over USB with mains disconnected. After that, update over the network.</li>
     <li><b>Relay default check.</b> With the box powered and no lamps, hold RST on the LOLIN: no relay LED lights, and none clicks on release.</li>
