@@ -287,14 +287,19 @@ async def _new_button(parent, conf, kind, section, index=0):
 async def _add_zones(var, zones):
     for n, z in enumerate(zones, start=1):
         section = ("Zone", n)
+        # Made in page order; the struct below is filled in its declaration order (C++ requires it).
+        temperature = await ref(z, CONF_TEMPERATURE, *section)
+        target = await entity(sensor.new_sensor, z, CONF_TARGET, *section)
+        zone_min = await ref(z, CONF_MIN, *section)
+        zone_max = await ref(z, CONF_MAX, *section)
         cg.add(
             var.add_zone(
                 cg.StructInitializer(
                     ZoneEntities,
-                    ("temperature", await ref(z, CONF_TEMPERATURE, *section)),
-                    ("target", await entity(sensor.new_sensor, z, CONF_TARGET, *section)),
-                    ("min", await ref(z, CONF_MIN, *section)),
-                    ("max", await ref(z, CONF_MAX, *section)),
+                    ("temperature", temperature),
+                    ("min", zone_min),
+                    ("max", zone_max),
+                    ("target", target),
                     ("probe_fault", await entity(binary_sensor.new_binary_sensor, z, CONF_PROBE_FAULT, *section)),
                     ("below_min", await entity(binary_sensor.new_binary_sensor, z, CONF_BELOW_MIN, *section)),
                     ("at_max", await entity(binary_sensor.new_binary_sensor, z, CONF_AT_MAX, *section)),
