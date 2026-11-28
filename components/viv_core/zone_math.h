@@ -18,8 +18,8 @@ struct ZoneReading {
   bool fresh;  ///< reporting recently and not stuck
 };
 
-/// Bit z of a link mask = linked to zone z.
-inline bool linked_to(uint8_t links, int zone) { return (links >> zone) & 1U; }
+/// Linked to zone `zone`.
+inline bool linked_to(const IndexSet &links, int zone) { return links.has(zone); }
 
 struct LinkSummary {
   int linked{0};                  ///< zones linked
@@ -34,7 +34,7 @@ static constexpr float MAX_THROTTLE_BAND = 1.0f;
 /// Min boost ends once every linked zone is this far above its min.
 static constexpr float MIN_BOOST_HYSTERESIS = 0.5f;
 
-LinkSummary summarise_links(uint8_t links, const std::vector<ZoneReading> &zones);
+LinkSummary summarise_links(const IndexSet &links, const std::vector<ZoneReading> &zones);
 
 struct Regulated {
   float temp;
@@ -43,14 +43,14 @@ struct Regulated {
 
 /// The temperature and target a heater regulates on: average, coolest or hottest of its linked
 /// zones that have both a live reading and a target. NAN/NAN if none.
-Regulated regulated_value(uint8_t links, Aggregate how, const std::vector<ZoneReading> &zones);
+Regulated regulated_value(const IndexSet &links, Aggregate how, const std::vector<ZoneReading> &zones);
 
 /// Heaters on the same zone add their effort. Each heater's stored gains describe it heating
 /// alone, so they're divided by the number of Auto heaters on its busiest zone (at least 1).
-int gain_share(int heater, const std::vector<uint8_t> &links, const std::vector<HeaterMode> &modes, int zones);
+int gain_share(int heater, const std::vector<IndexSet> &links, const std::vector<HeaterMode> &modes, int zones);
 
-/// Other Auto heaters that share at least one zone with `heater` (bit k = heater k).
-uint8_t zone_peers(int heater, const std::vector<uint8_t> &links, const std::vector<HeaterMode> &modes);
+/// Other Auto heaters that share at least one zone with `heater`.
+IndexSet zone_peers(int heater, const std::vector<IndexSet> &links, const std::vector<HeaterMode> &modes);
 
 /// Zone target from the schedule, kept inside min .. max - 1 C (clear of the throttle band)
 /// and rounded to 0.1 C. NAN if there's no schedule.

@@ -228,3 +228,14 @@ TEST_CASE("formatting helpers") {
   CHECK(fmt_minute(0) == "00:00");
   CHECK(fmt_minute(8 * 60 + 5) == "08:05");
 }
+
+TEST_CASE("jobs: what a job may refer to follows the controller's own counts") {
+  const Limits five{5, 6, 6, 8};
+  CHECK_FALSE(parse_job("run=when;if=z5t>30;do=aux1").valid);  // the standard controller has 3 zones
+  CHECK(parse_job("run=when;if=z5t>30;do=aux1", five).valid);
+  CHECK_FALSE(parse_job("run=when;if=z6t>30;do=aux1", five).valid);
+  CHECK(parse_job("run=when;if=h6>50;do=aux6", five).valid);
+  CHECK_FALSE(parse_job("run=always;do=aux5").valid);
+  CHECK_FALSE(parse_job("run=when;if=job9;do=aux1").valid);
+  CHECK(parse_job("run=when;if=z1h<60;do=aux1;data=x=1").error == "start, stop, entity and data are for do=ha");
+}

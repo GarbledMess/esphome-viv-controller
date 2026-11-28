@@ -168,66 +168,77 @@ def log_summary(q: dict) -> dict:
     return {"days": out}
 
 
-def make_handler(device: Device):
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *args):  # quiet
-            pass
+def post_job(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/jobs: a job's new definition, enable switch or run-now, as the controller takes them."""
+    job = device.jobs[int(q["i"]) - 1]
+    if "def" in q:
+        if "run=every" in q["def"] and "for=" not in q["def"]:
+            return {"error": "every: needs for= (how long each run lasts)"}, 400
+        job["def"] = q["def"]
+        job["status"] = "Idle" if q["def"] else "Unused"
+    if "en" in q:
+        job["en"] = q["en"] == "1"
+    if q.get("run") == "1":
+        job["on"] = True
+        job["status"] = "Running, 300 s left"
+    return {"ok": True}, 200
 
-        def send(self, body, content_type="application/json", code=200):
-            data = body if isinstance(body, bytes) else json.dumps(body).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", content_type)
-            self.end_headers()
-            self.wfile.write(data)
 
-        def do_GET(self):
-            url = urllib.parse.urlparse(self.path)
-            q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-            if url.path == "/schedule" or url.path.startswith("/schedule/"):
-                return self.serve_file(url.path)
-            route = {
-                "/api/state": lambda: device.state,
-                "/api/history": history,
-                "/api/logs": log_files,
-                "/api/jobs": lambda: {"jobs": device.jobs},
-                "/api/logdata": lambda: log_data(q),
-                "/api/logsummary": lambda: log_summary(q),
-            }.get(url.path)
-            if route is None:
-                return self.send({"error": "not found"}, code=404)
-            return self.send(route())
+class Handler(http.server.BaseHTTPRequestHandler):
+    """The mock's HTTP handler; make_handler() binds it to a Device."""
 
-        def serve_file(self, path: str):
-            name = "index.html" if path == "/schedule" else path.removeprefix("/schedule/")
-            f = WEB / name
-            if not f.is_file() or f.parent != WEB:
-                return self.send({"error": "not found"}, code=404)
-            return self.send(f.read_bytes(), CONTENT_TYPES.get(f.suffix, "text/plain"))
+    device: Device
 
-        def do_POST(self):
-            url = urllib.parse.urlparse(self.path)
-            length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(length).decode()
-            q = {k: v[0] for k, v in urllib.parse.parse_qs(body, keep_blank_values=True).items()}
-            device.posts.append((url.path, q))
-            if url.path == "/api/jobs":
-                job = device.jobs[int(q["i"]) - 1]
-                if "def" in q:
-                    if "run=every" in q["def"] and "for=" not in q["def"]:
-                        return self.send({"error": "every: needs for= (how long each run lasts)"}, code=400)
-                    job["def"] = q["def"]
-                    job["status"] = "Idle" if q["def"] else "Unused"
-                if "en" in q:
-                    job["en"] = q["en"] == "1"
-                if q.get("run") == "1":
-                    job["on"] = True
-                    job["status"] = "Running, 300 s left"
-                return self.send({"ok": True})
-            if url.path == "/api/schedule":
-                return self.send({"ok": True})
+    def log_message(self, *args):  # quiet
+        pass
+
+    def send(self, body, content_type="application/json", code=200):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+        if url.path == "/schedule" or url.path.startswith("/schedule/"):
+            return self.serve_file(url.path)
+        route = {
+            "/api/state": lambda: self.device.state,
+            "/api/history": history,
+            "/api/logs": log_files,
+            "/api/jobs": lambda: {"jobs": self.device.jobs, "limits": {"zones": 3, "heaters": 4, "aux": 4}},
+            "/api/logdata": lambda: log_data(q),
+            "/api/logsummary": lambda: log_summary(q),
+        }.get(url.path)
+        if route is None:
             return self.send({"error": "not found"}, code=404)
+        return self.send(route())
 
-    return Handler
+    def serve_file(self, path: str):
+        name = "index.html" if path == "/schedule" else path.removeprefix("/schedule/")
+        f = WEB / name
+        if not f.is_file() or f.parent != WEB:
+            return self.send({"error": "not found"}, code=404)
+        return self.send(f.read_bytes(), CONTENT_TYPES.get(f.suffix, "text/plain"))
+
+    def do_POST(self):
+        url = urllib.parse.urlparse(self.path)
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length).decode()
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(body, keep_blank_values=True).items()}
+        self.device.posts.append((url.path, q))
+        if url.path == "/api/jobs":
+            reply, code = post_job(self.device, q)
+            return self.send(reply, code=code)
+        if url.path == "/api/schedule":
+            return self.send({"ok": True})
+        return self.send({"error": "not found"}, code=404)
+
+
+def make_handler(device: Device) -> type[Handler]:
+    return type("BoundHandler", (Handler,), {"device": device})
 
 
 def serve(port: int = 0) -> tuple[http.server.ThreadingHTTPServer, Device]:

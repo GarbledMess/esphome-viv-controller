@@ -8,19 +8,20 @@ The LOLIN S3 PRO's built-in slot is used:
 
 ## Log format: built for fast reading, writing and searching
 
-Data is stored as compact binary (RLOG v1), one file per day. The layout makes every common operation cheap:
+Data is stored as compact binary (RLOG v2), one file per day. The layout makes every common operation cheap:
 
 | Operation | How | Cost |
 |---|---|---|
 | Write a minute | Each day file is created once at full size, with a fixed slot per minute. Records are batched and written every 5 minutes into their slots. | One small in-place write every 5 min. The file never grows, so the FAT table and directory entry aren't rewritten as it fills. |
-| Read any time | The record for minute *m* is always at `1024 + m × record size`. | One seek. Records never straddle a 512-byte sector, so one record is one sector read. |
+| Read any time | The record for minute *m* is always at `header size + m × record size` (the header is 1024 bytes with the default setup). | One seek. Records never straddle a 512-byte sector, so one record is one sector read. |
 | Long-range graph | The page reads only the minutes it plots, e.g. every 15th minute for 30 days. | About 2,000 records, regardless of range. |
-| Search days | Each file's first sector holds a running day summary: min and max of every value, and each relay's on-minutes. | One sector per day: a year's search reads about 365 sectors, not 17 MB. |
+| Search days | Each file's first sector holds a running day summary: min and max of every value, and each relay's on-minutes. | One sector per day with the default setup (more only with dozens of zones): a year's search reads about 365 sectors, not 17 MB. |
 
 - **Size:** 32 bytes a minute with the default 3 zones and 4 heaters, so 47 kB a day, about **17 MB a year**. Any card holds decades.
-- **Values:** every zone's temperature, humidity and target, every heater's output %, and every relay's state, at 0.1 resolution.
+- **Values:** every zone's temperature, humidity and target, every heater's output %, and every relay's state, at 0.1 resolution. There's no fixed limit on zones, heaters or relays. Only a layout of several hundred zones is too big for the format; the controller then logs an error and doesn't write to the card.
 - **Days are UTC days.** In the UK that's the same as the calendar day in winter. In summer each file runs from 01:00 to 01:00. This avoids losing or duplicating an hour when the clocks change. The page and the CSV export show local time.
 - **Power cuts** lose at most the last 5 minutes, the unwritten batch. Everything already on the card stays valid, because files never change size.
+- **Older files:** files written by earlier firmware (RLOG v1) still read, on the page and with `rlog2csv.py`. A v1 day file is never written to again: the first record after updating starts a fresh file for that day, and the v1 part is kept as `YYYYMMDD-1.rlg`.
 - **Config changes:** each file's header names its columns. If you change the number of zones, heaters or relays mid-day, the earlier part of that day is kept as `YYYYMMDD-1.rlg`.
 
 Files, in `/logs` on the card:

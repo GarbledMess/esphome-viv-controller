@@ -3,7 +3,7 @@
 | Condition | Response |
 |---|---|
 | Zone ≥ max + SCRAM margin, capped at 58 °C (always armed) | SCRAM trip |
-| Probe lost (or stuck) 5 min on a zone linked to an active heater | Depends on **Lost probe** (below). Default: SCRAM trip |
+| Probe lost (or stuck) 5 min on a zone linked to an active heater | Depends on **Lost probe response** (below). Default: SCRAM trip |
 | Every heater linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one heater serves the zone) |
 | Independent watcher (if fitted) cuts power | SCRAM trip here too |
 | A linked probe not reporting | That heater's output forced to 0 immediately |
@@ -12,12 +12,12 @@
 | Heater active with no zone linked | Alarm; the heater never runs |
 | Boot | Everything off; SCRAM closes after 15 s, only when the linked probes report |
 
-- A SCRAM trip latches and survives reboots. Only "SCRAM reset" clears it.
+- A SCRAM trip latches and survives reboots, including a power cut straight after the trip (the latch is written to flash at once, not at the next periodic save). Only "SCRAM reset" clears it. The watcher's own cut is saved the same way.
 - A probe that no active heater is linked to never trips anything: it raises "probe not reporting", and any job using it stops.
 
-## Lost probe
+## Lost probe response
 
-A probe stops reporting (or is found stuck). Its heaters go to 0 at once, whatever the setting, but with no reading from that zone nothing can see whether the dimmer really turned them off. If 5 minutes pass and it still isn't reporting, the **Lost probe** select decides what happens:
+A probe stops reporting (or is found stuck). Its heaters go to 0 at once, whatever the setting, but with no reading from that zone nothing can see whether the dimmer really turned them off. If 5 minutes pass and it still isn't reporting, the **Lost probe response** select decides what happens:
 
 | Setting | What happens | Covers a dimmer channel stuck on? |
 |---|---|---|

@@ -50,7 +50,7 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(VivWatcher),
-            cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1, max=8)),
+            cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1)),
             cv.Required(CONF_RELAY): cv.use_id(switch.Switch),
             cv.Required(CONF_OK_LINE): cv.use_id(switch.Switch),
             cv.Required(CONF_TEST_LINE): cv.use_id(binary_sensor.BinarySensor),

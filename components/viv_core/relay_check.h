@@ -64,6 +64,10 @@ class ProofTest {
  protected:
   enum class Phase : uint8_t { IDLE, OUTPUTS_OFF, RELAY_OPEN, RELAY_CLOSED, WATCHER_OPEN, WATCHER_BACK };
   static constexpr int DAILY_HOUR = 12;
+  void start_if_due_(const Input &in, uint32_t now, const Log &log);
+  /// Moves to `next` once `wait` has passed in this phase (at once for 0), returning `command`.
+  Command advance_after_(uint32_t now, uint32_t wait, Phase next, Command command);
+  Command watcher_back_(const Input &in, uint32_t now, const Timing &t, const Log &log);
   Phase phase_{Phase::IDLE};
   uint32_t phase_ms_{0};
   int last_day_{-1};

@@ -139,3 +139,49 @@ def test_log_files_and_relays(page):
     page.wait_for_selector("#files a")
     assert "CSV" in page.inner_text("#files")
     assert page.locator("#relays tr").count() == 5
+
+
+def test_dark_by_default_and_the_light_choice_is_remembered(page):
+    assert page.evaluate("document.documentElement.dataset.theme") is None
+    assert page.evaluate("getComputedStyle(document.documentElement).colorScheme") == "dark"
+    page.click("#theme")
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    assert page.inner_text("#theme") == "Dark mode"
+    page.reload()
+    page.wait_for_selector("#rows tr")
+    assert page.evaluate("document.documentElement.dataset.theme") == "light"
+    page.click("#theme")  # back to dark for the other tests
+    assert page.evaluate("document.documentElement.dataset.theme") is None
+
+
+def test_explanations_are_tooltips(page):
+    assert page.locator(".help").count() == 0
+    ramp = page.locator("th .tip", has_text="Ramp style")
+    assert "ease-in" in ramp.get_attribute("data-tip").lower()
+    ramp.focus()  # a tap or tab shows it, not only a mouse hover
+    shown = page.evaluate("getComputedStyle(document.activeElement, '::after').content")
+    assert "Ease-in" in shown
+
+
+def test_job_editor_offers_what_the_controller_has(page):
+    job_row(page, 5).get_by_role("button", name="Edit").click()
+    sources = page.eval_on_selector_all("#jsrc option", "o => o.map(x => x.value)")
+    assert "z3t" in sources
+    assert "z4t" not in sources
+    assert "h4" in sources
+    assert "job8" in sources
+    targets = page.eval_on_selector_all("#jdo option", "o => o.map(x => x.value)")
+    assert targets == ["aux1", "aux2", "aux3", "aux4", "ha", "sound"]
+
+
+def test_copy_to_all_zones_checks_the_schedule_first(page, mock):
+    _, device = mock
+    posts = len(device.posts)
+    page.click("#add")
+    first = page.locator("#rows tr").first.locator("input[type=time]").input_value()
+    page.locator("#rows tr").last.locator("input[type=time]").fill(first)
+    page.locator("#rows tr").last.locator("input[type=time]").dispatch_event("change")
+    page.once("dialog", lambda d: d.accept())
+    page.click("#copy")
+    page.wait_for_function("document.querySelector('#msg').textContent.includes('same time')")
+    assert len(device.posts) == posts  # nothing sent

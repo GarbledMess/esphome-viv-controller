@@ -4,7 +4,6 @@
 // PID climate, and the relays, watcher and zero-cross detector behave like the real ones.
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -23,7 +22,7 @@ class FakePid : public PidPort {
   float kp() const override { return this->kp_; }
   float ki() const override { return this->ki_; }
   float target() const override { return this->target_; }
-  void set_gains(float kp, float ki, float) override {
+  void set_gains(float kp, float ki) override {
     this->kp_ = kp;
     this->ki_ = ki;
   }
@@ -78,6 +77,7 @@ class FakePid : public PidPort {
 
 class Vivarium : public ControllerIo {
  public:
+  // The standard controller; any other size can be built with the second constructor.
   static constexpr int ZONES = 3;
   static constexpr int HEATERS = 4;
   static constexpr int AUX = 4;
@@ -85,25 +85,36 @@ class Vivarium : public ControllerIo {
   static constexpr float LAMP_RISE = 25.0f;
   static constexpr float TAU_S = 60.0f;
 
-  explicit Vivarium(const Timing &t = Timing()) {
-    for (int h = 0; h < HEATERS; h++)
+  explicit Vivarium(const Timing &t = Timing()) : Vivarium(ZONES, HEATERS, AUX, t) {}
+
+  /// Heater z heats zone z, for every zone that has a heater of the same number.
+  Vivarium(int zones, int heaters, int aux_relays, const Timing &t = Timing())
+      : nz_(zones), nh_(heaters), naux_(aux_relays) {
+    for (int h = 0; h < heaters; h++)
       this->pids.emplace_back(this->ctl_ptr_, h);
-    this->ctl = new Controller(ZONES, HEATERS, AUX, *this, t);
+    this->ctl = new Controller(zones, heaters, aux_relays, *this, t);
     this->ctl_ptr_ = this->ctl;
-    this->temp.fill(22.0f);
-    this->in.zones.resize(ZONES);
-    this->in.heaters.resize(HEATERS);
-    this->in.aux_modes.assign(AUX, AuxMode::JOBS);
-    this->in.aux_job_demand.assign(AUX, false);
-    for (int z = 0; z < ZONES; z++) {
+    this->temp.assign(zones, 22.0f);
+    this->probe_ok.assign(zones, true);
+    this->stuck_probe.assign(zones, false);
+    this->setting.assign(heaters, 0.0f);
+    this->blown.assign(heaters, false);
+    this->shorted.assign(heaters, false);
+    this->aux.assign(aux_relays, false);
+    this->in.zones.resize(zones);
+    this->in.heaters.resize(heaters);
+    this->in.aux_modes.assign(aux_relays, AuxMode::JOBS);
+    this->in.aux_job_demand.assign(aux_relays, false);
+    for (int z = 0; z < zones; z++) {
       this->in.zones[z].min = 18.0f;
       this->in.zones[z].max = 45.0f;
       this->in.zones[z].scheduled = 30.0f;
+    }
+    for (int z = 0; z < std::min(zones, heaters); z++) {
       this->in.heaters[z].mode = HeaterMode::AUTO;
-      this->in.heaters[z].links = static_cast<uint8_t>(1U << z);  // heater z heats zone z
+      this->in.heaters[z].links = IndexSet::of({z});  // heater z heats zone z
       this->in.heaters[z].kp = 0.07f;
       this->in.heaters[z].ki = 0.0001f;
-      this->in.heaters[z].kd = 0.0f;
     }
     this->in.time_valid = true;
     this->in.utc_day = 20000;
@@ -127,7 +138,7 @@ class Vivarium : public ControllerIo {
       this->in.now = this->now;
       this->in.mains_hz = this->mains_hz_();
       this->in.watcher_ok = this->watcher_closed_();
-      for (int z = 0; z < ZONES; z++) {
+      for (int z = 0; z < this->nz_; z++) {
         this->in.zones[z].temp = this->probe_ok[z] ? roundf(this->temp[z] * 10.0f) / 10.0f : NAN;
         if (this->probe_ok[z] && this->now % 5000 == 0)
           this->ctl->probe_reading(z, this->stuck_probe[z] ? 30.0f : this->in.zones[z].temp, this->now);
@@ -167,10 +178,9 @@ class Vivarium : public ControllerIo {
   bool sound_playing() const override { return this->playing; }
   void event(const std::string &text) override { this->events.push_back(text); }
   void scram_reason(const std::string &text) override { this->reason = text; }
-  void store_gains(int h, float kp, float ki, float kd) override {
+  void store_gains(int h, float kp, float ki) override {
     this->in.heaters[h].kp = kp;
     this->in.heaters[h].ki = ki;
-    this->in.heaters[h].kd = kd;
   }
   void save() override {
     this->stored = this->ctl->persistent();
@@ -183,13 +193,13 @@ class Vivarium : public ControllerIo {
   Inputs in;
   Persistent stored;
   uint32_t now{0};
-  std::array<float, ZONES> temp{};
-  std::array<bool, ZONES> probe_ok{true, true, true};
-  std::array<bool, ZONES> stuck_probe{};
-  std::array<float, HEATERS> setting{};
-  std::array<bool, HEATERS> blown{};
-  std::array<bool, HEATERS> shorted{};
-  std::array<bool, AUX> aux{};
+  std::vector<float> temp;
+  std::vector<bool> probe_ok;
+  std::vector<bool> stuck_probe;
+  std::vector<float> setting;
+  std::vector<bool> blown;
+  std::vector<bool> shorted;
+  std::vector<bool> aux;
   std::vector<FakePid> pids;
   std::vector<std::string> events;
   std::vector<std::string> tunes;
@@ -216,8 +226,8 @@ class Vivarium : public ControllerIo {
   }
   float mains_hz_() const { return this->mains_at_dimmer_() ? 100.0f : 0.0f; }
   void step_plant_() {
-    std::array<float, ZONES> power{};
-    for (int h = 0; h < HEATERS; h++) {
+    std::vector<float> power(this->nz_, 0.0f);
+    for (int h = 0; h < this->nh_; h++) {
       float p = power_at_setting(this->setting[h]);
       if (this->blown[h])
         p = 0.0f;
@@ -225,14 +235,17 @@ class Vivarium : public ControllerIo {
         p = 1.0f;
       if (!this->mains_at_dimmer_())
         p = 0.0f;
-      for (int z = 0; z < ZONES; z++)
+      for (int z = 0; z < this->nz_; z++)
         if (linked_to(this->in.heaters[h].links, z))
           power[z] += p;
     }
-    for (int z = 0; z < ZONES; z++)
+    for (int z = 0; z < this->nz_; z++)
       this->temp[z] += (ROOM + LAMP_RISE * std::min(power[z], 1.5f) - this->temp[z]) / TAU_S;
   }
 
+  int nz_;
+  int nh_;
+  int naux_;
   Controller *ctl_ptr_{nullptr};
 };
 

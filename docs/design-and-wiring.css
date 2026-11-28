@@ -1,25 +1,28 @@
 /* Layout idea: an engineering drawing set. Numbered sheets (diagrams) with a title strip each,
    review findings as a status-coded register, prose kept to ~70ch. Wire colours follow UK practice. */
 :root{
-  --paper:#f2f3ef; --panel:#ffffff; --ink:#1c2420; --mute:#5c6862; --line:#c8cec9; --acc:#1d6b58;
-  --live:#8b4a1e; --neu:#2457b0; --earth:#2f8a2a; --earth2:#d9b500;
-  --v5:#c42b2b; --v3:#d97300; --sig:#6b3db8; --bus:#0b7f8c;
-  --ok:#2e7d32; --warn:#9a5d00; --crit:#b3261e; --info:#2457b0;
+  --paper:#121614; --panel:#1a201c; --ink:#e4eae6; --mute:#9aa69f; --line:#323b36; --acc:#5cc2a4;
+  --live:#d0915f; --neu:#76a2ee; --earth:#6fc25a; --earth2:#e6c84a;
+  --v5:#f06a66; --v3:#f2a447; --sig:#ac8cf0; --bus:#3fc0cf;
+  --ok:#74c779; --warn:#e2a94a; --crit:#f07a70; --info:#76a2ee;
   --f-body:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --f-disp:"IBM Plex Sans Condensed","IBM Plex Sans",system-ui,sans-serif;
   --f-mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
-  color-scheme:light;
+  color-scheme:dark;
 }
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --paper:#121614; --panel:#1a201c; --ink:#e4eae6; --mute:#9aa69f; --line:#323b36; --acc:#5cc2a4;
-  --live:#d0915f; --neu:#76a2ee; --earth:#6fc25a; --earth2:#e6c84a;
-  --v5:#f06a66; --v3:#f2a447; --sig:#ac8cf0; --bus:#3fc0cf;
-  --ok:#74c779; --warn:#e2a94a; --crit:#f07a70; --info:#76a2ee; color-scheme:dark;}}
-:root[data-theme="dark"]{
-  --paper:#121614; --panel:#1a201c; --ink:#e4eae6; --mute:#9aa69f; --line:#323b36; --acc:#5cc2a4;
-  --live:#d0915f; --neu:#76a2ee; --earth:#6fc25a; --earth2:#e6c84a;
-  --v5:#f06a66; --v3:#f2a447; --sig:#ac8cf0; --bus:#3fc0cf;
-  --ok:#74c779; --warn:#e2a94a; --crit:#f07a70; --info:#76a2ee; color-scheme:dark;}
+/* Dark by default; the header button switches to light (design-and-wiring.js). Printing is light. */
+:root[data-theme="light"]{
+  --paper:#f2f3ef; --panel:#ffffff; --ink:#1c2420; --mute:#5c6862; --line:#c8cec9; --acc:#1d6b58;
+  --live:#8b4a1e; --neu:#2457b0; --earth:#2f8a2a; --earth2:#d9b500;
+  --v5:#c42b2b; --v3:#d97300; --sig:#6b3db8; --bus:#0b7f8c;
+  --ok:#2e7d32; --warn:#9a5d00; --crit:#b3261e; --info:#2457b0; color-scheme:light;}
+@media print{:root{
+  --paper:#ffffff; --panel:#ffffff; --ink:#1c2420; --mute:#5c6862; --line:#c8cec9; --acc:#1d6b58;
+  --live:#8b4a1e; --neu:#2457b0; --earth:#2f8a2a; --earth2:#d9b500;
+  --v5:#c42b2b; --v3:#d97300; --sig:#6b3db8; --bus:#0b7f8c;
+  --ok:#2e7d32; --warn:#9a5d00; --crit:#b3261e; --info:#2457b0; color-scheme:light;}
+  #theme{display:none}}
+#theme{font:13px var(--f-mono);color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:4px 9px;cursor:pointer}
 
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}

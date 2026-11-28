@@ -15,9 +15,24 @@ constexpr int FLAT_STEP_MIN = 10;
 constexpr float FLAT_TOLERANCE = 0.05f;
 }  // namespace
 
+TuneRecord upgrade(const TuneRecordV1 &old) {
+  TuneRecord r;
+  if (old.links == 0xFF)
+    return r;  // never tuned
+  r.tuned = true;
+  r.links = IndexSet::from_mask(old.links).fingerprint();
+  r.peers = IndexSet::from_mask(old.peers).fingerprint();
+  r.hold = old.hold;
+  r.target = old.target;
+  r.day = old.day;
+  return r;
+}
+
 const char *tune_reason(const TuneRecord &rec, const TuneSituation &now, uint32_t retune_days) {
+  if (!rec.tuned)
+    return "first tune";
   if (now.links != rec.links)
-    return rec.links == NEVER_TUNED ? "first tune" : "zone links changed";
+    return "zone links changed";
   if (rec.day == 0 || now.day - static_cast<long>(rec.day) >= static_cast<long>(retune_days))
     return "due for its periodic retune";
   if (now.peers == rec.peers && fabsf(now.target - rec.target) < TUNE_SAME_TARGET &&
@@ -37,9 +52,9 @@ float smooth_hold(float previous, float demand) {
   return previous < 0.0f ? demand : (1.0f - HOLD_SMOOTHING) * previous + HOLD_SMOOTHING * demand;
 }
 
-bool schedule_flat(uint8_t links, int zones, float minute, const std::function<float(int, float)> &target_at) {
+bool schedule_flat(const IndexSet &links, int zones, float minute, const std::function<float(int, float)> &target_at) {
   for (int z = 0; z < zones; z++) {
-    if (!((links >> z) & 1U))
+    if (!links.has(z))
       continue;
     const float start = target_at(z, minute);
     for (int k = FLAT_STEP_MIN; k <= FLAT_AHEAD_MIN; k += FLAT_STEP_MIN)

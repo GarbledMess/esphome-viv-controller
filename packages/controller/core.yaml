@@ -52,7 +52,7 @@ select:
   # matches LostProbeAction in viv_core/types.h.
   - platform: template
     id: lost_probe
-    name: "Lost probe"
+    name: "Lost probe response"
     icon: mdi:thermometer-off
     entity_category: config
     options: ["SCRAM (all heaters off)", "Stepped (its heaters off, SCRAM if unconfirmed)", "Only its own heaters off"]
@@ -87,14 +87,17 @@ number:
 text_sensor:
   - platform: version
     name: "Firmware version"
+    entity_category: diagnostic
 
 sensor:
   - platform: uptime
     name: "Uptime"
+    entity_category: diagnostic
 
 button:
   - platform: restart
     name: "Restart"
+    entity_category: config
 
 # Schedules, jobs, 24 h history and the /schedule page
 viv_schedule:
@@ -124,6 +127,7 @@ viv_control:
       name: "SCRAM reset"
     test_trip:
       name: "SCRAM test (trip now)"
+      entity_category: config
   watcher:
     fitted: watcher_fitted
     ok: watcher_ok
@@ -139,14 +143,18 @@ viv_control:
   status:
     relay_fault:
       name: "SCRAM relay fault"
+      entity_category: diagnostic
     clock_battery_fault:
       name: "Clock battery fault"
+      entity_category: diagnostic
     clock_not_set:
       name: "Clock not set"
+      entity_category: diagnostic
     any_alarm:
       name: "Any alarm"
     self_test:
       name: "Self-test"
+      entity_category: diagnostic
     alarms:
       name: "Alarms"
     run_self_test:

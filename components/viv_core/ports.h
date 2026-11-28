@@ -13,7 +13,8 @@ class PidPort {
   virtual float kp() const = 0;
   virtual float ki() const = 0;
   virtual float target() const = 0;  ///< NAN if none
-  virtual void set_gains(float kp, float ki, float kd) = 0;
+  /// PI gains (no derivative: the controller is PI only).
+  virtual void set_gains(float kp, float ki) = 0;
   /// New target, heating mode.
   virtual void set_target(float target) = 0;
   virtual void reset_integral() = 0;
@@ -41,7 +42,7 @@ class ControllerIo {
   virtual void event(const std::string &text) = 0;
   virtual void scram_reason(const std::string &text) = 0;
   /// Stores a heater's gains (the user-visible settings) after a self-tune.
-  virtual void store_gains(int heater, float kp, float ki, float kd) = 0;
+  virtual void store_gains(int heater, float kp, float ki) = 0;
   /// Persistent state changed: save it.
   virtual void save() = 0;
   virtual PidPort &pid(int heater) = 0;

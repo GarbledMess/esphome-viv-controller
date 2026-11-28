@@ -1,9 +1,12 @@
 // Lints the /schedule page's scripts (components/viv_schedule/web). Paths are from the repository root (npm run lint goes there).
 import js from '@eslint/js';
+import sonarjs from 'eslint-plugin-sonarjs';
 import globals from 'globals';
 
 export default [
   { ...js.configs.recommended, files: ['components/viv_schedule/web/**/*.js'] },
+  // SonarSource's own rules: the SonarQube JavaScript analysis, run locally (no server needed).
+  { ...sonarjs.configs.recommended, files: ['components/viv_schedule/web/**/*.js'] },
   {
     files: ['components/viv_schedule/web/**/*.js'],
     languageOptions: {

@@ -1,27 +1,50 @@
-/* Schedule, jobs and history page served at /schedule. No external resources: works offline. */
+/* Schedule, jobs and history page served at /schedule. No external resources: works offline.
+   Dark by default; the header button switches to light (remembered in this browser). */
 
 :root {
+  color-scheme: dark;
+
+  --bg: #171816;
+  --card: #21231f;
+  --ink: #e9e8e2;
+  --mute: #9a9b92;
+  --line: #373833;
+  --acc: #7fb08f;
+  --on-acc: #10110f;
+  --warn: #e0855f;
+  --cool: #7ea6d6;
+  --tip-bg: #e9e8e2;
+  --tip-ink: #171816;
+
+  /* Heater output lines, in heater order */
+  --s1: #7fb08f;
+  --s2: #e0855f;
+  --s3: #7ea6d6;
+  --s4: #d4b25a;
+  --s5: #b98fd0;
+  --s6: #5fbfc0;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
   --bg: #f6f5f2;
   --card: #fff;
   --ink: #22231f;
   --mute: #6d6e66;
   --line: #dcdad3;
   --acc: #3f6b4f;
+  --on-acc: #fff;
   --warn: #b5532f;
   --cool: #3d6b9e;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #171816;
-    --card: #21231f;
-    --ink: #e9e8e2;
-    --mute: #9a9b92;
-    --line: #373833;
-    --acc: #7fb08f;
-    --warn: #e0855f;
-    --cool: #7ea6d6;
-  }
+  --tip-bg: #22231f;
+  --tip-ink: #f6f5f2;
+  --s1: #3f6b4f;
+  --s2: #b5532f;
+  --s3: #3d6b9e;
+  --s4: #8a6d1f;
+  --s5: #7a4f8f;
+  --s6: #2f7f80;
 }
 
 * { box-sizing: border-box; }
@@ -52,7 +75,27 @@ header h1 { font-size: 18px; margin: 0; font-weight: 600; }
 .on { color: var(--acc); font-weight: 600; }
 .err { color: var(--warn); }
 
+/* Visually hidden, still read by screen readers */
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+section { margin-bottom: 28px; }
+
+h2.section {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mute);
+  margin: 0 0 10px;
+}
 
 .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
 
@@ -66,7 +109,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
   font: inherit;
 }
 
-.tabs button.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+.tabs button.on { background: var(--acc); color: var(--on-acc); border-color: var(--acc); }
 
 .card {
   background: var(--card);
@@ -77,7 +120,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 }
 
 .card h2 { font-size: 15px; margin: 0 0 10px; font-weight: 600; }
-.card h2.sub { margin-top: 16px; }
+.card h3 { font-size: 14px; margin: 16px 0 8px; font-weight: 600; }
 
 .kpis { display: flex; gap: 28px; flex-wrap: wrap; margin-bottom: 6px; }
 .kpi b { display: block; font-size: 24px; font-weight: 600; }
@@ -115,7 +158,7 @@ input[type="number"] { width: 82px; }
   font: inherit;
 }
 
-.btn.pri { background: var(--acc); border-color: var(--acc); color: #fff; }
+.btn.pri { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
 .btn.x { padding: 4px 9px; color: var(--warn); }
 .btn.x.go { color: var(--acc); }
 .btn.x.plain { color: var(--ink); }
@@ -128,19 +171,58 @@ input[type="number"] { width: 82px; }
 .sw.cool { background: var(--cool); }
 .sw.ink { background: var(--ink); }
 .sw.thin { height: 1px; }
+.sw.s1 { background: var(--s1); }
+.sw.s2 { background: var(--s2); }
+.sw.s3 { background: var(--s3); }
+.sw.s4 { background: var(--s4); }
+.sw.s5 { background: var(--s5); }
+.sw.s6 { background: var(--s6); }
 
 .msg { font-size: 13px; }
-.help { font-size: 12px; color: var(--mute); margin-top: 8px; }
 #qres, #qspan { margin-top: 8px; }
 #events { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; }
 
+/* Tooltips: anything with data-tip shows it on hover, or when tapped or tabbed to */
+.tip { position: relative; cursor: help; border-bottom: 1px dotted var(--mute); }
+.tip[data-tip=""] { cursor: inherit; border-bottom: none; }
+
+.tip:not([data-tip=""]):hover::after,
+.tip:not([data-tip=""]):focus::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 10;
+  width: max-content;
+  max-width: min(320px, 80vw);
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--tip-bg);
+  color: var(--tip-ink);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+}
+
 /* Job editor */
 #jed { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 0 0 12px;
+  padding: 8px 12px 12px;
+}
+
+legend { font-size: 12px; font-weight: 600; color: var(--mute); padding: 0 4px; }
 .jg { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px 18px; }
 .jg label, .jg .field, label.raw { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--mute); }
-.jg label > span, .jg .field > span { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.jg label > span:not(.tip), .jg .field > span:not(.tip) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .jg label.wide { grid-column: 1 / -1; }
-.jg small { font-size: 11px; }
+.jg .tip { align-self: flex-start; }
 #jha { width: 230px; }
 #jthr { width: 170px; }
 label.raw { margin-top: 10px; }

@@ -9,21 +9,24 @@ using namespace esphome::viv_core;
 namespace {
 TuneRecord tuned() {
   TuneRecord r;
-  r.links = 0b001;
-  r.peers = 0;
+  r.tuned = true;
+  r.links = IndexSet::of({0}).fingerprint();
+  r.peers = IndexSet().fingerprint();
   r.hold = 0.5f;
   r.target = 30.0f;
   r.day = 1000;
   return r;
 }
-TuneSituation now(float hold = 0.5f, long day = 1010) { return {0b001, 0, hold, 30.0f, day}; }
+TuneSituation now(float hold = 0.5f, long day = 1010) {
+  return {IndexSet::of({0}).fingerprint(), IndexSet().fingerprint(), hold, 30.0f, day};
+}
 bool reason_is(const char *r, const char *want) { return r != nullptr && std::strcmp(r, want) == 0; }
 }  // namespace
 
 TEST_CASE("tune reasons") {
   CHECK(reason_is(tune_reason(TuneRecord(), now(), 60), "first tune"));
   TuneRecord moved = tuned();
-  moved.links = 0b011;
+  moved.links = IndexSet::of({0, 1}).fingerprint();
   CHECK(reason_is(tune_reason(moved, now(), 60), "zone links changed"));
   CHECK(tune_reason(tuned(), now(), 60) == nullptr);
   CHECK(reason_is(tune_reason(tuned(), now(0.5f, 1060), 60), "due for its periodic retune"));
@@ -32,7 +35,7 @@ TEST_CASE("tune reasons") {
   other_target.target = 32.0f;
   CHECK(tune_reason(tuned(), other_target, 60) == nullptr);  // a different target explains it
   TuneSituation other_peers = now(0.7f);
-  other_peers.peers = 0b10;
+  other_peers.peers = IndexSet::of({1}).fingerprint();
   CHECK(tune_reason(tuned(), other_peers, 60) == nullptr);
 }
 
@@ -62,8 +65,30 @@ TEST_CASE("smoothed holding power") {
 TEST_CASE("flat schedule") {
   auto flat = [](int, float) { return 30.0f; };
   auto ramp = [](int zone, float minute) { return zone == 1 && minute > 600.0f ? 34.0f : 30.0f; };
-  CHECK(schedule_flat(0b011, 2, 300.0f, flat));
-  CHECK(schedule_flat(0b001, 2, 500.0f, ramp));
-  CHECK_FALSE(schedule_flat(0b010, 2, 500.0f, ramp));
-  CHECK(schedule_flat(0b010, 2, 700.0f, ramp));
+  CHECK(schedule_flat(IndexSet::of({0, 1}), 2, 300.0f, flat));
+  CHECK(schedule_flat(IndexSet::of({0}), 2, 500.0f, ramp));
+  CHECK_FALSE(schedule_flat(IndexSet::of({1}), 2, 500.0f, ramp));
+  CHECK(schedule_flat(IndexSet::of({1}), 2, 700.0f, ramp));
+}
+
+TEST_CASE("self-tune: records from the previous firmware carry over") {
+  TuneRecordV1 never;
+  CHECK_FALSE(upgrade(never).tuned);
+
+  TuneRecordV1 old;
+  old.links = 0b101;  // zones 1 and 3
+  old.peers = 0b10;   // heater 2
+  old.hold = 0.4f;
+  old.target = 31.0f;
+  old.day = 20000;
+  const TuneRecord r = upgrade(old);
+  CHECK(r.tuned);
+  CHECK(r.links == IndexSet::of({0, 2}).fingerprint());
+  CHECK(r.peers == IndexSet::of({1}).fingerprint());
+  CHECK(r.hold == doctest::Approx(0.4f));
+  CHECK(r.target == doctest::Approx(31.0f));
+  CHECK(r.day == 20000);
+  // Same links and peers as before the update: no retune for "links changed".
+  const TuneSituation now{IndexSet::of({0, 2}).fingerprint(), IndexSet::of({1}).fingerprint(), 0.4f, 31.0f, 20001};
+  CHECK(tune_reason(r, now, 60) == nullptr);
 }

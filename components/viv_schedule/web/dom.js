@@ -3,10 +3,11 @@
 export const $ = (selector) => document.querySelector(selector);
 export const $$ = (selector) => [...document.querySelectorAll(selector)];
 
+const isEmpty = (x) => x === null || x === undefined || x === false;
+
 function append(el, children) {
   for (const child of children.flat(Infinity)) {
-    if (child === null || child === undefined || child === false) continue;
-    el.append(child instanceof Node ? child : String(child));
+    if (!isEmpty(child)) el.append(child instanceof Node ? child : String(child));
   }
 }
 
@@ -17,7 +18,7 @@ function append(el, children) {
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props)) {
-    if (value === null || value === undefined || value === false) continue;
+    if (isEmpty(value)) continue;
     if (key === 'class') el.className = value;
     else if (key === 'dataset') Object.assign(el.dataset, value);
     else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
@@ -45,11 +46,15 @@ export function setOptions(select, pairs) {
   if (pairs.some(([value]) => value === current)) select.value = current;
 }
 
-/** A legend entry: a coloured swatch and a label. */
-export function legendItem(color, label) {
-  const swatch = h('i');
-  swatch.style.background = color;
-  return h('span', {}, swatch, label);
+/** A legend entry: a swatch (a colour class from style.css: acc, warn, s1 …) and a label. */
+export const legendItem = (swatch, label) => h('span', {}, h('i', { class: `sw ${swatch}` }), label);
+
+/** A big figure with a label under it. */
+export const kpi = (value, label, cls = '') => h('div', { class: 'kpi' }, h('b', { class: cls }, value), h('span', {}, label));
+
+/** Sets the tooltip of a `.tip` element ("" for none). */
+export function setTip(el, text) {
+  el.dataset.tip = text;
 }
 
 export const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
