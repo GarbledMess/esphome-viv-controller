@@ -86,6 +86,7 @@ svg .w-bus{stroke:var(--bus);stroke-width:2.4}
 svg .w-busb{stroke:var(--bus);stroke-width:2.4;stroke-dasharray:3 3}
 svg .w-wifi{stroke:var(--acc);stroke-width:2;stroke-dasharray:2 5}
 svg .w-flow{stroke:var(--ink);stroke-width:1.6}
+svg .heavy-cable{stroke-width:4;fill:none}
 svg .w-trip{stroke:var(--crit);stroke-width:1.8;stroke-dasharray:6 4}
 svg .d-l{fill:var(--live)} svg .d-n{fill:var(--neu)} svg .d-e{fill:var(--earth)}
 svg .d-5{fill:var(--v5)} svg .d-3{fill:var(--v3)} svg .d-g{fill:var(--ink)} svg .d-bus{fill:var(--bus)}

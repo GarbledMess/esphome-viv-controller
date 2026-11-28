@@ -407,7 +407,7 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 3</b> · Low-voltage wiring · 5 V and 3.3 V</span><span>No mains on this sheet</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 800" role="img" aria-label="Low-voltage wiring. The IRM-20-5 supplies 5 V to the LOLIN VIN pin, to all six relay modules and to the three probes. The LOLIN 3V3 pin powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer zero-cross to GPIO4, dimmer D1 to D4 to GPIO 5, 6, 7 and 15; DS3231 SDA and SCL to GPIO 9 and 10; RS485 board to GPIO 17 and 18; relays to GPIO 1, 2, 8, 40 and 41. The RS485 A and B lines daisy-chain to three probes. The optional ESP32-C3 watcher takes 5 V, listens on the RS485 board's TXD line, drives its own relay, and connects to GPIO39 and GPIO42.">
+<svg viewBox="0 0 1120 1060" role="img" aria-label="Low-voltage wiring. The IRM-20-5 supplies 5 V to the LOLIN VIN pin, to all six relay modules and, through a 200 mA resettable fuse each, to four GX16 probe ports. The LOLIN 3V3 pin powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer zero-cross to GPIO4, dimmer D1 to D4 to GPIO 5, 6, 7 and 15; DS3231 SDA and SCL to GPIO 9 and 10; RS485 board to GPIO 17 and 18; relays to GPIO 1, 2, 8, 40 and 41. The RS485 A and B lines run to all four ports in parallel. Outside the box, port 1 feeds a star hub with three probes and port 2 a single probe; ports 3 and 4 are spare. The optional ESP32-C3 watcher takes 5 V, listens on the RS485 board's TXD line, drives its own relay, and connects to GPIO39 and GPIO42.">
   <!-- IRM -->
   <rect class="bx" x="40" y="70" width="190" height="64"/>
   <text class="t-b" x="52" y="92">IRM-20-5</text><text class="t-s" x="52" y="110">5 V · 4 A</text>
@@ -417,7 +417,7 @@
   <path class="w w-5" d="M250 96 V50 H1070 V660 H440"/>
   <circle class="d-5" cx="250" cy="96" r="3.5"/>
   <line class="w w-g" x1="230" y1="120" x2="470" y2="120"/>
-  <path class="w w-g" d="M262 120 V62 H1090 V672 H475"/>
+  <path class="w w-g" d="M262 120 V62 H1090 V672 H470"/>
   <circle class="d-g" cx="262" cy="120" r="3.5"/><circle class="d-g" cx="395" cy="120" r="3.5"/>
   <text class="t-ms" x="600" y="44">5 V rail</text><text class="t-ms" x="660" y="76">GND</text>
   <!-- 3V3 and GND buses -->
@@ -515,37 +515,65 @@
     <line class="w w-g" x1="1040" y1="560" x2="1090" y2="560"/><circle class="d-g" cx="1090" cy="560" r="3"/>
   </g>
   <!-- RS485 bus lanes -->
-  <path class="w w-bus" d="M100 636 V688 H955"/>
-  <path class="w w-busb" d="M160 636 V700 H990"/>
+  <path class="w w-bus" d="M100 636 V688 H980"/>
+  <path class="w w-busb" d="M160 636 V700 H1010"/>
   <text class="t-ms" x="190" y="684">A</text><text class="t-ms" x="190" y="716">B</text>
+  <text class="t-ms" x="40" y="740">All four ports are the same bus:</text>
+  <text class="t-ms" x="40" y="754">any port takes a probe or a star.</text>
 
-  <!-- probes -->
+  <!-- probe ports: GX16-4, pins on the box; a 200 mA PTC in each port's 5 V -->
   <g>
-    <rect class="bx" x="420" y="724" width="170" height="60"/>
-    <text class="t-ms" x="440" y="738" text-anchor="middle">V+</text><text class="t-ms" x="475" y="738" text-anchor="middle">GND</text><text class="t-ms" x="515" y="738" text-anchor="middle">A</text><text class="t-ms" x="550" y="738" text-anchor="middle">B</text>
-    <text class="t-b" x="432" y="760">Probe Z1 · XY-MD02</text><text class="t-s" x="432" y="776">address 1</text>
-    <line class="w w-5" x1="440" y1="660" x2="440" y2="724"/><line class="w w-g" x1="475" y1="672" x2="475" y2="724"/>
-    <line class="w w-bus" x1="515" y1="688" x2="515" y2="724"/><line class="w w-busb" x1="550" y1="700" x2="550" y2="724"/>
-    <circle class="d-g" cx="475" cy="672" r="3"/><circle class="d-bus" cx="515" cy="688" r="3"/><circle class="d-bus" cx="550" cy="700" r="3"/>
-
-    <rect class="bx" x="640" y="724" width="170" height="60"/>
-    <text class="t-ms" x="660" y="738" text-anchor="middle">V+</text><text class="t-ms" x="695" y="738" text-anchor="middle">GND</text><text class="t-ms" x="735" y="738" text-anchor="middle">A</text><text class="t-ms" x="770" y="738" text-anchor="middle">B</text>
-    <text class="t-b" x="652" y="760">Probe Z2 · XY-MD02</text><text class="t-s" x="652" y="776">address 2</text>
-    <line class="w w-5" x1="660" y1="660" x2="660" y2="724"/><line class="w w-g" x1="695" y1="672" x2="695" y2="724"/>
-    <line class="w w-bus" x1="735" y1="688" x2="735" y2="724"/><line class="w w-busb" x1="770" y1="700" x2="770" y2="724"/>
-    <circle class="d-5" cx="660" cy="660" r="3"/><circle class="d-g" cx="695" cy="672" r="3"/><circle class="d-bus" cx="735" cy="688" r="3"/><circle class="d-bus" cx="770" cy="700" r="3"/>
-
-    <rect class="bx" x="860" y="724" width="170" height="60"/>
-    <text class="t-ms" x="880" y="738" text-anchor="middle">V+</text><text class="t-ms" x="915" y="738" text-anchor="middle">GND</text><text class="t-ms" x="955" y="738" text-anchor="middle">A</text><text class="t-ms" x="990" y="738" text-anchor="middle">B</text>
-    <text class="t-b" x="872" y="760">Probe Z3 · XY-MD02</text><text class="t-s" x="872" y="776">address 3</text>
-    <line class="w w-5" x1="880" y1="660" x2="880" y2="724"/><line class="w w-g" x1="915" y1="672" x2="915" y2="724"/>
-    <line class="w w-bus" x1="955" y1="688" x2="955" y2="724"/><line class="w w-busb" x1="990" y1="700" x2="990" y2="724"/>
-    <circle class="d-5" cx="880" cy="660" r="3"/><circle class="d-g" cx="915" cy="672" r="3"/>
+    <line class="w w-5" x1="440" y1="660" x2="440" y2="712"/><rect class="bx-crit" x="433" y="712" width="14" height="22"/><line class="w w-5" x1="440" y1="734" x2="440" y2="760"/>
+    <line class="w w-g" x1="470" y1="672" x2="470" y2="760"/><line class="w w-bus" x1="500" y1="688" x2="500" y2="760"/><line class="w w-busb" x1="530" y1="700" x2="530" y2="760"/>
+    <circle class="d-5" cx="440" cy="660" r="3"/><circle class="d-g" cx="470" cy="672" r="3"/><circle class="d-bus" cx="500" cy="688" r="3"/><circle class="d-bus" cx="530" cy="700" r="3"/>
+    <text class="t-ms" x="430" y="728" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="420" y="760" width="130" height="56"/>
+    <text class="t-ms" x="440" y="775" text-anchor="middle">1</text><text class="t-ms" x="470" y="775" text-anchor="middle">2</text><text class="t-ms" x="500" y="775" text-anchor="middle">3</text><text class="t-ms" x="530" y="775" text-anchor="middle">4</text>
+    <text class="t-b" x="430" y="795">Port 1</text><text class="t-s" x="430" y="809">GX16-4</text>
+    <line class="w w-5" x1="600" y1="660" x2="600" y2="712"/><rect class="bx-crit" x="593" y="712" width="14" height="22"/><line class="w w-5" x1="600" y1="734" x2="600" y2="760"/>
+    <line class="w w-g" x1="630" y1="672" x2="630" y2="760"/><line class="w w-bus" x1="660" y1="688" x2="660" y2="760"/><line class="w w-busb" x1="690" y1="700" x2="690" y2="760"/>
+    <circle class="d-5" cx="600" cy="660" r="3"/><circle class="d-g" cx="630" cy="672" r="3"/><circle class="d-bus" cx="660" cy="688" r="3"/><circle class="d-bus" cx="690" cy="700" r="3"/>
+    <text class="t-ms" x="590" y="728" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="580" y="760" width="130" height="56"/>
+    <text class="t-ms" x="600" y="775" text-anchor="middle">1</text><text class="t-ms" x="630" y="775" text-anchor="middle">2</text><text class="t-ms" x="660" y="775" text-anchor="middle">3</text><text class="t-ms" x="690" y="775" text-anchor="middle">4</text>
+    <text class="t-b" x="590" y="795">Port 2</text><text class="t-s" x="590" y="809">GX16-4</text>
+    <line class="w w-5" x1="760" y1="660" x2="760" y2="712"/><rect class="bx-crit" x="753" y="712" width="14" height="22"/><line class="w w-5" x1="760" y1="734" x2="760" y2="760"/>
+    <line class="w w-g" x1="790" y1="672" x2="790" y2="760"/><line class="w w-bus" x1="820" y1="688" x2="820" y2="760"/><line class="w w-busb" x1="850" y1="700" x2="850" y2="760"/>
+    <circle class="d-5" cx="760" cy="660" r="3"/><circle class="d-g" cx="790" cy="672" r="3"/><circle class="d-bus" cx="820" cy="688" r="3"/><circle class="d-bus" cx="850" cy="700" r="3"/>
+    <text class="t-ms" x="750" y="728" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="740" y="760" width="130" height="56"/>
+    <text class="t-ms" x="760" y="775" text-anchor="middle">1</text><text class="t-ms" x="790" y="775" text-anchor="middle">2</text><text class="t-ms" x="820" y="775" text-anchor="middle">3</text><text class="t-ms" x="850" y="775" text-anchor="middle">4</text>
+    <text class="t-b" x="750" y="795">Port 3</text><text class="t-s" x="750" y="809">GX16-4</text>
+    <line class="w w-5" x1="920" y1="660" x2="920" y2="712"/><rect class="bx-crit" x="913" y="712" width="14" height="22"/><line class="w w-5" x1="920" y1="734" x2="920" y2="760"/>
+    <line class="w w-g" x1="950" y1="672" x2="950" y2="760"/><line class="w w-bus" x1="980" y1="688" x2="980" y2="760"/><line class="w w-busb" x1="1010" y1="700" x2="1010" y2="760"/>
+    <circle class="d-5" cx="920" cy="660" r="3"/><circle class="d-g" cx="950" cy="672" r="3"/><circle class="d-bus" cx="980" cy="688" r="3"/><circle class="d-bus" cx="1010" cy="700" r="3"/>
+    <text class="t-ms" x="910" y="728" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="900" y="760" width="130" height="56"/>
+    <text class="t-ms" x="920" y="775" text-anchor="middle">1</text><text class="t-ms" x="950" y="775" text-anchor="middle">2</text><text class="t-ms" x="980" y="775" text-anchor="middle">3</text><text class="t-ms" x="1010" y="775" text-anchor="middle">4</text>
+    <text class="t-b" x="910" y="795">Port 4</text><text class="t-s" x="910" y="809">GX16-4</text>
   </g>
+  <line class="w w-flow dash" x1="20" y1="822" x2="1100" y2="822"/>
+  <text class="t-ms" x="40" y="816">inside the box ↑</text><text class="t-ms" x="40" y="838">outside ↓</text>
+
+  <!-- outside: a star on port 1, a single probe on port 2 -->
+  <path class="w w-flow heavy-cable" d="M485 816 V880"/>
+  <rect class="bx" x="400" y="880" width="170" height="44"/>
+  <text class="t-b" x="412" y="898">Star hub</text><text class="t-s" x="412" y="914">at the vivarium · 4-way joint</text>
+  <path class="w w-flow heavy-cable" d="M440 924 V952 H305 V990"/>
+  <path class="w w-flow heavy-cable" d="M485 924 V990"/>
+  <path class="w w-flow heavy-cable" d="M530 924 V952 H665 V990"/>
+  <path class="w w-flow heavy-cable" d="M645 816 V856 H870 V990"/>
+  <rect class="bx" x="230" y="990" width="150" height="50"/><text class="t-b" x="242" y="1010">Probe Z1</text><text class="t-s" x="242" y="1028">address 1</text>
+  <rect class="bx" x="410" y="990" width="150" height="50"/><text class="t-b" x="422" y="1010">Probe Z2</text><text class="t-s" x="422" y="1028">address 2</text>
+  <rect class="bx" x="590" y="990" width="150" height="50"/><text class="t-b" x="602" y="1010">Probe Z3</text><text class="t-s" x="602" y="1028">address 3</text>
+  <rect class="bx" x="795" y="990" width="150" height="50"/><text class="t-b" x="807" y="1010">Probe Z4</text><text class="t-s" x="807" y="1028">address 4</text>
+  <text class="t-ms" x="805" y="842">Port 3: spare</text><text class="t-ms" x="965" y="842">Port 4: spare</text>
+  <text class="t-ms" x="40" y="900">Each cable: 4 cores,</text><text class="t-ms" x="40" y="914">1 = 5 V, 2 = GND,</text><text class="t-ms" x="40" y="928">3 = A, 4 = B.</text>
+  <text class="t-ms" x="40" y="950">Every probe: its own</text><text class="t-ms" x="40" y="964">address, written on it.</text>
 </svg>
     </div>
-    <div class="key"><span><i class="sw v5"></i>5 V</span><span><i class="sw v3"></i>3.3 V</span><span><i class="sw ink"></i>GND</span><span><i class="sw sig"></i>Signal</span><span><i class="sw sig dashed"></i>Only if the board has DE/RE</span><span><i class="sw bus"></i>RS485 A</span><span><i class="sw bus dotted"></i>RS485 B</span></div>
-    <figcaption><strong>Watcher (dashed, optional):</strong> 5 V and GND from the rail; GPIO20 on the same wire as the LOLIN's GPIO18 (the RS485 board's TXD), so it hears every probe without ever transmitting; its own DFR0251 for the relay on sheet 2. <strong>Probe cable:</strong> daisy-chain A to A and B to B. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another pair for 5 V and GND. At 9600 baud over a few metres, termination isn't needed; if the log shows CRC errors, fit 120 Ω across A and B at the furthest probe. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
+    <div class="key"><span><i class="sw v5"></i>5 V</span><span><i class="sw v3"></i>3.3 V</span><span><i class="sw ink"></i>GND</span><span><i class="sw sig"></i>Signal</span><span><i class="sw sig dashed"></i>Only if the board has DE/RE</span><span><i class="sw bus"></i>RS485 A</span><span><i class="sw bus dotted"></i>RS485 B</span><span><i class="sw ink heavy"></i>4-core probe cable</span><span><i class="sw crit"></i>PTC, 200 mA</span></div>
+    <figcaption><strong>Watcher (dashed, optional):</strong> 5 V and GND from the rail; GPIO20 on the same wire as the LOLIN's GPIO18 (the RS485 board's TXD), so it hears every probe without ever transmitting; its own DFR0251 for the relay on sheet 2. <strong>Probe ports:</strong> four GX16-4 panel connectors (pins on the box, sockets on the cables), all wired in parallel to one RS485 bus. Pin 1 = 5 V, 2 = GND, 3 = A, 4 = B, the same on every port and every cable. Each port's 5 V goes through its own 200 mA resettable fuse (PTC, e.g. Multicomp MC36187, CPC FF02654, or any RXEF020), so a shorted cable only loses that port's probes; the rest of the box stays up. Switch off before plugging or unplugging: GX16 pins can touch 5 V to GND as they mate. <strong>Stars:</strong> a port can feed one probe or a hub at the vivarium joining several, as long as every probe on every port has its own address (8 at most in all) and the cable adds up to under about 50 m in total. No termination: a star has no ends to put it on, and at 9600 baud it isn't needed. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another for 5 V and GND. Check 5 V at the furthest probe when commissioning: each PTC drops 0.1–0.2 V with 2–3 probes behind it, so spread big stars across ports. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
   </figure>
 
   <h3>5 V power budget</h3>
@@ -555,9 +583,9 @@
       <tr><td>LOLIN S3 PRO with Wi-Fi and SD writes</td><td class="num">0.5 A</td><td>Peaks during Wi-Fi transmit; also feeds the 3V3 modules</td></tr>
       <tr><td>5 relay coils, all on (6 with a watcher)</td><td class="num">1.1 A</td><td>Allowing 0.9 W a coil; in normal use 2–4 are on</td></tr>
       <tr><td>Watcher ESP32-C3, if fitted</td><td class="num">0.1 A</td><td>Wi-Fi peaks</td></tr>
-      <tr><td>3 probes</td><td class="num">0.05 A</td><td>Rated 5–30 V supply</td></tr>
+      <tr><td>Probes, up to 8</td><td class="num">0.15 A</td><td>Rated 5–30 V supply; each port limited to 200 mA by its PTC</td></tr>
       <tr><td>Enclosure fan, if 5 V</td><td class="num">0.2 A</td><td>Small 40–60 mm fan</td></tr>
-      <tr><td><b>Total, worst case</b></td><td class="num"><b>≈ 2.0 A</b></td><td>Half the IRM-20-5's 4 A</td></tr>
+      <tr><td><b>Total, worst case</b></td><td class="num"><b>≈ 2.1 A</b></td><td>Half the IRM-20-5's 4 A</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -600,7 +628,7 @@
   <rect class="bx" x="25" y="340" width="690" height="160"/>
   <text class="t-b" x="37" y="364">Safety supervisor · every 1 s · trips SCRAM when:</text>
   <text x="37" y="390">1. a zone reaches max + margin (never above 58 °C)</text>
-  <text x="37" y="412">2. a probe is lost for 5 min on a zone that an active heater is linked to</text>
+  <text x="37" y="412">2. a probe is lost for 5 min on a zone that an active heater is linked to (per the Lost probe setting)</text>
   <text x="37" y="434">3. runaway: every heater linked to a zone at 0 for 5 min, yet the zone rose 2 °C and is above target</text>
   <text x="37" y="456">4. you press SCRAM test</text>
   <text x="37" y="478">5. the watcher cuts power (if fitted)</text>
@@ -639,11 +667,11 @@
       <tr><td>Lamp blows or is unplugged; dimmer channel dead or won't fire</td><td>Lamp check: 80 %+ for 20 min and not warming, then 5 min off changes nothing</td><td>"Heater N lamp or dimmer fault" alarm</td></tr>
       <tr><td>Lamp too small for a cold night</td><td>The same check, but the zone cools faster with it off</td><td>"Heater N can't reach target" alarm</td></tr>
       <tr><td>Main controller firmware bug or wrong setting leaves heat on</td><td>Watcher (if fitted): its own cut-offs on the probes it hears; bus quiet 2 min</td><td>Watcher relay opens and latches; main SCRAM trips too</td></tr>
-      <tr><td>Probe unplugged, dead or out of range</td><td>Freshness gate (30 s); probe-lost rule (5 min)</td><td>Its heaters go to 0 at once, then SCRAM</td></tr>
+      <tr><td>Probe unplugged, dead or out of range</td><td>Freshness gate (30 s); probe-lost rule (5 min)</td><td>Its heaters go to 0 at once; after 5 min, per <b>Lost probe</b>: SCRAM (default), Stepped (SCRAM only if no other probe can confirm its heaters are off) or only its own heaters held off</td></tr>
       <tr><td>Watcher relay welds or is bypassed</td><td>Daily proof test: watcher open, mains must leave the dimmer</td><td>"Watcher relay stuck closed" alarm</td></tr>
       <tr><td>SCRAM relay welds</td><td>Zero-cross self-test: every boot, whenever it's off, every trip, daily at 12:00</td><td>"SCRAM relay fault" alarm; replace it. The watcher's relay is the only cut-off until then (none without a watcher)</td></tr>
       <tr><td>SCRAM relay won't close, dimmer fuse or wire open</td><td>Zero-cross check while the relay is on</td><td>"No mains at dimmer" alarm</td></tr>
-      <tr><td>Probe frozen (reading never changes)</td><td>Stuck-probe check: unchanged 1 h while its lamps' output swung</td><td>Treated as a failed probe: its heaters to 0, then SCRAM</td></tr>
+      <tr><td>Probe frozen (reading never changes)</td><td>Stuck-probe check: unchanged 1 h while its lamps' output swung</td><td>Treated as a failed probe: its heaters to 0, then as a lost probe</td></tr>
       <tr><td>DS3231 battery flat</td><td>Clock check at the first network time sync</td><td>"Clock battery fault" alarm</td></tr>
       <tr><td>ESP32 crash, hang or brown-out</td><td>Watchdog reset; relay inputs default off</td><td>Every relay drops; reboots with everything off</td></tr>
       <tr><td>Mains power cut</td><td>Relays drop with the supply</td><td>On return: boot sequence, SCRAM latch still honoured</td></tr>
@@ -726,7 +754,8 @@
 <section id="commissioning">
   <h2><span class="no">PROCEDURE</span>Commissioning, in order</h2>
   <ol class="steps">
-    <li><b>Re-address the probes.</b> Flash <code>probe-readdress.yaml</code>, connect probe 2 alone and set address 2, then probe 3 to address 3. Power-cycle each one.</li>
+    <li><b>Re-address the probes.</b> Flash <code>probe-readdress.yaml</code>, connect each new probe alone and give it the next free address (2, 3, …; up to 8 in all, across every port). Power-cycle it and write the address on it. Two probes on one address corrupt each other's readings.</li>
+    <li><b>Probe ports.</b> With the power off, plug in each probe or star. Power up and check the log shows every probe answering, then measure 5 V at the furthest probe on each port (4.8 V or more). Short a spare port's pins 1 and 2 for a moment with the power on: the other ports' probes must keep reporting and the controller must not restart.</li>
     <li><b>First flash on the bench</b> over USB with mains disconnected. After that, update over the network.</li>
     <li><b>Relay default check.</b> With the box powered and no lamps, hold RST on the LOLIN: no relay LED lights, and none clicks on release.</li>
     <li><b>SCRAM check.</b> Set heater 1 to Manual at 0 %. About 15 s later the SCRAM relay closes and "Dimmer mains (zero-cross)" reads about 100 Hz. Press <b>SCRAM test</b>: it drops and the reading goes to 0. Press <b>SCRAM reset</b>: it closes again.</li>
