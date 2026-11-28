@@ -9,5 +9,8 @@ export const app = {
   dayView: false,  // long-term chart is showing one day from a search
 };
 
-/** Heater output colours, in order. */
-export const SERIES_COLOURS = ['#3f6b4f', '#b5532f', '#3d6b9e', '#8a6d1f', '#7a4f8f', '#2f7f80'];
+const SERIES = 6;  // heater line colours in style.css: --s1 … --s6
+
+/** Heater i's line colour: its swatch class and the CSS variable. */
+export const seriesClass = (i) => `s${(i % SERIES) + 1}`;
+export const seriesVar = (i) => `--${seriesClass(i)}`;

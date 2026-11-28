@@ -48,6 +48,7 @@ class LampCheck {
 
  protected:
   enum class Phase : uint8_t { WATCHING, FULL_NOT_WARMING, OFF_CHECK };
+  void clear_faults_(const Input &in, const Log &log);
   int heater_;
   Phase phase_{Phase::WATCHING};
   LampFault fault_{LampFault::NONE};

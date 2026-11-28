@@ -6,20 +6,24 @@
 
 namespace esphome::viv_core {
 
-void LampCheck::update(const Input &in, uint32_t now, const Timing &t, const Log &log) {
-  const int n = this->heater_ + 1;
-
-  // Clearing: "no heat" once its zone climbs with it on; "can't reach target" once it gets close.
-  if (this->fault_ == LampFault::NO_HEAT && !std::isnan(in.temp)) {
+// Clearing: "no heat" once its zone climbs with it on; "can't reach target" once it gets close.
+void LampCheck::clear_faults_(const Input &in, const Log &log) {
+  if (std::isnan(in.temp))
+    return;
+  if (this->fault_ == LampFault::NO_HEAT) {
     this->fault_temp_ = std::min(this->fault_temp_, in.temp);
     if (in.applied >= LAMP_RECOVER_POWER && in.temp > this->fault_temp_ + LAMP_RECOVER_RISE) {
       this->fault_ = LampFault::NONE;
-      log(format("Heater %d heating again", n));
+      log(format("Heater %d heating again", this->heater_ + 1));
     }
   }
-  if (this->fault_ == LampFault::CANT_REACH && !std::isnan(in.temp) && !std::isnan(in.target) &&
-      in.temp >= in.target - LAMP_REACHED)
+  if (this->fault_ == LampFault::CANT_REACH && !std::isnan(in.target) && in.temp >= in.target - LAMP_REACHED)
     this->fault_ = LampFault::NONE;
+}
+
+void LampCheck::update(const Input &in, uint32_t now, const Timing &t, const Log &log) {
+  const int n = this->heater_ + 1;
+  this->clear_faults_(in, log);
 
   if (!in.usable || std::isnan(in.temp) || std::isnan(in.target)) {
     if (this->phase_ == Phase::OFF_CHECK)

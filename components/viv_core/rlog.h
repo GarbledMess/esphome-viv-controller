@@ -59,10 +59,11 @@ static constexpr int MAX_VALUES = 60;  // keeps record_size <= 128
 static constexpr int MAX_RELAYS = 8;
 static constexpr size_t RECORD_MAX = 128;
 
-inline uint16_t get_u16(const uint8_t *p) { return (uint16_t) (p[0] | (p[1] << 8)); }
-inline int16_t get_i16(const uint8_t *p) { return (int16_t) get_u16(p); }
+inline uint16_t get_u16(const uint8_t *p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
+inline int16_t get_i16(const uint8_t *p) { return static_cast<int16_t>(get_u16(p)); }
 inline uint32_t get_u32(const uint8_t *p) {
-  return (uint32_t) p[0] | ((uint32_t) p[1] << 8) | ((uint32_t) p[2] << 16) | ((uint32_t) p[3] << 24);
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+         (static_cast<uint32_t>(p[3]) << 24);
 }
 inline void put_u16(uint8_t *p, uint16_t v) {
   p[0] = static_cast<uint8_t>(v & 0xFF);
@@ -80,7 +81,7 @@ inline int16_t to_value(float v) {
     s = 32767.0f;
   if (s < -32767.0f)
     s = -32767.0f;
-  return (int16_t) (s < 0 ? s - 0.5f : s + 0.5f);
+  return static_cast<int16_t>(s < 0 ? s - 0.5f : s + 0.5f);
 }
 
 /// Smallest power of two (>= 8) holding a record with n values.

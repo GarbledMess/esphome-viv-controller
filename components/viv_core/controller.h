@@ -59,9 +59,8 @@ struct HeaterInput {
   Aggregate regulate{Aggregate::HOTTEST};
   uint8_t links{0};
   float manual{0.0f};  ///< 0..1
-  float kp{NAN};       ///< stored gains (settings)
+  float kp{NAN};       ///< stored PI gains (settings)
   float ki{NAN};
-  float kd{NAN};
 };
 
 struct Inputs {
@@ -157,6 +156,12 @@ class Controller {
   std::vector<HeaterMode> modes_(const Inputs &in) const;
   void finish_tunes_(const Inputs &in);
   void start_tune_if_due_(const Inputs &in);
+  bool track_hold_(const Inputs &in, int h);
+  void start_tune_(const Inputs &in, int h, uint8_t peers, const char *why);
+  ZoneState zone_state_(const Inputs &in, int z) const;
+  void guard_zones_(const Inputs &in);
+  void check_lamps_(const Inputs &in);
+  void check_stuck_probes_(const Inputs &in);
   void release_peers_(const char *why);
   void set_relay_(bool on);
   void close_scram_if_safe_(const Inputs &in);

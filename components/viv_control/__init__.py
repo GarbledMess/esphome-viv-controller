@@ -18,6 +18,7 @@ from esphome.components import (
     text_sensor,
     time,
 )
+from esphome.components.viv_core import entity, ref, ref_id, web_section
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MODE, CONF_OUTPUT, CONF_TEMPERATURE, CONF_TIME_ID
 from esphome.core import CORE
@@ -55,7 +56,6 @@ CONF_REGULATE = "regulate"
 CONF_MANUAL = "manual"
 CONF_KP = "kp"
 CONF_KI = "ki"
-CONF_KD = "kd"
 CONF_LINKS = "links"
 CONF_DEMAND = "demand"
 CONF_REGULATED = "regulated_temperature"
@@ -163,7 +163,6 @@ HEATER_SCHEMA = cv.Schema(
         cv.Optional(CONF_MANUAL): cv.use_id(number.Number),
         cv.Optional(CONF_KP): cv.use_id(number.Number),
         cv.Optional(CONF_KI): cv.use_id(number.Number),
-        cv.Optional(CONF_KD): cv.use_id(number.Number),
         cv.Required(CONF_LINKS): cv.ensure_list(cv.use_id(switch.Switch)),
         # The PID's input sensor and output: the PID climate refers to these ids.
         cv.Required(CONF_REGULATED): sensor.sensor_schema(
@@ -279,32 +278,26 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def _maybe(new, conf, key):
-    return await new(conf[key]) if key in conf else cg.nullptr
-
-
-async def _new_button(parent, conf, kind, index=0):
+async def _new_button(parent, conf, kind, section, index=0):
     b = await button.new_button(conf)
     cg.add(b.set_parent(parent, kind, index))
-
-
-async def _var(conf, key):
-    return await cg.get_variable(conf[key]) if key in conf else cg.nullptr
+    await web_section(b, section, index + 1 if section == "Heater" else None)
 
 
 async def _add_zones(var, zones):
-    for z in zones:
+    for n, z in enumerate(zones, start=1):
+        section = ("Zone", n)
         cg.add(
             var.add_zone(
                 cg.StructInitializer(
                     ZoneEntities,
-                    ("temperature", await cg.get_variable(z[CONF_TEMPERATURE])),
-                    ("min", await cg.get_variable(z[CONF_MIN])),
-                    ("max", await cg.get_variable(z[CONF_MAX])),
-                    ("target", await _maybe(sensor.new_sensor, z, CONF_TARGET)),
-                    ("probe_fault", await _maybe(binary_sensor.new_binary_sensor, z, CONF_PROBE_FAULT)),
-                    ("below_min", await _maybe(binary_sensor.new_binary_sensor, z, CONF_BELOW_MIN)),
-                    ("at_max", await _maybe(binary_sensor.new_binary_sensor, z, CONF_AT_MAX)),
+                    ("temperature", await ref(z, CONF_TEMPERATURE, *section)),
+                    ("target", await entity(sensor.new_sensor, z, CONF_TARGET, *section)),
+                    ("min", await ref(z, CONF_MIN, *section)),
+                    ("max", await ref(z, CONF_MAX, *section)),
+                    ("probe_fault", await entity(binary_sensor.new_binary_sensor, z, CONF_PROBE_FAULT, *section)),
+                    ("below_min", await entity(binary_sensor.new_binary_sensor, z, CONF_BELOW_MIN, *section)),
+                    ("at_max", await entity(binary_sensor.new_binary_sensor, z, CONF_AT_MAX, *section)),
                 )
             )
         )
@@ -312,35 +305,43 @@ async def _add_zones(var, zones):
 
 async def _add_heaters(var, heaters):
     for i, h in enumerate(heaters):
+        section = ("Heater", i + 1)
         # Created before waiting on the PID, which needs both of them.
         regulated = await sensor.new_sensor(h[CONF_REGULATED])
         demand = cg.new_Pvariable(h[CONF_DEMAND])
         cg.add(demand.set_parent(var, i))
-        links = [await cg.get_variable(s) for s in h[CONF_LINKS]]
+        # In page order: what it's doing, then how it's set up, then its faults.
+        pid = await ref(h, CONF_PID, *section)
+        mode = await ref(h, CONF_MODE, *section)
+        manual = await ref(h, CONF_MANUAL, *section)
+        output = await entity(sensor.new_sensor, h, CONF_OUTPUT, *section)
+        await web_section(regulated, *section)
+        links = [await ref_id(link, *section) for link in h[CONF_LINKS]]
+        regulate = await ref(h, CONF_REGULATE, *section)
+        tuning = await entity(binary_sensor.new_binary_sensor, h, CONF_TUNING, *section)
+        if CONF_RETUNE in h:
+            await _new_button(var, h[CONF_RETUNE], ButtonKind.RETUNE, "Heater", i)
         cg.add(
             var.add_heater(
                 cg.StructInitializer(
                     HeaterEntities,
-                    ("pid", await cg.get_variable(h[CONF_PID])),
+                    ("pid", pid),
                     ("dimmer", await cg.get_variable(h[CONF_DIMMER])),
-                    ("mode", await cg.get_variable(h[CONF_MODE])),
-                    ("regulate", await cg.get_variable(h[CONF_REGULATE])),
-                    ("manual", await _var(h, CONF_MANUAL)),
-                    ("kp", await _var(h, CONF_KP)),
-                    ("ki", await _var(h, CONF_KI)),
-                    ("kd", await _var(h, CONF_KD)),
+                    ("mode", mode),
+                    ("regulate", regulate),
+                    ("manual", manual),
+                    ("kp", await ref(h, CONF_KP, *section)),
+                    ("ki", await ref(h, CONF_KI, *section)),
                     ("links", cg.ArrayInitializer(*links)),
                     ("regulated", regulated),
-                    ("output", await _maybe(sensor.new_sensor, h, CONF_OUTPUT)),
-                    ("tuning", await _maybe(binary_sensor.new_binary_sensor, h, CONF_TUNING)),
-                    ("lamp_fault", await _maybe(binary_sensor.new_binary_sensor, h, CONF_LAMP_FAULT)),
-                    ("cant_reach", await _maybe(binary_sensor.new_binary_sensor, h, CONF_CANT_REACH)),
-                    ("no_zone", await _maybe(binary_sensor.new_binary_sensor, h, CONF_NO_ZONE)),
+                    ("output", output),
+                    ("tuning", tuning),
+                    ("lamp_fault", await entity(binary_sensor.new_binary_sensor, h, CONF_LAMP_FAULT, *section)),
+                    ("cant_reach", await entity(binary_sensor.new_binary_sensor, h, CONF_CANT_REACH, *section)),
+                    ("no_zone", await entity(binary_sensor.new_binary_sensor, h, CONF_NO_ZONE, *section)),
                 )
             )
         )
-        if CONF_RETUNE in h:
-            await _new_button(var, h[CONF_RETUNE], ButtonKind.RETUNE, i)
 
 
 async def _add_aux(var, aux):
@@ -350,8 +351,8 @@ async def _add_aux(var, aux):
                 cg.StructInitializer(
                     AuxEntities,
                     ("relay", await cg.get_variable(a[CONF_RELAY])),
-                    ("mode", await cg.get_variable(a[CONF_MODE])),
-                    ("state", await _maybe(binary_sensor.new_binary_sensor, a, CONF_STATE)),
+                    ("mode", await ref(a, CONF_MODE, "Aux relays")),
+                    ("state", await entity(binary_sensor.new_binary_sensor, a, CONF_STATE, "Aux relays")),
                 )
             )
         )
@@ -359,44 +360,51 @@ async def _add_aux(var, aux):
 
 async def _add_safety(var, config):
     scram = config[CONF_SCRAM]
-    cg.add(var.set_scram_relay(await cg.get_variable(scram[CONF_RELAY])))
-    cg.add(var.set_scram_margin(await cg.get_variable(scram[CONF_MARGIN])))
-    if CONF_LOST_PROBE in scram:
-        cg.add(var.set_lost_probe(await cg.get_variable(scram[CONF_LOST_PROBE])))
-    for key, kind in ((CONF_RESET, ButtonKind.SCRAM_RESET), (CONF_TEST_TRIP, ButtonKind.SCRAM_TEST)):
-        if key in scram:
-            await _new_button(var, scram[key], kind)
-    if w := config.get(CONF_WATCHER):
-        cg.add(var.set_watcher(await _var(w, CONF_FITTED), await _var(w, CONF_OK), await _var(w, CONF_TEST)))
-
     st = config[CONF_STATUS]
+    # Status first on the page: is it heating, is anything wrong, and the reset.
+    tripped = await entity(binary_sensor.new_binary_sensor, scram, CONF_TRIPPED, "Status")
+    reason = await entity(text_sensor.new_text_sensor, scram, CONF_REASON, "Status")
+    if CONF_RESET in scram:
+        await _new_button(var, scram[CONF_RESET], ButtonKind.SCRAM_RESET, "Status")
+    heater_power = await entity(binary_sensor.new_binary_sensor, scram, CONF_HEATER_POWER, "Status")
+    any_alarm = await entity(binary_sensor.new_binary_sensor, st, CONF_ANY_ALARM, "Status")
+    alarms = await entity(text_sensor.new_text_sensor, st, CONF_ALARMS, "Status")
+
+    cg.add(var.set_scram_relay(await cg.get_variable(scram[CONF_RELAY])))
+    cg.add(var.set_scram_margin(await ref(scram, CONF_MARGIN, "Settings")))
+    if CONF_LOST_PROBE in scram:
+        cg.add(var.set_lost_probe(await ref(scram, CONF_LOST_PROBE, "Settings")))
+    if w := config.get(CONF_WATCHER):
+        fitted = await ref(w, CONF_FITTED, "Settings")
+        cg.add(var.set_watcher(fitted, await ref(w, CONF_OK, "Status"), await ref(w, CONF_TEST)))
+
+    tests = "Self-tests and logging"
+    self_test = await entity(text_sensor.new_text_sensor, st, CONF_SELF_TEST, tests)
+    if CONF_RUN_SELF_TEST in st:
+        await _new_button(var, st[CONF_RUN_SELF_TEST], ButtonKind.SELF_TEST, tests)
+    if CONF_TEST_TRIP in scram:
+        await _new_button(var, scram[CONF_TEST_TRIP], ButtonKind.SCRAM_TEST, tests)
     cg.add(
         var.set_status_sensors(
-            await _maybe(binary_sensor.new_binary_sensor, scram, CONF_TRIPPED),
-            await _maybe(binary_sensor.new_binary_sensor, scram, CONF_HEATER_POWER),
-            await _maybe(binary_sensor.new_binary_sensor, st, CONF_RELAY_FAULT),
-            await _maybe(binary_sensor.new_binary_sensor, st, CONF_CLOCK_BATTERY),
-            await _maybe(binary_sensor.new_binary_sensor, st, CONF_CLOCK_NOT_SET),
-            await _maybe(binary_sensor.new_binary_sensor, st, CONF_ANY_ALARM),
+            tripped,
+            heater_power,
+            await entity(binary_sensor.new_binary_sensor, st, CONF_RELAY_FAULT, tests),
+            await entity(binary_sensor.new_binary_sensor, st, CONF_CLOCK_BATTERY, tests),
+            await entity(binary_sensor.new_binary_sensor, st, CONF_CLOCK_NOT_SET, tests),
+            any_alarm,
         )
     )
-    cg.add(
-        var.set_status_texts(
-            await _maybe(text_sensor.new_text_sensor, st, CONF_SELF_TEST),
-            await _maybe(text_sensor.new_text_sensor, st, CONF_ALARMS),
-            await _maybe(text_sensor.new_text_sensor, scram, CONF_REASON),
-        )
-    )
-    if CONF_RUN_SELF_TEST in st:
-        await _new_button(var, st[CONF_RUN_SELF_TEST], ButtonKind.SELF_TEST)
+    cg.add(var.set_status_texts(self_test, alarms, reason))
 
 
 async def _add_buzzer(var, b):
-    cg.add(var.set_buzzer(await _var(b, CONF_RTTTL), await _var(b, CONF_MODE), await _var(b, CONF_VOLUME)))
     if CONF_SILENCE in b:
-        await _new_button(var, b[CONF_SILENCE], ButtonKind.SILENCE_BUZZER)
+        await _new_button(var, b[CONF_SILENCE], ButtonKind.SILENCE_BUZZER, "Status")
+    mode = await ref(b, CONF_MODE, "Settings")
+    volume = await ref(b, CONF_VOLUME, "Settings")
+    cg.add(var.set_buzzer(await ref(b, CONF_RTTTL), mode, volume))
     if CONF_TEST in b:
-        await _new_button(var, b[CONF_TEST], ButtonKind.TEST_BUZZER)
+        await _new_button(var, b[CONF_TEST], ButtonKind.TEST_BUZZER, "Settings")
 
 
 async def _add_zero_cross(var, config):
@@ -407,7 +415,8 @@ async def _add_zero_cross(var, config):
     cg.add_define("VIV_ZERO_CROSS")
     cg.add(var.set_zero_cross_pin(config[CONF_ZERO_CROSS_PIN]))
     if CONF_ZERO_CROSS_RATE in config:
-        cg.add(var.set_zero_cross_sensor(await sensor.new_sensor(config[CONF_ZERO_CROSS_RATE])))
+        rate = await entity(sensor.new_sensor, config, CONF_ZERO_CROSS_RATE, "Self-tests and logging")
+        cg.add(var.set_zero_cross_sensor(rate))
 
 
 async def to_code(config):
@@ -418,13 +427,13 @@ async def to_code(config):
         cg.add(var.set_clock(await cg.get_variable(config[CONF_TIME_ID])))
     if CONF_NETWORK_TIME_ID in config:
         cg.add(var.set_network_time(await cg.get_variable(config[CONF_NETWORK_TIME_ID])))
-    if CONF_AUTO_TUNE in config:
-        cg.add(var.set_auto_tune(await cg.get_variable(config[CONF_AUTO_TUNE])))
 
+    await _add_safety(var, config)
     await _add_zones(var, config[CONF_ZONES])
     await _add_heaters(var, config[CONF_HEATERS])
     await _add_aux(var, config[CONF_AUX])
-    await _add_safety(var, config)
+    if CONF_AUTO_TUNE in config:
+        cg.add(var.set_auto_tune(await ref(config, CONF_AUTO_TUNE, "Settings")))
     if CONF_BUZZER in config:
         await _add_buzzer(var, config[CONF_BUZZER])
     if CONF_ZERO_CROSS_PIN in config and CORE.is_esp32:

@@ -46,6 +46,8 @@ class WatchLogic {
   }
 
  protected:
+  void trip_(const std::string &why, std::string &first_cut);
+  std::string check_zones_(const std::vector<WatchedZone> &zones, std::string &first_cut);
   WatchTiming t_;
   bool tripped_{false};
   std::string reason_;

@@ -23,7 +23,7 @@ class FakePid : public PidPort {
   float kp() const override { return this->kp_; }
   float ki() const override { return this->ki_; }
   float target() const override { return this->target_; }
-  void set_gains(float kp, float ki, float) override {
+  void set_gains(float kp, float ki) override {
     this->kp_ = kp;
     this->ki_ = ki;
   }
@@ -103,7 +103,6 @@ class Vivarium : public ControllerIo {
       this->in.heaters[z].links = static_cast<uint8_t>(1U << z);  // heater z heats zone z
       this->in.heaters[z].kp = 0.07f;
       this->in.heaters[z].ki = 0.0001f;
-      this->in.heaters[z].kd = 0.0f;
     }
     this->in.time_valid = true;
     this->in.utc_day = 20000;
@@ -167,10 +166,9 @@ class Vivarium : public ControllerIo {
   bool sound_playing() const override { return this->playing; }
   void event(const std::string &text) override { this->events.push_back(text); }
   void scram_reason(const std::string &text) override { this->reason = text; }
-  void store_gains(int h, float kp, float ki, float kd) override {
+  void store_gains(int h, float kp, float ki) override {
     this->in.heaters[h].kp = kp;
     this->in.heaters[h].ki = ki;
-    this->in.heaters[h].kd = kd;
   }
   void save() override {
     this->stored = this->ctl->persistent();

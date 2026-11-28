@@ -5,11 +5,12 @@ from pathlib import Path
 
 import esphome.codegen as cg
 from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time
+from esphome.components.viv_core import entity, ref
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_NAME, CONF_TEMPERATURE, CONF_TIME_ID
 from esphome.core import CORE
 
-CODEOWNERS = ["@jack"]
+CODEOWNERS = ["@GarbledMess"]
 DEPENDENCIES = ["time"]
 AUTO_LOAD = ["viv_core", "sensor", "number", "text_sensor", "binary_sensor", "switch", "text", "json", "button"]
 
@@ -104,7 +105,7 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(VivSchedule),
         cv.Required(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
-        cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1, max=4)),
+        cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1, max=8)),
         cv.Optional(CONF_HEATERS, default=[]): cv.All(cv.ensure_list(HEATER_SCHEMA), cv.Length(max=8)),
         cv.Optional(CONF_RELAYS, default=[]): cv.All(cv.ensure_list(RELAY_SCHEMA), cv.Length(max=8)),
         cv.Optional(CONF_SD_CARD): SD_SCHEMA,
@@ -117,55 +118,46 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.polling_component_schema("60s"))
 
 
-async def _maybe(new, conf, key):
-    return await new(conf[key]) if key in conf else cg.nullptr
-
-
-async def _var(conf, key):
-    return await cg.get_variable(conf[key]) if key in conf else cg.nullptr
-
-
 async def _add_zones(var, zones):
     for i, zone in enumerate(zones):
-        txt = await _maybe(text_sensor.new_text_sensor, zone, CONF_SCHEDULE_TEXT)
+        txt = await entity(text_sensor.new_text_sensor, zone, CONF_SCHEDULE_TEXT, "Zone", i + 1)
         cg.add(
             var.add_zone(
                 zone[CONF_NAME],
                 await cg.get_variable(zone[CONF_TEMPERATURE]),
                 await cg.get_variable(zone[CONF_TARGET]),
-                await _var(zone, CONF_MIN),
-                await _var(zone, CONF_MAX),
+                await ref(zone, CONF_MIN),
+                await ref(zone, CONF_MAX),
                 txt,
             )
         )
         if CONF_DEFAULT_SCHEDULE in zone:
             cg.add(var.set_default_schedule(i, zone[CONF_DEFAULT_SCHEDULE]))
         if CONF_HUMIDITY in zone:
-            cg.add(var.set_zone_humidity(i, await cg.get_variable(zone[CONF_HUMIDITY])))
+            cg.add(var.set_zone_humidity(i, await ref(zone, CONF_HUMIDITY, "Zone", i + 1)))
 
 
 async def _add_jobs(var, config):
     for i, job in enumerate(config[CONF_JOBS]):
-        cg.add(
-            var.add_job(
-                await cg.get_variable(job[CONF_DEFINITION]),
-                await _var(job, CONF_ENABLED),
-                await _maybe(binary_sensor.new_binary_sensor, job, CONF_RUNNING),
-                await _maybe(text_sensor.new_text_sensor, job, CONF_STATUS),
-            )
-        )
+        # One line per job on the page: enabled, running, status, run now, then the definition.
+        enabled = await ref(job, CONF_ENABLED, "Jobs")
+        running = await entity(binary_sensor.new_binary_sensor, job, CONF_RUNNING, "Jobs")
+        status = await entity(text_sensor.new_text_sensor, job, CONF_STATUS, "Jobs")
         if CONF_RUN_NOW in job:
-            b = await button.new_button(job[CONF_RUN_NOW])
+            b = await entity(button.new_button, job, CONF_RUN_NOW, "Jobs")
             cg.add(b.set_parent(var, i))
+        definition = await ref(job, CONF_DEFINITION, "Jobs")
+        cg.add(var.add_job(definition, enabled, running, status))
     if config[CONF_JOBS] and config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
         cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")
 
 
 async def _add_sd_card(var, sd):
+    logging = "Self-tests and logging"
     if CONF_PRESENT in sd:
-        cg.add(var.set_sd_present_sensor(await binary_sensor.new_binary_sensor(sd[CONF_PRESENT])))
+        cg.add(var.set_sd_present_sensor(await entity(binary_sensor.new_binary_sensor, sd, CONF_PRESENT, logging)))
     if CONF_FREE_SPACE in sd:
-        cg.add(var.set_sd_free_sensor(await sensor.new_sensor(sd[CONF_FREE_SPACE])))
+        cg.add(var.set_sd_free_sensor(await entity(sensor.new_sensor, sd, CONF_FREE_SPACE, logging)))
     if not CORE.is_esp32:
         return
     # Imported here: the esp32 component only loads on ESP32 builds.
@@ -198,22 +190,17 @@ async def to_code(config):
         await _add_sd_card(var, sd)
     if config[CONF_WEB_UI] and "web_server_base" in CORE.loaded_integrations:
         cg.add_define("VIV_SCHEDULE_WEB")
-        _add_web_assets()
+        _add_web_assets(var)
 
 
 WEB_DIR = Path(__file__).parent / "web"
 CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 
 
-def _add_web_assets():
+def _add_web_assets(var):
     """Compresses web/ into flash: index.html at /schedule, everything else at /schedule/<name>."""
-    entries = []
-    for i, f in enumerate(sorted(p for p in WEB_DIR.iterdir() if p.suffix in CONTENT_TYPES)):
+    for f in sorted(p for p in WEB_DIR.iterdir() if p.suffix in CONTENT_TYPES):
         data = gzip.compress(f.read_bytes(), mtime=0)
-        name = f"VIV_WEB_ASSET_{i}"
-        cg.extern_progmem_array(name, cg.uint8, cg.ArrayInitializer(*data))
+        array = cg.shared_progmem_array("viv_web_asset", cg.uint8, cg.ArrayInitializer(*data))
         path = "/schedule" if f.name == "index.html" else f"/schedule/{f.name}"
-        entries.append(f'{{"{path}", "{CONTENT_TYPES[f.suffix]}", {name}, {len(data)}}}')
-    ns = "esphome::viv_schedule"
-    cg.add_global(cg.RawStatement(f"const {ns}::WebAsset {ns}::WEB_ASSETS[] = {{{', '.join(entries)}}};"))
-    cg.add_global(cg.RawStatement(f"const size_t {ns}::WEB_ASSET_COUNT = {len(entries)};"))
+        cg.add(var.add_web_asset(path, CONTENT_TYPES[f.suffix], array, len(data)))

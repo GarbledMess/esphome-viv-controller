@@ -2,6 +2,12 @@
 
 ## On-device UI (no Home Assistant or internet needed)
 
+Both pages are served from the controller itself, so they work with no internet. The `/schedule`
+page is dark by default; its **Light mode** button switches it (the choice is remembered in that
+browser). The `/` page is ESPHome's own: it follows the browser's or phone's dark setting, and its
+sun-and-moon button switches it until the page is reloaded. ESPHome doesn't offer a way to make it
+start dark.
+
 - `http://viv-controller.local/schedule`:
   - per-zone schedule editor
   - live 24 h preview of the target curve, with min/max lines and a "now" marker
@@ -10,7 +16,9 @@
   - "Copy to all zones" button
   - long-term graphs and search from the SD card (below)
   - the jobs list and job editor (see [jobs.md](jobs.md))
-- `http://viv-controller.local/`: every other control and setting (modes, links, limits, manual outputs, PID tuning, aux relays, SCRAM reset).
+- `http://viv-controller.local/`: every other control and setting, in sections: **Status** (SCRAM, alarms, reset, silence), one section per **zone** and per **heater**, **Aux relays**, **Jobs**, **Settings**, and **Self-tests and logging**.
+
+On `/schedule`, a dotted underline means there's an explanation: hover over it, or tap or tab to it.
 
 **Login:** every page and API on the device (`/`, `/schedule`, `/api/*`, `/logs`) asks for the username and password set as `web_username` / `web_password` in your secrets (the ESPHome instance's, or `packages/standalone/secrets.yaml`). It uses digest authentication, so the password is never sent over the network in plain form. Home Assistant uses its own encrypted API key and isn't affected. The fallback Wi-Fi access point has its own password.
 

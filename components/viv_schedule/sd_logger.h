@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <string>
 
 #include "freertos/FreeRTOS.h"
@@ -40,8 +41,11 @@ static constexpr size_t SD_PAYLOAD_MAX = 192;
 static constexpr int BATCH_RECORDS = 5;  // write to the card every 5 minutes
 static constexpr uint32_t UNDATED = 0xFFFFFFFFu;
 
+static constexpr uint8_t KIND_RECORD = 0;
+static constexpr uint8_t KIND_EVENT = 1;
+
 struct SdMessage {
-  uint8_t kind;   // 0 = data record, 1 = event text
+  uint8_t kind;   // KIND_RECORD or KIND_EVENT
   uint8_t len;    // payload length
   uint16_t slot;  // data: minute of the UTC day, or rlog::NO_SLOT (undated)
   uint32_t day;   // data: UTC day number, or UNDATED
@@ -81,6 +85,13 @@ class SdLogger {
   enum Flush { FLUSH_OK, FLUSH_BUSY, FLUSH_FAIL };
   static void task_trampoline_(void *arg);
   void task_();
+  void wait_for_card_();
+  void fail_(const char *why);
+  const char *add_record_(const SdMessage &m);
+  void check_card_();
+  bool append_undated_();
+  FILE *open_day_file_(const std::string &path);
+  bool write_day_();
   bool try_mount_();
   void unmount_();
   Flush flush_batch_();
@@ -99,6 +110,11 @@ class SdLogger {
   uint16_t batch_slots_[BATCH_RECORDS];
   int batch_n_{0};
   uint32_t batch_day_{UNDATED};
+
+  // When the task next tries a mount, checks the card, and reads its free space (task-owned)
+  TickType_t next_mount_try_{0};
+  TickType_t next_check_{0};
+  TickType_t next_space_{0};
 
   std::atomic<bool> mounted_{false};
   std::atomic<float> free_mb_{NAN};

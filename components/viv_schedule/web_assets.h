@@ -1,10 +1,9 @@
 #pragma once
-// The /schedule page's files (web/*.html, *.css, *.js), gzip-compressed into flash at build time
-// by __init__.py. Defined in the generated main.cpp.
+// One of the /schedule page's files (web/*.html, *.css, *.js), gzip-compressed into flash at build
+// time by __init__.py and registered with VivSchedule::add_web_asset().
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 namespace esphome {
 namespace viv_schedule {
@@ -15,17 +14,6 @@ struct WebAsset {
   const uint8_t *data;  ///< gzip-compressed
   size_t size;
 };
-
-extern const WebAsset WEB_ASSETS[];
-extern const size_t WEB_ASSET_COUNT;
-
-/// The asset served at `path`, or nullptr.
-inline const WebAsset *find_web_asset(const char *path, size_t len) {
-  for (size_t i = 0; i < WEB_ASSET_COUNT; i++)
-    if (strlen(WEB_ASSETS[i].path) == len && memcmp(WEB_ASSETS[i].path, path, len) == 0)
-      return &WEB_ASSETS[i];
-  return nullptr;
-}
 
 }  // namespace viv_schedule
 }  // namespace esphome

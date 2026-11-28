@@ -76,7 +76,7 @@ class PidAdapter : public PidPort {
   float kp() const override { return this->pid_->get_kp(); }
   float ki() const override { return this->pid_->get_ki(); }
   float target() const override { return this->pid_->target_temperature; }
-  void set_gains(float kp, float ki, float kd) override;
+  void set_gains(float kp, float ki) override;
   void set_target(float target) override;
   void reset_integral() override { this->pid_->reset_integral_term(); }
   void set_integral(float value) override { this->pid_->set_starting_integral_term(value); }
@@ -108,7 +108,6 @@ struct HeaterEntities {
   number::Number *manual{nullptr};
   number::Number *kp{nullptr};
   number::Number *ki{nullptr};
-  number::Number *kd{nullptr};
   std::vector<switch_::Switch *> links;
   sensor::Sensor *regulated{nullptr};
   sensor::Sensor *output{nullptr};
@@ -193,7 +192,7 @@ class VivControl : public Component,
   bool sound_playing() const override;
   void event(const std::string &text) override;
   void scram_reason(const std::string &text) override;
-  void store_gains(int heater, float kp, float ki, float kd) override;
+  void store_gains(int heater, float kp, float ki) override;
   void save() override;
   PidPort &pid(int heater) override { return *this->pids_[heater]; }
 

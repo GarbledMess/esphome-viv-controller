@@ -189,7 +189,7 @@ def make_handler(device: Device):
                 "/api/state": lambda: device.state,
                 "/api/history": history,
                 "/api/logs": log_files,
-                "/api/jobs": lambda: {"jobs": device.jobs},
+                "/api/jobs": lambda: {"jobs": device.jobs, "limits": {"zones": 3, "heaters": 4, "aux": 4}},
                 "/api/logdata": lambda: log_data(q),
                 "/api/logsummary": lambda: log_summary(q),
             }.get(url.path)

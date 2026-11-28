@@ -16,6 +16,7 @@ static constexpr uint32_t INPUT_PERIOD_MS = 100;
 static constexpr uint32_t PUBLISH_PERIOD_MS = 1000;
 static constexpr uint32_t SLOW_PUBLISH_PERIOD_MS = 10000;
 static constexpr uint32_t ZERO_CROSS_PUBLISH_MS = 30000;
+static constexpr float DEFAULT_SCRAM_MARGIN = 10.0f;  // before the number entity has a value
 
 namespace {
 
@@ -30,6 +31,19 @@ E selected(select::Select *s, E fallback) {
 float state_or_nan(number::Number *n) { return n != nullptr ? n->state : NAN; }
 
 bool starts_with(const std::string &s, const char *prefix) { return s.rfind(prefix, 0) == 0; }
+
+HeaterInput read_heater(const HeaterEntities &e) {
+  HeaterInput hi;
+  hi.mode = selected(e.mode, HeaterMode::OFF);
+  hi.regulate = selected(e.regulate, Aggregate::HOTTEST);
+  for (size_t z = 0; z < e.links.size(); z++)
+    if (e.links[z]->state)
+      hi.links |= static_cast<uint8_t>(1U << z);
+  hi.manual = e.manual != nullptr && !std::isnan(e.manual->state) ? e.manual->state / 100.0f : 0.0f;
+  hi.kp = state_or_nan(e.kp);
+  hi.ki = state_or_nan(e.ki);
+  return hi;
+}
 
 }  // namespace
 
@@ -46,10 +60,10 @@ void VivButton::press_action() {
     this->parent_->press(this->kind_, this->index_);
 }
 
-void PidAdapter::set_gains(float kp, float ki, float kd) {
+void PidAdapter::set_gains(float kp, float ki) {
   this->pid_->set_kp(kp);
   this->pid_->set_ki(ki);
-  this->pid_->set_kd(kd);
+  this->pid_->set_kd(0.0f);
 }
 
 void PidAdapter::set_target(float target) {
@@ -90,6 +104,11 @@ void VivControl::setup() {
     this->buzzer_volume_->add_on_state_callback([this](float v) { this->rtttl_->set_gain(v / 100.0f); });
     if (this->buzzer_volume_->has_state())
       this->rtttl_->set_gain(this->buzzer_volume_->state / 100.0f);
+  }
+  if (this->sched_ != nullptr) {
+    // What job text may refer to: z1..zN, h1..hN, aux1..auxN.
+    this->sched_->set_job_limits(static_cast<int>(this->zones_.size()), static_cast<int>(this->heaters_.size()),
+                                 static_cast<int>(this->aux_.size()));
   }
   if (this->sched_ != nullptr)
     this->sched_->set_sound_handler(
@@ -134,27 +153,17 @@ void VivControl::read_inputs_(uint32_t now) {
     zi.scheduled = this->sched_ != nullptr ? this->sched_->current_target(static_cast<int>(z)) : NAN;
   }
   in.heaters.resize(this->heaters_.size());
-  for (size_t h = 0; h < this->heaters_.size(); h++) {
-    const HeaterEntities &e = this->heaters_[h];
-    HeaterInput &hi = in.heaters[h];
-    hi.mode = selected(e.mode, HeaterMode::OFF);
-    hi.regulate = selected(e.regulate, Aggregate::HOTTEST);
-    hi.links = 0;
-    for (size_t z = 0; z < e.links.size(); z++)
-      if (e.links[z]->state)
-        hi.links |= static_cast<uint8_t>(1U << z);
-    hi.manual = e.manual != nullptr && !std::isnan(e.manual->state) ? e.manual->state / 100.0f : 0.0f;
-    hi.kp = state_or_nan(e.kp);
-    hi.ki = state_or_nan(e.ki);
-    hi.kd = state_or_nan(e.kd);
-  }
+  for (size_t h = 0; h < this->heaters_.size(); h++)
+    in.heaters[h] = read_heater(this->heaters_[h]);
   in.aux_modes.resize(this->aux_.size());
   in.aux_job_demand.resize(this->aux_.size());
   for (size_t a = 0; a < this->aux_.size(); a++) {
     in.aux_modes[a] = selected(this->aux_[a].mode, AuxMode::JOBS);
     in.aux_job_demand[a] = this->sched_ != nullptr && this->sched_->job_aux_demand(static_cast<int>(a));
   }
-  in.scram_margin = this->scram_margin_ != nullptr ? this->scram_margin_->state : 10.0f;
+  in.scram_margin = this->scram_margin_ != nullptr && !std::isnan(this->scram_margin_->state)
+                        ? this->scram_margin_->state
+                        : DEFAULT_SCRAM_MARGIN;
   in.lost_probe = selected(this->lost_probe_, LostProbeAction::SCRAM);
   in.auto_tune = this->auto_tune_ == nullptr || this->auto_tune_->state;
   if (this->sched_ != nullptr) {
@@ -363,19 +372,21 @@ void VivControl::scram_reason(const std::string &text) {
     this->ts_scram_reason_->publish_state(text);
 }
 
-void VivControl::store_gains(int heater, float kp, float ki, float kd) {
+void VivControl::store_gains(int heater, float kp, float ki) {
   const HeaterEntities &e = this->heaters_[heater];
   if (e.kp != nullptr)
     e.kp->make_call().set_value(kp).perform();
   if (e.ki != nullptr)
     e.ki->make_call().set_value(ki).perform();
-  if (e.kd != nullptr)
-    e.kd->make_call().set_value(kd).perform();
 }
 
 void VivControl::save() {
   Persistent p = this->ctl_->persistent();
   this->pref_.save(&p);
+  // Written to flash now rather than at the next flash_write_interval (60 s by default): a SCRAM
+  // latch must survive a power cut straight after the trip. Saves are rare (trip, reset, a
+  // finished self-tune, the clock's first sync), so this costs no flash wear to speak of.
+  global_preferences->sync();
 }
 
 }  // namespace viv_control

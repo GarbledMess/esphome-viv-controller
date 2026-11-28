@@ -56,11 +56,8 @@ export function hourTicks(x0, x1) {
   return ticks;
 }
 
-/**
- * Draws a chart. o: { xmin, xmax, ymin, ymax, ystep?, unit?, xticks: [[x, label]],
- * hlines?: [{ y, c }], series: [{ pts: [[x, y]], c, w?, dash? }], vline? }
- */
-export function drawChart(canvas, o) {
+/** Canvas helpers for one chart: its scales and a line. */
+function frame(canvas, o) {
   const dpr = window.devicePixelRatio || 1;
   const W = canvas.clientWidth;
   const H = canvas.clientHeight;
@@ -72,64 +69,82 @@ export function drawChart(canvas, o) {
   const { left, right, top, bottom } = MARGIN;
   const w = W - left - right;
   const h = H - top - bottom;
-  let lo = o.ymin;
-  let hi = o.ymax;
-  if (!(hi > lo)) [lo, hi] = [0, 1];
-  const X = (x) => left + ((x - o.xmin) / (o.xmax - o.xmin)) * w;
-  const Y = (y) => top + (1 - (y - lo) / (hi - lo)) * h;
-  const line = (x0, y0, x1, y1) => {
-    g.beginPath();
-    g.moveTo(x0, y0);
-    g.lineTo(x1, y1);
-    g.stroke();
+  const valid = Number.isFinite(o.ymin) && Number.isFinite(o.ymax) && o.ymax > o.ymin;
+  const lo = valid ? o.ymin : 0;
+  const hi = valid ? o.ymax : 1;
+  return {
+    g, W, H, left, top, w, h, lo, hi,
+    X: (x) => left + ((x - o.xmin) / (o.xmax - o.xmin)) * w,
+    Y: (y) => top + (1 - (y - lo) / (hi - lo)) * h,
+    line(x0, y0, x1, y1) {
+      g.beginPath();
+      g.moveTo(x0, y0);
+      g.lineTo(x1, y1);
+      g.stroke();
+    },
   };
+}
 
+function drawAxes(f, o) {
+  const { g, X, Y, left, top, w, h, W, H, lo, hi } = f;
   g.font = '11px system-ui';
   g.fillStyle = cssVar('--mute');
   g.strokeStyle = cssVar('--line');
   g.lineWidth = 1;
   const step = o.ystep || niceStep(hi - lo);
   for (let y = Math.ceil(lo / step) * step; y <= hi + 1e-9; y += step) {
-    line(left, Y(y), left + w, Y(y));
+    f.line(left, Y(y), left + w, Y(y));
     g.fillText(`${Math.round(y * 10) / 10}${o.unit || ''}`, 4, Y(y) + 4);
   }
   for (const [x, label] of o.xticks) {
     const tw = g.measureText(label).width;
     g.fillText(label, Math.min(Math.max(X(x) - tw / 2, left - 8), W - tw - 2), H - 6);
-    line(X(x), top + h, X(x), top + h + 4);
+    f.line(X(x), top + h, X(x), top + h + 4);
   }
-  for (const hl of o.hlines || []) {
-    if (hl.y === null || hl.y === undefined) continue;
-    g.strokeStyle = hl.c;
-    g.setLineDash([5, 4]);
-    line(left, Y(hl.y), left + w, Y(hl.y));
-    g.setLineDash([]);
-  }
-  for (const s of o.series) {
-    g.strokeStyle = s.c;
-    g.lineWidth = s.w || 2;
-    g.setLineDash(s.dash || []);
-    g.beginPath();
-    let drawing = false;
-    for (const [x, y] of s.pts) {
-      if (y === null || y === undefined || Number.isNaN(y)) {
-        drawing = false;
-        continue;
-      }
+}
+
+const missing = (y) => y === null || y === undefined || Number.isNaN(y);
+
+function drawSeries(f, s) {
+  const { g, X, Y } = f;
+  g.strokeStyle = s.c;
+  g.lineWidth = s.w || 2;
+  g.setLineDash(s.dash || []);
+  g.beginPath();
+  let drawing = false;
+  for (const [x, y] of s.pts) {
+    if (missing(y)) {
+      drawing = false;
+    } else {
       if (drawing) g.lineTo(X(x), Y(y));
       else g.moveTo(X(x), Y(y));
       drawing = true;
     }
-    g.stroke();
-    g.setLineDash([]);
   }
-  if (o.vline !== null && o.vline !== undefined) {
-    g.strokeStyle = cssVar('--ink');
-    g.lineWidth = 1;
-    g.setLineDash([2, 3]);
-    line(X(o.vline), top, X(o.vline), top + h);
-    g.setLineDash([]);
+  g.stroke();
+  g.setLineDash([]);
+}
+
+function drawDashed(f, colour, dash, x0, y0, x1, y1) {
+  f.g.strokeStyle = colour;
+  f.g.lineWidth = 1;
+  f.g.setLineDash(dash);
+  f.line(x0, y0, x1, y1);
+  f.g.setLineDash([]);
+}
+
+/**
+ * Draws a chart. o: { xmin, xmax, ymin, ymax, ystep?, unit?, xticks: [[x, label]],
+ * hlines?: [{ y, c }], series: [{ pts: [[x, y]], c, w?, dash? }], vline? }
+ */
+export function drawChart(canvas, o) {
+  const f = frame(canvas, o);
+  drawAxes(f, o);
+  for (const hl of o.hlines || []) {
+    if (!missing(hl.y)) drawDashed(f, hl.c, [5, 4], f.left, f.Y(hl.y), f.left + f.w, f.Y(hl.y));
   }
+  for (const s of o.series) drawSeries(f, s);
+  if (!missing(o.vline)) drawDashed(f, cssVar('--ink'), [2, 3], f.X(o.vline), f.top, f.X(o.vline), f.top + f.h);
 }
 
 /** An empty chart (while loading, or with nothing to show). */

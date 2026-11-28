@@ -14,6 +14,13 @@ namespace esphome {
 namespace viv_schedule {
 
 static const char *const TAG = "viv_schedule.sd";
+static constexpr uint32_t MOUNT_RETRY_MS = 15000;   // try to mount a card this often while there's none
+static constexpr uint32_t CHECK_EVERY_MS = 30000;   // check a mounted card answers this often
+static constexpr uint32_t SPACE_EVERY_MS = 300000;  // free space read this often
+static constexpr uint32_t QUEUE_WAIT_MS = 1000;
+static constexpr uint32_t IDLE_DELAY_MS = 500;
+static constexpr float MIN_FREE_MB = 0.25f;  // a new day file needs ~47 kB; stop short of a full card
+static constexpr int MAX_RENAMES = 10;       // old-layout copies kept per day
 
 void SdLogger::start() {
   this->queue_ = xQueueCreate(12, sizeof(SdMessage));
@@ -34,7 +41,7 @@ bool SdLogger::enqueue_record(uint32_t day, uint16_t slot, const uint8_t *rec) {
   if (this->queue_ == nullptr || !this->mounted_.load())
     return false;  // no card: nothing to do, not counted as a drop
   SdMessage m;
-  m.kind = 0;
+  m.kind = KIND_RECORD;
   m.len = (uint8_t) this->layout_.record_size;
   m.slot = slot;
   m.day = day;
@@ -51,7 +58,7 @@ bool SdLogger::enqueue_event(const char *file, const std::string &line) {
   if (this->queue_ == nullptr || !this->mounted_.load())
     return false;
   SdMessage m;
-  m.kind = 1;
+  m.kind = KIND_EVENT;
   const size_t n = std::min(line.size(), SD_PAYLOAD_MAX);
   m.len = (uint8_t) n;
   m.slot = rlog::NO_SLOT;
@@ -68,87 +75,95 @@ bool SdLogger::enqueue_event(const char *file, const std::string &line) {
 void SdLogger::task_trampoline_(void *arg) { static_cast<SdLogger *>(arg)->task_(); }
 
 void SdLogger::task_() {
-  TickType_t next_mount_try = 0;
-  TickType_t next_check = 0;
-  TickType_t next_space = 0;
   SdMessage m;
-  auto fail = [&](const char *why) {
-    ESP_LOGW(TAG, "%s: card removed or faulty, unmounting", why);
-    this->unmount_();
-    next_mount_try = xTaskGetTickCount() + pdMS_TO_TICKS(15000);
-  };
-
   while (true) {
-    const TickType_t now = xTaskGetTickCount();
-
     if (!this->mounted_.load()) {
-      while (xQueueReceive(this->queue_, &m, 0) == pdTRUE) {
-      }
-      this->batch_n_ = 0;
-      if (now >= next_mount_try) {
-        if (this->try_mount_()) {
-          next_check = now + pdMS_TO_TICKS(30000);
-          next_space = now;
-        } else {
-          next_mount_try = now + pdMS_TO_TICKS(15000);
-        }
-      }
-      vTaskDelay(pdMS_TO_TICKS(500));
+      this->wait_for_card_();
       continue;
     }
-
-    if (xQueueReceive(this->queue_, &m, pdMS_TO_TICKS(1000)) == pdTRUE) {
-      if (m.kind == 1) {
-        if (this->write_event_(m) == FLUSH_FAIL) {
-          fail("Event write failed");
-          continue;
-        }
-      } else {
-        // New day or full batch: write the batch out first.
-        if (this->batch_n_ > 0 && (m.day != this->batch_day_ || this->batch_n_ >= BATCH_RECORDS)) {
-          const Flush r = this->flush_batch_();
-          if (r == FLUSH_FAIL) {
-            fail("Data write failed");
-            continue;
-          }
-          if (r == FLUSH_BUSY && this->batch_n_ >= BATCH_RECORDS) {
-            this->dropped_++;  // card held by a download for minutes: lose this record
-            continue;
-          }
-          if (r == FLUSH_BUSY && m.day != this->batch_day_) {
-            this->dropped_ += this->batch_n_;  // can't mix days in one batch; give up the old one
-            this->batch_n_ = 0;
-          }
-        }
-        if (this->batch_n_ == 0)
-          this->batch_day_ = m.day;
-        memcpy(this->batch_ + (size_t) this->batch_n_ * this->layout_.record_size, m.payload,
-               this->layout_.record_size);
-        this->batch_slots_[this->batch_n_++] = m.slot;
-        if (this->batch_n_ >= BATCH_RECORDS && this->flush_batch_() == FLUSH_FAIL) {
-          fail("Data write failed");
-          continue;
-        }
-      }
-    }
-
-    const TickType_t t = xTaskGetTickCount();
-    if (t >= next_check) {
-      next_check = t + pdMS_TO_TICKS(30000);
-      bool ok = false;
-      if (this->lock()) {
-        ok = this->card_ != nullptr && sdmmc_get_status(this->card_) == ESP_OK;
-        this->unlock();
-      }
-      if (!ok) {
-        fail("Card not responding");
+    if (xQueueReceive(this->queue_, &m, pdMS_TO_TICKS(QUEUE_WAIT_MS)) == pdTRUE) {
+      const char *failed = nullptr;
+      if (m.kind == KIND_EVENT)
+        failed = this->write_event_(m) == FLUSH_FAIL ? "Event write failed" : nullptr;
+      else
+        failed = this->add_record_(m);
+      if (failed != nullptr) {
+        this->fail_(failed);
         continue;
       }
     }
-    if (t >= next_space) {
-      next_space = t + pdMS_TO_TICKS(300000);
-      this->refresh_space_();
+    this->check_card_();
+  }
+}
+
+/// No card: drop what's queued and try to mount now and then.
+void SdLogger::wait_for_card_() {
+  SdMessage m;
+  while (xQueueReceive(this->queue_, &m, 0) == pdTRUE) {
+  }
+  this->batch_n_ = 0;
+  const TickType_t now = xTaskGetTickCount();
+  if (now >= this->next_mount_try_) {
+    if (this->try_mount_()) {
+      this->next_check_ = now + pdMS_TO_TICKS(CHECK_EVERY_MS);
+      this->next_space_ = now;
+    } else {
+      this->next_mount_try_ = now + pdMS_TO_TICKS(MOUNT_RETRY_MS);
     }
+  }
+  vTaskDelay(pdMS_TO_TICKS(IDLE_DELAY_MS));
+}
+
+void SdLogger::fail_(const char *why) {
+  ESP_LOGW(TAG, "%s: card removed or faulty, unmounting", why);
+  this->unmount_();
+  this->next_mount_try_ = xTaskGetTickCount() + pdMS_TO_TICKS(MOUNT_RETRY_MS);
+}
+
+/// Adds a minute record to the batch, writing the batch first on a new day or when it's full.
+/// Returns why the card failed, or nullptr.
+const char *SdLogger::add_record_(const SdMessage &m) {
+  if (this->batch_n_ > 0 && (m.day != this->batch_day_ || this->batch_n_ >= BATCH_RECORDS)) {
+    const Flush r = this->flush_batch_();
+    if (r == FLUSH_FAIL)
+      return "Data write failed";
+    if (r == FLUSH_BUSY && this->batch_n_ >= BATCH_RECORDS) {
+      this->dropped_++;  // card held by a download for minutes: lose this record
+      return nullptr;
+    }
+    if (r == FLUSH_BUSY && m.day != this->batch_day_) {
+      this->dropped_ += this->batch_n_;  // can't mix days in one batch; give up the old one
+      this->batch_n_ = 0;
+    }
+  }
+  if (this->batch_n_ == 0)
+    this->batch_day_ = m.day;
+  memcpy(this->batch_ + static_cast<size_t>(this->batch_n_) * this->layout_.record_size, m.payload,
+         this->layout_.record_size);
+  this->batch_slots_[this->batch_n_++] = m.slot;
+  if (this->batch_n_ >= BATCH_RECORDS && this->flush_batch_() == FLUSH_FAIL)
+    return "Data write failed";
+  return nullptr;
+}
+
+/// Now and then: is the card still answering, and how much room is left?
+void SdLogger::check_card_() {
+  const TickType_t t = xTaskGetTickCount();
+  if (t >= this->next_check_) {
+    this->next_check_ = t + pdMS_TO_TICKS(CHECK_EVERY_MS);
+    bool ok = false;
+    if (this->lock()) {
+      ok = this->card_ != nullptr && sdmmc_get_status(this->card_) == ESP_OK;
+      this->unlock();
+    }
+    if (!ok) {
+      this->fail_("Card not responding");
+      return;
+    }
+  }
+  if (t >= this->next_space_) {
+    this->next_space_ = t + pdMS_TO_TICKS(SPACE_EVERY_MS);
+    this->refresh_space_();
   }
 }
 
@@ -192,8 +207,9 @@ bool SdLogger::try_mount_() {
     return false;
   }
   this->card_ = card;
-  if (mkdir(SD_LOG_DIR, 0775) != 0 && errno != EEXIST)
+  if (mkdir(SD_LOG_DIR, 0775) != 0 && errno != EEXIST) {
     ESP_LOGW(TAG, "Could not create %s", SD_LOG_DIR);
+  }
   this->unlock();
 
   this->mounted_ = true;
@@ -215,71 +231,75 @@ void SdLogger::unmount_() {
   this->total_mb_ = NAN;
 }
 
+/// Appends the batch to undated.rlg (the clock isn't set). Card lock held.
+bool SdLogger::append_undated_() {
+  char path[48];
+  snprintf(path, sizeof(path), "%s/undated.rlg", SD_LOG_DIR);
+  FILE *f = fopen(path, "ab");
+  if (f == nullptr)
+    return false;
+  bool ok = true;
+  if (ftell(f) == 0) {
+    const auto h = rlog::build_header(this->layout_, false, 0);
+    ok = fwrite(h.data(), 1, h.size(), f) == h.size();
+  }
+  const size_t len = static_cast<size_t>(this->batch_n_) * this->layout_.record_size;
+  ok = ok && fwrite(this->batch_, 1, len, f) == len;
+  return (fclose(f) == 0) && ok;
+}
+
+/// Opens today's file for writing slots: the existing one if its layout matches (else it's kept
+/// under another name), or a new full-size one. nullptr if it can't. Card lock held.
+FILE *SdLogger::open_day_file_(const std::string &path) {
+  FILE *f = fopen(path.c_str(), "r+b");
+  if (f != nullptr) {
+    rlog::Info info;
+    if (rlog::read_info(f, info, false) && rlog::matches(info, this->layout_))
+      return f;
+    fclose(f);
+    // Configuration changed today: keep the old file under a new name.
+    for (int i = 1; i < MAX_RENAMES; i++) {
+      const std::string alt = path.substr(0, path.size() - 4) + "-" + std::to_string(i) + ".rlg";
+      struct stat st{};
+      if (stat(alt.c_str(), &st) != 0) {
+        rename(path.c_str(), alt.c_str());
+        ESP_LOGW(TAG, "Log layout changed; kept the old file as %s", alt.c_str());
+        break;
+      }
+    }
+  }
+  // New day: create the full-size file once (47 kB for the default setup).
+  f = fopen(path.c_str(), "w+b");
+  if (f != nullptr && !rlog::create_slotted(f, this->layout_, this->batch_day_)) {
+    fclose(f);
+    f = nullptr;
+  }
+  return f;
+}
+
+/// Writes the batch into today's file. Card lock held.
+bool SdLogger::write_day_() {
+  const std::string path = std::string(SD_LOG_DIR) + "/" + rlog::day_file(this->batch_day_);
+  struct stat st{};
+  const float free_mb = this->free_mb_.load();
+  if (stat(path.c_str(), &st) != 0 && !std::isnan(free_mb) && free_mb < MIN_FREE_MB) {
+    ESP_LOGW(TAG, "SD card full: data not logged");
+    this->dropped_ += this->batch_n_;
+    return true;  // nothing wrong with the card itself
+  }
+  FILE *f = this->open_day_file_(path);
+  if (f == nullptr)
+    return false;
+  const bool ok = rlog::write_slots(f, this->layout_, this->batch_slots_, this->batch_, this->batch_n_);
+  return (fclose(f) == 0) && ok;
+}
+
 SdLogger::Flush SdLogger::flush_batch_() {
   if (this->batch_n_ == 0)
     return FLUSH_OK;
   if (!this->lock())
     return FLUSH_BUSY;  // a download holds the card; keep the batch and retry later
-  const auto &l = this->layout_;
-  bool ok = false;
-
-  if (this->batch_day_ == UNDATED) {
-    // Append-only file while the clock is not set.
-    char path[48];
-    snprintf(path, sizeof(path), "%s/undated.rlg", SD_LOG_DIR);
-    FILE *f = fopen(path, "ab");
-    if (f != nullptr) {
-      ok = true;
-      if (ftell(f) == 0) {
-        const auto h = rlog::build_header(l, false, 0);
-        ok = fwrite(h.data(), 1, h.size(), f) == h.size();
-      }
-      const size_t len = (size_t) this->batch_n_ * l.record_size;
-      ok = ok && fwrite(this->batch_, 1, len, f) == len;
-      ok = (fclose(f) == 0) && ok;
-    }
-  } else {
-    const std::string name = rlog::day_file(this->batch_day_);
-    const std::string path = std::string(SD_LOG_DIR) + "/" + name;
-    FILE *f = fopen(path.c_str(), "r+b");
-    if (f != nullptr) {
-      rlog::Info info;
-      if (!rlog::read_info(f, info, false) || !rlog::matches(info, l)) {
-        // Configuration changed today: keep the old file under a new name.
-        fclose(f);
-        f = nullptr;
-        for (int i = 1; i < 10; i++) {
-          const std::string alt = path.substr(0, path.size() - 4) + "-" + std::to_string(i) + ".rlg";
-          struct stat st{};
-          if (stat(alt.c_str(), &st) != 0) {
-            rename(path.c_str(), alt.c_str());
-            ESP_LOGW(TAG, "Log layout changed; kept old %s as %s", name.c_str(), alt.c_str());
-            break;
-          }
-        }
-      }
-    }
-    if (f == nullptr) {
-      // New day: create the full-size file once (47 kB for the default setup).
-      const float free_mb = this->free_mb_.load();
-      if (!std::isnan(free_mb) && free_mb < 0.25f) {
-        this->unlock();
-        ESP_LOGW(TAG, "SD card full: data not logged");
-        this->dropped_ += this->batch_n_;
-        this->batch_n_ = 0;
-        return FLUSH_OK;
-      }
-      f = fopen(path.c_str(), "w+b");
-      if (f != nullptr && !rlog::create_slotted(f, l, this->batch_day_)) {
-        fclose(f);
-        f = nullptr;
-      }
-    }
-    if (f != nullptr) {
-      ok = rlog::write_slots(f, l, this->batch_slots_, this->batch_, this->batch_n_);
-      ok = (fclose(f) == 0) && ok;
-    }
-  }
+  const bool ok = this->batch_day_ == UNDATED ? this->append_undated_() : this->write_day_();
   this->unlock();
   this->batch_n_ = 0;
   return ok ? FLUSH_OK : FLUSH_FAIL;

@@ -12,7 +12,8 @@ const MERGE_GAP = 180;     // seconds between hits that still count as one span
 let valueNames = null;  // the logged values, for the search box
 let shownKey = '';
 
-const legend = (pairs) => fill($('#longleg'), pairs.map(([v, label]) => legendItem(cssVar(v), label)));
+/** pairs: [colour name from style.css (warn, mute, cool, ink), label] */
+const legend = (pairs) => fill($('#longleg'), pairs.map(([colour, label]) => legendItem(colour, label)));
 
 function setValueNames(names, count) {
   if (!names || valueNames) return;
@@ -54,7 +55,7 @@ async function detailedRange(days, temperature, target) {
       { pts: gaps(targ, limit), c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
       { pts: gaps(temp, limit), c: cssVar('--warn'), w: 1.6 },
     ],
-    legend: [['--warn', 'Temperature'], ['--mute', 'Target']],
+    legend: [['warn', 'Temperature'], ['mute', 'Target']],
     x0: temp[0][0],
     x1: temp[temp.length - 1][0],
     message: `${temp.length} points, every ${reply.step} min`,
@@ -88,7 +89,7 @@ async function dailyRange(days, temperature, target) {
       { pts: gaps(highs, DAILY_GAP), c: cssVar('--warn'), w: 1.8 },
       { pts: gaps(lows, DAILY_GAP), c: cssVar('--cool'), w: 1.8 },
     ],
-    legend: [['--warn', 'Daily max'], ['--cool', 'Daily min'], ['--mute', 'Highest target']],
+    legend: [['warn', 'Daily max'], ['cool', 'Daily min'], ['mute', 'Highest target']],
     x0: highs[0][0] - HALF_DAY,
     x1: highs[highs.length - 1][0] + HALF_DAY,
     message: `${highs.length} days`,
@@ -175,7 +176,7 @@ async function showDay(day, name, above, threshold) {
     hlines: [{ y: threshold, c: cssVar('--ink') }],
     series: [{ pts: gaps(points, MERGE_GAP), c: cssVar('--warn'), w: 1.6 }],
   });
-  legend([['--warn', `${name}, ${dayLabel(ymd(day))}`], ['--ink', 'Threshold']]);
+  legend([['warn', `${name}, ${dayLabel(ymd(day))}`], ['ink', 'Threshold']]);
   $('#longmsg').textContent = `Minute-by-minute view of ${dayLabel(ymd(day))} ·`;
   show($('#lback'), true);
   app.dayView = true;
@@ -185,10 +186,39 @@ async function showDay(day, name, above, threshold) {
     .join(', ');
 }
 
+/** Days of the summary whose max (above) or min (below) passes the threshold: [[date, extreme]]. */
+function matchingDays(reply, name, above, threshold) {
+  let names = [];
+  const hits = [];
+  for (const day of reply.days) {
+    if (day.names) ({ names } = day);
+    const i = names.indexOf(name);
+    if (i < 0) continue;
+    const extreme = above ? day.max[i] : day.min[i];
+    if (extreme !== null && (above ? extreme > threshold : extreme < threshold)) hits.push([day.date, extreme]);
+  }
+  return hits;
+}
+
+function dayLink([date, extreme], i, name, above, threshold) {
+  return [
+    i ? ', ' : '',
+    h('a', {
+      href: '#',
+      onclick: (ev) => {
+        ev.preventDefault();
+        showDay(date, name, above, threshold);
+      },
+    }, `${dayLabel(ymd(date))} ${date.slice(0, 4)}`),
+    ' ',
+    h('span', { class: 'st' }, `(${above ? 'max' : 'min'} ${extreme.toFixed(1)})`),
+  ];
+}
+
 async function search() {
   const name = $('#qn').value;
   const above = $('#qop').value === '>';
-  const threshold = parseFloat($('#qv').value);
+  const threshold = Number.parseFloat($('#qv').value);
   const results = $('#qres');
   fill($('#qspan'));
   if (!name || Number.isNaN(threshold)) {
@@ -197,33 +227,12 @@ async function search() {
   }
   results.textContent = 'Searching…';
   try {
-    const reply = await getJson('/api/logsummary?days=366');
-    let names = [];
-    const hits = [];
-    for (const day of reply.days) {
-      if (day.names) ({ names } = day);
-      const i = names.indexOf(name);
-      if (i < 0) continue;
-      const extreme = above ? day.max[i] : day.min[i];
-      if (extreme !== null && (above ? extreme > threshold : extreme < threshold)) hits.push([day.date, extreme]);
-    }
+    const hits = matchingDays(await getJson('/api/logsummary?days=366'), name, above, threshold);
     if (!hits.length) {
       results.textContent = 'No days match';
       return;
     }
-    const word = above ? 'max' : 'min';
-    const links = hits.reverse().map(([date, extreme], i) => [
-      i ? ', ' : '',
-      h('a', {
-        href: '#',
-        onclick: (ev) => {
-          ev.preventDefault();
-          showDay(date, name, above, threshold);
-        },
-      }, `${dayLabel(ymd(date))} ${date.slice(0, 4)}`),
-      ' ',
-      h('span', { class: 'st' }, `(${word} ${extreme.toFixed(1)})`),
-    ]);
+    const links = hits.reverse().map((hit, i) => dayLink(hit, i, name, above, threshold));
     fill(results, `${hits.length} day${hits.length > 1 ? 's' : ''} (newest first): `, links);
   } catch {
     results.textContent = 'Could not read the SD card';

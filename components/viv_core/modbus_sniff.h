@@ -34,46 +34,64 @@ class ModbusSniffer {
       this->drop_(1);
     this->buf_[this->n_++] = b;
     bool got = false;
-    while (this->n_ >= 5) {
-      const uint8_t fn = this->buf_[1];
-      if (fn == 0x04 && this->n_ >= 3) {
-        const size_t reply_len = 5 + (size_t) this->buf_[2];
-        if (this->buf_[2] > 0 && this->buf_[2] <= 32 && this->n_ >= reply_len && this->crc_ok_(reply_len)) {
-          out.addr = this->buf_[0];
-          out.count = this->buf_[2];
-          memcpy(out.data, this->buf_ + 3, out.count);
-          this->frames_++;
-          this->drop_(reply_len);
-          got = true;
-          continue;
-        }
-        if (this->n_ >= 8 && this->crc_ok_(8)) {  // a request: addr 04 reg reg count count crc crc
-          this->frames_++;
-          this->drop_(8);
-          continue;
-        }
-        // Not complete yet? Wait while it could still become a reply or a request.
-        if (this->n_ < 8 || (this->buf_[2] > 0 && this->buf_[2] <= 32 && this->n_ < 5 + (size_t) this->buf_[2]))
-          break;
-      } else if ((fn & 0x80) && this->crc_ok_(5)) {  // error reply
-        this->frames_++;
-        this->drop_(5);
-        continue;
-      }
-      if (fn != 0x04 && !(fn & 0x80) && this->n_ < 8)
+    while (this->n_ >= MIN_FRAME) {
+      const Match m = this->match_();
+      if (m.wait)
         break;
-      if (fn != 0x04 && this->n_ >= 8 && this->crc_ok_(8)) {  // some other 8-byte request
-        this->frames_++;
-        this->drop_(8);
+      if (m.len == 0) {
+        this->drop_(1);  // no frame starts here: slide on
         continue;
       }
-      this->drop_(1);  // no frame starts here: slide on
+      if (m.reply) {
+        out.addr = this->buf_[0];
+        out.count = this->buf_[2];
+        memcpy(out.data, this->buf_ + 3, out.count);
+        got = true;
+      }
+      this->frames_++;
+      this->drop_(m.len);
     }
     return got;
   }
   uint32_t frames() const { return this->frames_; }
 
  protected:
+  static constexpr uint8_t READ_INPUT = 0x04;
+  static constexpr uint8_t ERROR_BIT = 0x80;
+  static constexpr size_t MIN_FRAME = 5;    ///< an error reply: addr fn code crc crc
+  static constexpr size_t REQUEST_LEN = 8;  ///< addr fn reg reg count count crc crc
+  static constexpr uint8_t MAX_DATA = 32;
+
+  struct Match {
+    size_t len{0};      ///< bytes of the frame at the start of the buffer, 0 = none
+    bool reply{false};  ///< it's a reply to a read
+    bool wait{false};   ///< it could still become a frame: wait for more bytes
+  };
+
+  /// Is there a frame at the start of the buffer?
+  Match match_() const {
+    const uint8_t fn = this->buf_[1];
+    if (fn == READ_INPUT) {
+      const uint8_t count = this->buf_[2];
+      const bool count_ok = count > 0 && count <= MAX_DATA;
+      const size_t reply_len = MIN_FRAME + count;
+      if (count_ok && this->n_ >= reply_len && this->crc_ok_(reply_len))
+        return {reply_len, true, false};
+      if (this->n_ >= REQUEST_LEN && this->crc_ok_(REQUEST_LEN))
+        return {REQUEST_LEN, false, false};
+      // Not complete yet? Wait while it could still become a reply or a request.
+      const bool could_grow = this->n_ < REQUEST_LEN || (count_ok && this->n_ < reply_len);
+      return {0, false, could_grow};
+    }
+    if ((fn & ERROR_BIT) && this->crc_ok_(MIN_FRAME))
+      return {MIN_FRAME, false, false};
+    if (!(fn & ERROR_BIT) && this->n_ < REQUEST_LEN)
+      return {0, false, true};
+    if (this->n_ >= REQUEST_LEN && this->crc_ok_(REQUEST_LEN))  // some other 8-byte request
+      return {REQUEST_LEN, false, false};
+    return {};
+  }
+
   bool crc_ok_(size_t len) const {
     const uint16_t c = modbus_crc(this->buf_, len - 2);
     return this->buf_[len - 2] == (c & 0xFF) && this->buf_[len - 1] == (c >> 8);

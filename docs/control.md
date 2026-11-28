@@ -2,7 +2,7 @@
 
 ## How control works
 
-- **Zones 1–3** are the three probes. Each zone has:
+- **Zones 1–3** are the three probes (up to 8 are supported: see [Adding a zone or heater](#adding-a-zone-or-heater)). Each zone has:
   - a **schedule** (up to 12 points per day)
   - a **min temperature**
   - a **max temperature**
@@ -33,7 +33,7 @@ Each Auto heater is a standard PI controller: it adjusts the lamp until its zone
   - 60 days have passed since its last tune (backstop).
 - **When it runs:** only once it has held its target for 20 minutes with its schedule flat for at least the next 4 hours, and one heater at a time. Auto heaters sharing a zone with it hold their output during the test, so it measures this heater alone. They're released if the test runs past 12 hours or the heater leaves Auto. The "holding power changed" check only compares like with like: same target, and the same heaters sharing its zones as when it was tuned.
 - **The test:** ESPHome's built-in relay test. It holds the target and steps the lamp's power up and down by the same amount either side of the level holding it (e.g. 0–34 % around 17 % in summer, 46–100 % around 73 % in winter), then measures how the zone responds. Expect a deliberate swing around the target, typically ±0.5 °C and up to about ±1.5 °C in a small vivarium with a slow-reacting probe, for 1–10 hours.
-- **The result** is converted to the Ziegler–Nichols PI rule (no derivative) and saved as that heater's Kp/Ki, kept across reboots. The event log records each start, with the reason, and each result. "Heater N autotune running" shows a test in progress.
+- **The result** is converted to the Ziegler–Nichols PI rule and saved as that heater's Kp/Ki, kept across reboots. The controller is PI only: there is no derivative term and no Kd setting. The event log records each start, with the reason, and each result. "Heater N autotune running" shows a test in progress.
 
 Optional controls: **Automatic PID tuning** (on by default) turns self-tuning off, and **Heater N retune now** forces a fresh test. While something overrides the PID (minimum boost, the max throttle, SCRAM or a stale probe), its integral tracks the power the lamp is actually getting. When the override ends it carries on from there, with no jump and no wind-up. In testing, the old approach (zeroing the integral) could lock into an 18–23 °C cycle between boost and PID after a sudden cold room; tracking settled. The integral never goes negative, because a lamp can't cool. A reboot cancels a running test; it starts again at the next suitable hold.
 
@@ -62,3 +62,24 @@ Format: `HH:MM=temperature/style/ramp-minutes`, with points separated by `;`.
 - An invalid schedule is rejected, and the old one is kept.
 
 If the clock isn't set, each zone uses the **coolest temperature in its schedule**.
+
+## Adding a zone or heater
+
+The standard controller has 3 zones, 4 heaters and 4 aux relays, set in
+`packages/controller/vivarium.yaml`. The firmware takes up to 8 zones and 8 heaters, and everything
+else follows from what's configured: jobs accept `z1`–`zN`, `h1`–`hN` and `aux1`–`auxN` for the
+counts you have, and the `/schedule` page offers the same.
+
+To add a zone (a fourth probe, say):
+
+1. Give the probe its own Modbus address with `packages/probe-readdress.yaml`.
+2. In your device config, add the probe: a `probe4` entry like `probe1`–`probe3` in
+   `packages/hardware/lolin-s3-pro.yaml`.
+3. Add `zone4` in `vivarium.yaml`, like `zone1`–`zone3`.
+4. Give every heater a fourth link switch: in `packages/controller/heater.yaml`, add
+   `link_h${n}_z4` beside the other three and to its `links:` list, and a `link_z4` var in each
+   heater line of `vivarium.yaml`. The build refuses a heater whose links don't match the zones.
+5. To have the watcher watch it, add it to `packages/viv-watcher.yaml` likewise.
+
+Flashing a version with a different number of zones resets the stored schedules to the YAML defaults
+once.

@@ -52,8 +52,8 @@ Everything below runs in CI on every push and pull request (`.github/workflows/c
 | Check | Run it locally |
 |---|---|
 | Formatting and lint (clang-format, ruff, yamllint, no embedded languages, no secrets) | `pip install pre-commit && pre-commit run --all-files` (`pre-commit install` runs it on every commit) |
-| Page lint (ESLint, Stylelint, html-validate) | `cd tools/web-lint && npm ci && npm run lint` |
-| C++ static analysis (clang-tidy) | `cmake -S tests/unit -B build/unit -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` then `clang-tidy -p build/unit components/viv_core/*.cpp` |
+| Page lint (ESLint with SonarSource's own SonarJS rules, Stylelint, html-validate) | `cd tools/web-lint && npm ci && npm run lint` |
+| C++ static analysis (clang-tidy, including SonarQube's cognitive-complexity rule S3776 at its C++ limit of 25) | `cmake -S tests/unit -B build/unit -DCMAKE_EXPORT_COMPILE_COMMANDS=ON` then `clang-tidy -p build/unit components/viv_core/*.cpp` |
 | Unit tests, with coverage and sanitisers | `cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DVIV_SANITIZE=ON && cmake --build build/unit && build/unit/unit_tests` |
 | Config validation and firmware builds | `cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml` (dummy values), then `esphome compile packages/standalone/viv-controller.yaml` (and `viv-watcher.yaml`, `probe-readdress.yaml`) |
 | End-to-end on the host platform | `esphome compile tests/integration/host.yaml && pytest tests/integration` |

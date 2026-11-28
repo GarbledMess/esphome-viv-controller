@@ -35,17 +35,17 @@ class StuckProbe {
 };
 
 struct ZoneState {
-  float temp;           ///< NAN if no reading
-  bool fresh;           ///< reporting recently and not stuck
-  float max;            ///< zone max setting
-  float target;         ///< current zone target, NAN if none
-  float scram_margin;   ///< trip at max + margin (capped at TRIP_CEILING)
-  int linked;           ///< heaters linked to this zone
-  int only_heater;      ///< the one linked heater, or -1 if not exactly one
-  bool linked_active;   ///< a linked heater is not Off
-  bool linked_all_off;  ///< every linked heater is commanded to 0
-  bool scram_closed;
-  bool lost_trips;  ///< a probe lost for `probe_lost_trip` trips SCRAM (else it's only reported)
+  float temp{NAN};            ///< NAN if no reading
+  bool fresh{false};          ///< reporting recently and not stuck
+  float max{NAN};             ///< zone max setting
+  float target{NAN};          ///< current zone target, NAN if none
+  float scram_margin{0.0f};   ///< trip at max + margin (capped at TRIP_CEILING)
+  int linked{0};              ///< heaters linked to this zone
+  int only_heater{-1};        ///< the one linked heater, or -1 if not exactly one
+  bool linked_active{false};  ///< a linked heater is not Off
+  bool linked_all_off{true};  ///< every linked heater is commanded to 0
+  bool scram_closed{false};
+  bool lost_trips{true};  ///< a probe lost for `probe_lost_trip` trips SCRAM (else it's only reported)
 };
 
 struct Trip {
@@ -57,10 +57,12 @@ struct Trip {
 
 class ZoneGuard {
  public:
-  ZoneGuard(int zone) : zone_(zone) {}
+  explicit ZoneGuard(int zone) : zone_(zone) {}
   Trip update(const ZoneState &s, uint32_t now, const Timing &t);
 
  protected:
+  void check_lost_(const ZoneState &s, uint32_t now, const Timing &t, Trip &trip);
+  void check_runaway_(const ZoneState &s, uint32_t now, const Timing &t, bool reading, Trip &trip);
   int zone_;
   bool lost_{false};
   bool lost_reported_{false};

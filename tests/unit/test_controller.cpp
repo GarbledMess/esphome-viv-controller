@@ -357,8 +357,8 @@ TEST_CASE("alarms: below min, at max, job faults") {
   v.run(5);
   CHECK(v.ctl->zone_below_min(0));
   CHECK(v.ctl->zone_at_max(2));
-  CHECK(v.ctl->alarms().find("Zone 1 below min (2") == 0);
-  CHECK(v.ctl->alarms().find("; Zone 3 at max (4") != std::string::npos);
+  CHECK(v.ctl->alarms().find("Zone 1 below min") == 0);
+  CHECK(v.ctl->alarms().find("; Zone 3 at max") != std::string::npos);
   CHECK(v.ctl->alarms().find("; Job 2: switch.fogger didn't turn on") != std::string::npos);
   CHECK(v.logged("Alarm raised: Zone 1 below min"));
   v.in.zones[0].min = 18.0f;
@@ -375,4 +375,18 @@ TEST_CASE("a heater active with no zone linked gets no power and is reported") {
   v.run(30);
   CHECK(v.ctl->no_zone_linked(0));
   CHECK_FALSE(v.ctl->scram_closed());  // never closes with an active heater linked to nothing
+}
+
+TEST_CASE("alarms: a changing reading doesn't make an alarm new again (buzzer, silence)") {
+  Vivarium v;
+  for (auto &h : v.in.heaters)
+    h.mode = HeaterMode::OFF;
+  v.in.zones[0].min = 25.0f;  // zone 1 is below min and cooling, so its reading keeps changing
+  v.in.buzzer = BuzzerMode::ALL;
+  v.run(90);
+  CHECK(std::count(v.tunes.begin(), v.tunes.end(), "alert") == 1);  // once, then every 5 min
+  v.ctl->silence_buzzer();
+  v.tunes.clear();
+  v.run(400);
+  CHECK(v.tunes.empty());  // silenced stays silenced while the same alarms show
 }

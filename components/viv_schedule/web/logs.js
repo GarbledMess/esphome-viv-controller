@@ -1,20 +1,25 @@
 // SD card status, relay statistics, events and the log files.
 
 import { getJson } from './api.js';
-import { $, fill, h } from './dom.js';
+import { $, fill, h, kpi } from './dom.js';
 import { app } from './state.js';
 
 const gb = (mb) => (mb === null ? '–' : `${(mb / 1024).toFixed(1)} GB`);
-const kpi = (value, label, cls) => h('div', { class: 'kpi' }, h('b', { class: cls }, value), h('span', {}, label));
+const sdPresent = () => Boolean(app.state?.sd?.present);
 
 export function renderLog() {
   const { sd } = app.state;
   if (!sd) return;
+  const dropped = h('span', {
+    class: 'tip',
+    tabindex: 0,
+    dataset: { tip: 'Minute records that couldn\'t be written (no card, or the card was too slow). Control carries on regardless.' },
+  }, 'Records dropped');
   fill(
     $('#sdk'),
     kpi(sd.present ? 'Inserted' : 'No card', 'SD card', sd.present ? '' : 'bad'),
     sd.present && kpi(gb(sd.free_mb), `Free of ${gb(sd.total_mb)}`),
-    kpi(String(sd.dropped), 'Records dropped'),
+    h('div', { class: 'kpi' }, h('b', {}, String(sd.dropped)), dropped),
   );
   fill(
     $('#relays'),
@@ -43,9 +48,7 @@ export async function loadFiles() {
     const files = reply.files.sort((a, b) => b.name.localeCompare(a.name));
     const box = $('#files');
     if (!files.length) {
-      box.textContent = app.state && app.state.sd && app.state.sd.present
-        ? 'No files yet'
-        : 'Insert a microSD card to keep long-term logs';
+      box.textContent = sdPresent() ? 'No files yet' : 'Insert a microSD card to keep long-term logs';
       return;
     }
     fill(box, files.map((f, i) => [i ? h('br') : null, fileEntry(f)]));

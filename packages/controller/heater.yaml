@@ -14,7 +14,7 @@ climate:
       max_temperature: 60
       temperature_step: 0.5
     # Gentle defaults, stable across a wide range of vivariums in simulation. The controller
-    # self-tunes each heater and stores proper gains (Heater N PID Kp / Ki).
+    # self-tunes each heater and stores proper gains (Heater N PID Kp / Ki). PI only: no Kd.
     control_parameters:
       kp: 0.07
       ki: 0.0001
@@ -27,6 +27,7 @@ sensor:
   - platform: pid
     climate_id: h${n}_pid
     name: "Heater ${n} PID error"
+    entity_category: diagnostic
     type: ERROR
 
 select:
@@ -77,16 +78,6 @@ number:
     initial_value: 0.0001
     optimistic: true
     restore_value: true
-  - platform: template
-    id: h${n}_kd
-    name: "Heater ${n} PID Kd"
-    entity_category: config
-    min_value: 0
-    max_value: 50
-    step: 0.01
-    initial_value: 0
-    optimistic: true
-    restore_value: true
 
 switch:
   - platform: template
@@ -120,7 +111,6 @@ viv_control:
       manual: h${n}_manual
       kp: h${n}_kp
       ki: h${n}_ki
-      kd: h${n}_kd
       links:
         - link_h${n}_z1
         - link_h${n}_z2
@@ -128,12 +118,14 @@ viv_control:
       regulated_temperature:
         id: h${n}_ctrl_temp
         name: "Heater ${n} regulated temperature"
+        entity_category: diagnostic
       demand: h${n}_pid_out
       output:
         id: h${n}_output
         name: "Heater ${n} output"
       tuning:
         name: "Heater ${n} autotune running"
+        entity_category: diagnostic
       lamp_fault:
         name: "Heater ${n} lamp or dimmer fault"
       cant_reach_target:

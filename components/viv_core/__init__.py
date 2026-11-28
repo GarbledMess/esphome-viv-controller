@@ -8,7 +8,60 @@ a PC under the unit tests (tests/unit) exactly as it does on the device.
   rlog                                   -> esphome::viv_core::rlog     (used by viv_schedule)
   watch_logic, modbus_sniff              -> esphome::viv_core::watch    (used by viv_watcher)
 
-Not configured from YAML: the other components load it.
+Not configured from YAML: the other components load it. It also holds the code-generation helpers
+they share: entity(), ref(), ref_id() and web_section(), which lays out the device's own web page.
 """
 
+import esphome.codegen as cg
+from esphome.const import CONF_ID, CONF_VERSION
+from esphome.core import CORE
+
 CODEOWNERS = ["@GarbledMess"]
+
+# Sections of the device's web page (web_server version 3), in page order. "Zone" and "Heater"
+# get one section per zone or heater, numbered.
+SECTION_ORDER = ["Status", "Zone", "Heater", "Aux relays", "Jobs", "Settings", "Self-tests and logging"]
+
+
+async def web_section(entity, section, number=None):
+    """Shows `entity` in `section` of the device's web page, after what's already there.
+
+    Does nothing without web_server version 3 (the only one with sections), e.g. on the host
+    platform used by the end-to-end tests.
+    """
+    ws = CORE.config.get("web_server")
+    if ws is None or ws.get(CONF_VERSION) != 3:
+        return
+    server = await cg.get_variable(ws[CONF_ID])
+    name = section if number is None else f"{section} {number}"
+    sections = CORE.data.setdefault("viv_web_sections", {})
+    if name not in sections:
+        weight = SECTION_ORDER.index(section) * 10 + (number or 0)
+        sections[name] = {"id": len(sections) + 1, "entities": 0}
+        cg.add_define("USE_WEBSERVER_SORTING")
+        cg.add(server.add_sorting_group(sections[name]["id"], name, float(weight)))
+    sections[name]["entities"] += 1
+    cg.add(server.add_entity_config(entity, float(sections[name]["entities"]), sections[name]["id"]))
+
+
+async def entity(new, conf, key, section=None, number=None):
+    """The entity `conf[key]` made with `new`, shown in `section` of the web page; nullptr if absent."""
+    if key not in conf:
+        return cg.nullptr
+    made = await new(conf[key])
+    if section is not None:
+        await web_section(made, section, number)
+    return made
+
+
+async def ref_id(id_, section=None, number=None):
+    """The entity `id_` refers to, shown in `section` of the web page."""
+    found = await cg.get_variable(id_)
+    if section is not None:
+        await web_section(found, section, number)
+    return found
+
+
+async def ref(conf, key, section=None, number=None):
+    """The entity `conf[key]` refers to, shown in `section` of the web page; nullptr if absent."""
+    return await ref_id(conf[key], section, number) if key in conf else cg.nullptr

@@ -1,7 +1,7 @@
 #pragma once
-// Reptile thermostat: per-zone time-of-day temperature schedules with ramp
-// styles, stored on the device, plus an in-memory history ring buffer and a
-// self-hosted web UI / JSON API.
+// Viv Climate Controller: per-zone time-of-day temperature schedules with ramp styles, stored on
+// the device; jobs; a 24 h history ring buffer; SD card logging; and the /schedule page and its
+// JSON API.
 
 #include <array>
 #include <string>
@@ -34,6 +34,7 @@
 #ifdef VIV_SCHEDULE_WEB
 #include "esphome/components/web_server_base/web_server_base.h"
 #endif
+#include "web_assets.h"
 
 namespace esphome {
 namespace viv_schedule {
@@ -42,7 +43,7 @@ namespace viv_schedule {
 using namespace viv_core::schedule;  // NOLINT(google-build-using-namespace)
 namespace rlog = viv_core::rlog;
 
-static constexpr int MAX_ZONES = 4;
+static constexpr int MAX_ZONES = 8;         // as viv_core::MAX_ZONES
 static constexpr int HISTORY_SLOTS = 1440;  // 24 h at 1-minute resolution
 static constexpr int MAX_SERIES = 16;
 static constexpr int MAX_RELAYS = 8;
@@ -93,14 +94,30 @@ class ScheduleWebHandler : public AsyncWebHandler {
   bool isRequestHandlerTrivial() const override { return false; }
 
  protected:
+  void get_api_(AsyncWebServerRequest *request, const std::string &u);
+  void post_job_(AsyncWebServerRequest *request);
+  void post_schedule_(AsyncWebServerRequest *request);
 #ifdef VIV_SD
   void serve_file_(AsyncWebServerRequest *request, const std::string &name, bool csv);
+  void serve_raw_(AsyncWebServerRequest *request, const std::string &path, const std::string &name, const char *type);
+  void serve_csv_(AsyncWebServerRequest *request, const std::string &path, const std::string &filename);
   void serve_logdata_(AsyncWebServerRequest *request);
   void serve_summary_(AsyncWebServerRequest *request);
 #endif
   VivSchedule *parent_;
 };
 #endif
+
+/// One Home Assistant state a job listens to. The API keeps pointers to `entity` and
+/// `attribute`, and a subscription can't be undone, so once made it stays on this buffer.
+struct HaSubscription {
+  std::array<char, 72> entity{};
+  std::array<char, 72> attribute{};
+  bool registered{false};  ///< subscribed with the API
+  bool used{false};        ///< the job uses it now (a registered subscription stays put when it stops)
+  bool have{false};        ///< a state has arrived since it was (re)pointed
+  std::string state;
+};
 
 struct JobSlot {
 #ifdef USE_TEXT
@@ -111,17 +128,13 @@ struct JobSlot {
   text_sensor::TextSensor *status{nullptr};
   std::string ha_result;  // last Home Assistant answer for this job ("" = none / OK)
   std::string last_status;
-  // Home Assistant states this job reads: its input (if= / level=) and, for on/off actions, the
-  // target's own state, to confirm it really switched. Buffers the API subscriptions point at.
-  std::array<char, 72> in_entity{}, in_attr{}, fb_entity{};
-  bool in_registered{false}, fb_registered{false};
-  bool in_used{false}, fb_used{false};  // a registered subscription stays put when a job stops using it
-  std::string in_state, fb_state;
-  bool in_have{false}, fb_have{false};
-  int fb_expect{0};  // 0 nothing pending, 1 expect on, 2 expect off
-  uint32_t fb_deadline{0};
-  int fb_tries{0};
-  std::string fb_fault;  // "switch.viv1_fogger didn't turn on (unavailable)"
+  HaSubscription input;     // what its if= / level= reads
+  HaSubscription feedback;  // for on/off actions: the target's own state, to confirm it really switched
+  enum class Expect : uint8_t { NONE, ON, OFF };
+  Expect expect{Expect::NONE};  // what the feedback should show after the last on/off action
+  uint32_t expect_by{0};
+  int tries{0};
+  std::string fault;  // "switch.viv1_fogger didn't turn on (unavailable)"
 };
 
 /// "Job N run now".
@@ -166,6 +179,10 @@ class VivSchedule : public PollingComponent
     this->job_alarm_ = alarm;
     this->job_scram_ = scram;
     this->job_alarm_text_ = alarm_text;
+  }
+  /// What job text may refer to (z1..zN, h1..hN, aux1..auxN). Called by viv_control at setup.
+  void set_job_limits(int zones, int heaters, int aux) {
+    this->engine_.set_limits({zones, heaters, aux, static_cast<int>(this->jobs_.size())});
   }
   /// Jobs whose Home Assistant device didn't do what it was told ("" if none). Part of the alarms.
   std::string job_faults() const;
@@ -267,7 +284,14 @@ class VivSchedule : public PollingComponent
   }
   std::string get_schedule_string(int zone) const;
 
-  int zone_count() const { return (int) this->zones_.size(); }
+  int zone_count() const { return static_cast<int>(this->zones_.size()); }
+
+  /// A file of the /schedule page (from __init__.py, at build time).
+  void add_web_asset(const char *path, const char *content_type, const uint8_t *data, size_t size) {
+    this->web_assets_.push_back({path, content_type, data, size});
+  }
+  /// The page file served at `path`, or nullptr.
+  const WebAsset *find_web_asset(const char *path, size_t len) const;
 
   // --- JSON for the web UI / API ---
   std::string state_json() const;
@@ -280,7 +304,14 @@ class VivSchedule : public PollingComponent
  protected:
   void jobs_tick_();
   void jobs_publish_(bool force);
+  std::string job_status_(int i, uint32_t now) const;
+  float job_value_(const viv_core::jobs::Source &s) const;
+  void log_transitions_(bool &any_ha_change);
+  void ha_sync_(uint32_t now, bool resync);
   void ha_send_(int job, bool start);
+  std::string ha_data_value_(int job, const std::string &text) const;
+  void sync_subscription_(int job, HaSubscription &sub, const std::string &entity, const std::string &attribute,
+                          bool is_input);
   std::string job_key_(int i) const;
   std::vector<JobSlot> jobs_;
   viv_core::jobs::Engine engine_;
@@ -302,6 +333,10 @@ class VivSchedule : public PollingComponent
   std::string jobs_json_cache_;
   bool api_connected_{false};
   void apply_defaults_();
+  void setup_relay_stats_();
+#ifdef VIV_SD
+  void setup_sd_();
+#endif
   void save_();
   void publish_texts_();
   std::string timestamp_str_() const;
@@ -334,6 +369,7 @@ class VivSchedule : public PollingComponent
   int hist_head_{0};
   int hist_count_{0};
 
+  std::vector<WebAsset> web_assets_;
 #ifdef VIV_SCHEDULE_WEB
   ScheduleWebHandler *handler_{nullptr};
 #endif

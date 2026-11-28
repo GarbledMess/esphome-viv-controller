@@ -162,9 +162,8 @@ void Controller::step_regulation(const Inputs &in) {
       const float share = static_cast<float>(gain_share(h, links, modes, this->nz_));
       const float kp = hi.kp / share;
       const float ki = hi.ki / share;
-      const float kd = std::isnan(hi.kd) ? 0.0f : hi.kd / share;
       if (kp != this->applied_kp_[h] || ki != this->applied_ki_[h] || fabsf(pid.kp() - kp) > 1e-7f) {
-        pid.set_gains(kp, ki, kd);
+        pid.set_gains(kp, ki);
         this->applied_kp_[h] = kp;
         this->applied_ki_[h] = ki;
       }
@@ -219,88 +218,114 @@ void Controller::step_outputs(const Inputs &in) {
 // Safety supervisor
 // ---------------------------------------------------------------------------
 void Controller::step_supervisor(const Inputs &in) {
-  const uint32_t now = in.now;
   for (int z = 0; z < this->nz_; z++)
     this->last_zone_in_[z] = in.zones[z];
+  bool any_active = false;
   for (int h = 0; h < this->nh_; h++) {
     this->last_mode_[h] = in.heaters[h].mode;
     this->last_links_[h] = in.heaters[h].links;
-  }
-  bool any_active = false;
-  for (int h = 0; h < this->nh_; h++)
     any_active |= in.heaters[h].mode != HeaterMode::OFF;
-
-  // Over-temperature, lost probe, runaway.
-  for (int z = 0; z < this->nz_; z++) {
-    ZoneState s{};
-    s.temp = in.zones[z].temp;
-    s.fresh = this->zone_fresh(z, now);
-    s.max = in.zones[z].max;
-    s.target = this->target_[z];
-    s.scram_margin = in.scram_margin;
-    s.only_heater = -1;
-    s.linked_all_off = true;
-    s.scram_closed = this->scram_closed_;
-    switch (in.lost_probe) {
-      case LostProbeAction::LINKED_HEATERS:
-        s.lost_trips = false;
-        break;
-      case LostProbeAction::STEPPED:
-        s.lost_trips = !this->lost_zone_witnessed_(in, z);
-        break;
-      default:
-        s.lost_trips = true;
-        break;
-    }
-    for (int h = 0; h < this->nh_; h++) {
-      if (!linked_to(in.heaters[h].links, z))
-        continue;
-      s.linked++;
-      s.only_heater = h;
-      if (in.heaters[h].mode != HeaterMode::OFF)
-        s.linked_active = true;
-      if (this->out_[h].applied() > 0.0f)
-        s.linked_all_off = false;
-    }
-    if (s.linked != 1)
-      s.only_heater = -1;
-    const Trip trip = this->guard_[z].update(s, now, this->t_);
-    if (!trip.notice.empty())
-      this->log_(trip.notice);
-    if (trip.trip) {
-      if (trip.stuck_heater >= 0)
-        this->lamp_[trip.stuck_heater].set_stuck_on();
-      this->trip(trip.reason);
-    }
   }
 
-  // Lamp and dimmer checks, from the heat.
-  const bool heat_settled =
-      this->scram_closed_ && !this->proof_.running() && elapsed(now, this->scram_close_ms_, this->t_.lamp_settle);
-  for (int h = 0; h < this->nh_; h++) {
-    LampCheck::Input li{};
-    li.usable = heat_settled && in.heaters[h].mode == HeaterMode::AUTO && !this->tuning_[h] && this->freeze_[h] < 0.0f;
-    li.temp = this->reg_temp_[h];
-    li.target = this->reg_target_[h];
-    li.applied = this->out_[h].applied();
-    this->lamp_[h].update(li, now, this->t_, [this](const std::string &m) { this->log_(m); });
-  }
-
+  this->guard_zones_(in);
+  this->check_lamps_(in);
   this->close_scram_if_safe_(in);
   // No heater active: open SCRAM (not a trip, not latched).
   if (this->scram_closed_ && !any_active) {
     this->set_relay_(false);
     this->scram_closed_ = false;
   }
+  this->check_stuck_probes_(in);
 
-  // Stuck probes.
+  // SCRAM relay check, all the time.
+  const bool watcher_open = in.watcher_fitted && (!in.watcher_ok || this->watcher_test_);
+  this->relay_.update(this->relay_on_, watcher_open, in.mains_hz, in.now, this->boot_ms_, this->t_,
+                      [this](const std::string &m) { this->log_(m); });
+  this->run_proof_test_(in);
+
+  // The watcher cut power on its own (not in the proof test): something it watches went badly
+  // wrong, or the bus went quiet. Latch SCRAM here too.
+  if (in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ && !this->proof_.running() &&
+      elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace))
+    this->trip("Independent watcher cut heater power");
+
+  this->update_alarms_(in);
+  const std::string tune =
+      this->buzzer_.update(in.buzzer, this->persist_.scram_latched, this->alarms_, in.now, this->t_);
+  if (!tune.empty())
+    this->io_.play(tune);
+}
+
+ZoneState Controller::zone_state_(const Inputs &in, int z) const {
+  ZoneState s{};
+  s.temp = in.zones[z].temp;
+  s.fresh = this->zone_fresh(z, in.now);
+  s.max = in.zones[z].max;
+  s.target = this->target_[z];
+  s.scram_margin = in.scram_margin;
+  s.only_heater = -1;
+  s.linked_all_off = true;
+  s.scram_closed = this->scram_closed_;
+  switch (in.lost_probe) {
+    case LostProbeAction::LINKED_HEATERS:
+      s.lost_trips = false;
+      break;
+    case LostProbeAction::STEPPED:
+      s.lost_trips = !this->lost_zone_witnessed_(in, z);
+      break;
+    case LostProbeAction::SCRAM:
+      s.lost_trips = true;
+      break;
+  }
+  for (int h = 0; h < this->nh_; h++) {
+    if (!linked_to(in.heaters[h].links, z))
+      continue;
+    s.linked++;
+    s.only_heater = h;
+    s.linked_active |= in.heaters[h].mode != HeaterMode::OFF;
+    s.linked_all_off &= this->out_[h].applied() <= 0.0f;
+  }
+  if (s.linked != 1)
+    s.only_heater = -1;
+  return s;
+}
+
+/// Over-temperature, lost probe and runaway, per zone.
+void Controller::guard_zones_(const Inputs &in) {
+  for (int z = 0; z < this->nz_; z++) {
+    const Trip trip = this->guard_[z].update(this->zone_state_(in, z), in.now, this->t_);
+    if (!trip.notice.empty())
+      this->log_(trip.notice);
+    if (!trip.trip)
+      continue;
+    if (trip.stuck_heater >= 0)
+      this->lamp_[trip.stuck_heater].set_stuck_on();
+    this->trip(trip.reason);
+  }
+}
+
+/// Lamp and dimmer checks, from the heat.
+void Controller::check_lamps_(const Inputs &in) {
+  const bool heat_settled =
+      this->scram_closed_ && !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.lamp_settle);
+  for (int h = 0; h < this->nh_; h++) {
+    LampCheck::Input li{};
+    li.usable = heat_settled && in.heaters[h].mode == HeaterMode::AUTO && !this->tuning_[h] && this->freeze_[h] < 0.0f;
+    li.temp = this->reg_temp_[h];
+    li.target = this->reg_target_[h];
+    li.applied = this->out_[h].applied();
+    this->lamp_[h].update(li, in.now, this->t_, [this](const std::string &m) { this->log_(m); });
+  }
+}
+
+void Controller::check_stuck_probes_(const Inputs &in) {
   for (int z = 0; z < this->nz_; z++) {
     float power = 0.0f;
     for (int h = 0; h < this->nh_; h++)
       if (linked_to(in.heaters[h].links, z) && in.heaters[h].mode != HeaterMode::OFF)
         power += this->out_[h].applied();
     const float t = in.zones[z].temp;
-    switch (this->stuck_[z].update(t, power, now, this->t_)) {
+    switch (this->stuck_[z].update(t, power, in.now, this->t_)) {
       case StuckProbe::Change::STUCK:
         this->log_(format("Zone %d probe stuck at %.1f C for %s: treated as failed", z + 1, t,
                           duration(this->t_.probe_stuck).c_str()));
@@ -312,25 +337,6 @@ void Controller::step_supervisor(const Inputs &in) {
         break;
     }
   }
-
-  // SCRAM relay check, all the time.
-  const bool watcher_open = in.watcher_fitted && (!in.watcher_ok || this->watcher_test_);
-  this->relay_.update(this->relay_on_, watcher_open, in.mains_hz, now, this->boot_ms_, this->t_,
-                      [this](const std::string &m) { this->log_(m); });
-
-  this->run_proof_test_(in);
-
-  // The watcher cut power on its own (not in the proof test): something it watches went badly
-  // wrong, or the bus went quiet. Latch SCRAM here too.
-  if (in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ && !this->proof_.running() &&
-      elapsed(now, this->scram_close_ms_, this->t_.watcher_grace))
-    this->trip("Independent watcher cut heater power");
-
-  this->update_alarms_(in);
-
-  const std::string tune = this->buzzer_.update(in.buzzer, this->persist_.scram_latched, this->alarms_, now, this->t_);
-  if (!tune.empty())
-    this->io_.play(tune);
 }
 
 // Stepped lost-probe handling: with zone `zone`'s probe gone, its heaters are held at 0 by the
@@ -431,13 +437,12 @@ void Controller::update_alarms_(const Inputs &in) {
   if (this->persist_.scram_latched)
     items.push_back("SCRAM tripped: " + this->scram_reason_);
   for (int z = 0; z < this->nz_; z++) {
-    const float t = in.zones[z].temp;
     if (!this->zone_fresh(z, in.now) && elapsed(in.now, this->boot_ms_, this->t_.alarm_boot_grace)) {
       items.push_back(format(this->stuck_[z].stuck() ? "Zone %d probe stuck" : "Zone %d probe not reporting", z + 1));
-    } else if (!std::isnan(t) && t < in.zones[z].min) {
-      items.push_back(format("Zone %d below min (%.1f C)", z + 1, t));
-    } else if (!std::isnan(t) && t >= in.zones[z].max - MAX_THROTTLE_BAND) {
-      items.push_back(format("Zone %d at max (%.1f C)", z + 1, t));
+    } else if (this->zone_below_min(z)) {
+      items.push_back(format("Zone %d below min", z + 1));
+    } else if (this->zone_at_max(z)) {
+      items.push_back(format("Zone %d at max", z + 1));
     }
   }
   for (int h = 0; h < this->nh_; h++) {
@@ -552,7 +557,7 @@ void Controller::finish_tunes_(const Inputs &in) {
     if (fabsf(pid.kp() - this->applied_kp_[h]) < 1e-7f && fabsf(pid.ki() - this->applied_ki_[h]) < 1e-9f)
       continue;
     const Gains g = zn_pid_to_pi(pid.kp(), pid.ki());
-    this->io_.store_gains(h, g.kp, g.ki, 0.0f);
+    this->io_.store_gains(h, g.kp, g.ki);
     this->applied_kp_[h] = -1.0f;  // the regulation step writes the (shared) gains next time
     this->applied_ki_[h] = -1.0f;
     this->tuning_[h] = false;
@@ -581,64 +586,74 @@ void Controller::start_tune_if_due_(const Inputs &in) {
   // links changed; conditions changed (same zone-sharing heaters and target, but clearly
   // different power to hold it: season, room, lamp swapped); or the periodic backstop.
   // Automatic starts wait until it has held its target for a while with its schedule flat
-  // for 4 h ahead. One heater at a time; Auto heaters sharing its zones hold their output
-  // during the test so it measures this heater alone.
+  // for 4 h ahead. One heater at a time.
   const auto links = this->links_(in);
   const auto modes = this->modes_(in);
   for (int h = 0; h < this->nh_; h++) {
-    const bool is_auto = modes[h] == HeaterMode::AUTO;
-    const float t = this->reg_temp_[h];
-    const float g = this->reg_target_[h];
-    const bool live = is_auto && links[h] != 0 && !this->out_[h].min_boost() && !std::isnan(t) && !std::isnan(g);
-    if (this->tune_request_[h] && !is_auto) {
-      this->tune_request_[h] = false;
-      this->log_("Retune request dropped: heater not in Auto");
-    }
-    const bool holding = live && fabsf(t - g) < TUNE_HOLD_BAND;
-    if (!holding) {
-      this->tune_hold_since_[h] = 0;
-      this->hold_power_[h] = -1.0f;
-    } else {
-      this->hold_power_[h] = smooth_hold(this->hold_power_[h], this->demand_[h]);
-      if (this->tune_hold_since_[h] == 0)
-        this->tune_hold_since_[h] = in.now;
-    }
+    const bool live = this->track_hold_(in, h);
     if (this->applied_kp_[h] < 0.0f)
       continue;  // gains not written yet (just booted or just tuned)
-
     const char *why = nullptr;
     if (this->tune_request_[h] && live) {
       why = "requested";
-    } else {
-      if (!in.auto_tune || !in.time_valid || !holding ||
-          !elapsed(in.now, this->tune_hold_since_[h], this->t_.tune_hold))
-        continue;
-      const TuneSituation now{links[h], zone_peers(h, links, modes), this->hold_power_[h], g, in.utc_day};
+    } else if (in.auto_tune && in.time_valid && this->tune_hold_since_[h] != 0 &&
+               elapsed(in.now, this->tune_hold_since_[h], this->t_.tune_hold)) {
+      const TuneSituation now{links[h], zone_peers(h, links, modes), this->hold_power_[h], this->reg_target_[h],
+                              in.utc_day};
       why = tune_reason(this->persist_.tuned[h], now, this->t_.retune_days);
-      if (why == nullptr || !in.scheduled_at || !schedule_flat(links[h], this->nz_, in.minute_of_day, in.scheduled_at))
-        continue;
+      if (why != nullptr &&
+          (!in.scheduled_at || !schedule_flat(links[h], this->nz_, in.minute_of_day, in.scheduled_at)))
+        why = nullptr;
     }
-
-    const float hold = this->hold_power_[h] >= 0.0f ? this->hold_power_[h] : this->demand_[h];
-    const RelayBand band = relay_band(hold);
-    const uint8_t peers = zone_peers(h, links, modes);
-    for (int k = 0; k < this->nh_; k++)
-      if ((peers >> k) & 1U)
-        this->freeze_[k] = this->demand_[k];
-    PidPort &pid = this->io_.pid(h);
-    pid.start_autotune(TUNE_NOISE_BAND, band.positive, band.negative);
-    this->tuning_[h] = true;
-    this->tuning_heater_ = h;
-    this->tune_request_[h] = false;
-    this->tune_start_ms_[h] = in.now;
-    this->tune_start_power_[h] = hold;
-    this->tune_peers_start_[h] = peers;
-    this->tune_hold_since_[h] = 0;
-    this->log_(format("Heater %d self-tune started (%s) at %.1f C: relay %.0f-%.0f %% power%s", h + 1, why,
-                      pid.target(), band.negative * 100.0f, band.positive * 100.0f,
-                      peers ? ", heaters sharing its zones held" : ""));
-    return;
+    if (why != nullptr) {
+      this->start_tune_(in, h, zone_peers(h, links, modes), why);
+      return;
+    }
   }
+}
+
+/// Follows how long, and on how much power, an Auto heater has held its target. Returns
+/// whether it could be tuned now (Auto, linked, live, not boosting).
+bool Controller::track_hold_(const Inputs &in, int h) {
+  const bool is_auto = in.heaters[h].mode == HeaterMode::AUTO;
+  const float t = this->reg_temp_[h];
+  const float g = this->reg_target_[h];
+  const bool live =
+      is_auto && in.heaters[h].links != 0 && !this->out_[h].min_boost() && !std::isnan(t) && !std::isnan(g);
+  if (this->tune_request_[h] && !is_auto) {
+    this->tune_request_[h] = false;
+    this->log_("Retune request dropped: heater not in Auto");
+  }
+  if (live && fabsf(t - g) < TUNE_HOLD_BAND) {
+    this->hold_power_[h] = smooth_hold(this->hold_power_[h], this->demand_[h]);
+    if (this->tune_hold_since_[h] == 0)
+      this->tune_hold_since_[h] = in.now;
+  } else {
+    this->tune_hold_since_[h] = 0;
+    this->hold_power_[h] = -1.0f;
+  }
+  return live;
+}
+
+/// Starts heater h's relay test. Auto heaters sharing its zones (`peers`) hold their output
+/// during it, so it measures this heater alone.
+void Controller::start_tune_(const Inputs &in, int h, uint8_t peers, const char *why) {
+  const float hold = this->hold_power_[h] >= 0.0f ? this->hold_power_[h] : this->demand_[h];
+  const RelayBand band = relay_band(hold);
+  for (int k = 0; k < this->nh_; k++)
+    if ((peers >> k) & 1U)
+      this->freeze_[k] = this->demand_[k];
+  PidPort &pid = this->io_.pid(h);
+  pid.start_autotune(TUNE_NOISE_BAND, band.positive, band.negative);
+  this->tuning_[h] = true;
+  this->tuning_heater_ = h;
+  this->tune_request_[h] = false;
+  this->tune_start_ms_[h] = in.now;
+  this->tune_start_power_[h] = hold;
+  this->tune_peers_start_[h] = peers;
+  this->tune_hold_since_[h] = 0;
+  this->log_(format("Heater %d self-tune started (%s) at %.1f C: relay %.0f-%.0f %% power%s", h + 1, why, pid.target(),
+                    band.negative * 100.0f, band.positive * 100.0f, peers ? ", heaters sharing its zones held" : ""));
 }
 
 // ---------------------------------------------------------------------------

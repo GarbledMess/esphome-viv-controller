@@ -27,6 +27,18 @@ enum class Target : uint8_t { NONE, AUX, HA, SOUND };
 enum class Src : uint8_t { NONE, TEMP, HUM, DEV, HEAT, ALARM, SCRAM, JOB, HA, TIME };
 enum class Op : uint8_t { FLAG, LT, GT, EQ, NE };
 
+static constexpr int MAX_JOBS = 16;
+static constexpr size_t MAX_TEXT = 255;  ///< longest job line (a Home Assistant text entity's limit)
+
+/// What a job may refer to: z1..zN, h1..hN, aux1..auxN, job1..jobN. The defaults are the
+/// standard controller (packages/controller/vivarium.yaml); the device passes its own counts.
+struct Limits {
+  int zones{3};
+  int heaters{4};
+  int aux{4};
+  int jobs{8};
+};
+
 struct Source {
   Src kind{Src::NONE};
   int idx{0};  // zone, heater or job (0-based)
@@ -37,10 +49,11 @@ struct Job {
   std::string error;  // why the text didn't parse ("" if it did, or if empty)
   std::string name;
   Run run{Run::NONE};
-  int from{-1}, to{-1};  // window, minutes of day; -1 = all day
-  std::vector<int> at;   // TIMES: minutes of day
-  int every{0};          // EVERY: minutes
-  uint32_t for_s{0};     // pulse length; 0 = follow the trigger
+  int from{-1};         // window start, minute of day; -1 = all day
+  int to{-1};           // window end
+  std::vector<int> at;  // TIMES: minutes of day
+  int every{0};         // EVERY: minutes
+  uint32_t for_s{0};    // pulse length; 0 = follow the trigger
   bool has_cond{false};
   Source src;
   Op op{Op::FLAG};
@@ -51,7 +64,8 @@ struct Job {
   uint32_t max_s{0};   // longest single run, 0 = no limit
   uint32_t rest_s{0};  // off at least this long between runs
   // One Home Assistant entity (optionally an attribute) a job can read, in if= and/or level=.
-  std::string ha_entity, ha_attr;
+  std::string ha_entity;
+  std::string ha_attr;
   // level=: a value worked out continuously from a source, sent as {level} while running.
   bool has_level{false};
   Source level_src;
@@ -59,13 +73,15 @@ struct Job {
   float step{1.0f};
   Target target{Target::NONE};
   int aux{0};  // 0-based
-  std::string start, stop, entity;
+  std::string start;
+  std::string stop;
+  std::string entity;
   std::string sound;  // buzzer tune when it starts: chirp, chime, alert, scram, or an RTTTL string
   std::vector<std::pair<std::string, std::string>> data;
 };
 
 /// Parses one job line. Empty text gives an invalid job with no error (an unused slot).
-Job parse_job(const std::string &text);
+Job parse_job(const std::string &text, const Limits &limits = Limits());
 /// Threshold in force at minute m (-1 = clock not set: first value).
 float threshold_at(const Job &j, int m);
 /// Human-readable source name, e.g. "Zone 1 humidity".
@@ -86,7 +102,6 @@ struct Transition {
 
 class Engine {
  public:
-  static constexpr int MAX_JOBS = 16;
   struct Inputs {
     uint32_t now_ms{0};
     int minute{-1};                              // local minute of day, -1 = clock not set
@@ -97,6 +112,9 @@ class Engine {
   };
 
   void resize(int n) { this->n_ = n > MAX_JOBS ? MAX_JOBS : n; }
+  /// What job text may refer to (zones, heaters, aux relays): the device's own counts.
+  void set_limits(const Limits &limits) { this->limits_ = limits; }
+  const Limits &limits() const { return this->limits_; }
   int size() const { return this->n_; }
   void set_def(int i, const std::string &text);
   void set_enabled(int i, bool en);
@@ -139,12 +157,26 @@ class Engine {
     uint32_t sent_ms{0};
     std::string note;  // e.g. "08:00 skipped: resting"
   };
+  /// What the trigger wants this tick: on while `level` holds (always / window / when), or one
+  /// run at an `event` (times / every).
+  struct Want {
+    bool level{false};
+    bool event{false};
+    std::string reason;
+  };
+  float update_level_(int i, const Inputs &in, const std::vector<bool> &was_running);
+  Want want_(int i, const Inputs &in, const std::vector<bool> &was_running);
+  bool condition_(int i, const Inputs &in, const std::vector<bool> &was_running, std::string &reason);
+  bool event_due_(int i, const Inputs &in);
   bool in_window_(const Job &j, int m) const;
+  void advance_(int i, uint32_t now, const Want &w);
+  void send_level_(int i, uint32_t now, float level);
   void start_(int i, uint32_t now, const std::string &why, uint32_t for_s);
   void stop_(int i, uint32_t now, const std::string &why);
-  float source_value_(int i, const Source &s, const Inputs &in, const bool *was_running) const;
+  float source_value_(int i, const Source &s, const Inputs &in, const std::vector<bool> &was_running) const;
 
   int n_{0};
+  Limits limits_;
   Job jobs_[MAX_JOBS];
   std::string text_[MAX_JOBS];
   bool set_[MAX_JOBS]{};

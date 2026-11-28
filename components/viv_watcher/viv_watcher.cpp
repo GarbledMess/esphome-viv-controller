@@ -26,10 +26,14 @@ void VivWatcher::setup() {
     this->logic_.set_tripped(tripped);
 }
 
+void VivWatcher::save_tripped_(bool tripped) {
+  this->pref_.save(&tripped);
+  global_preferences->sync();  // now, not at the next flash_write_interval: a cut must survive a power cut
+}
+
 void VivWatcher::reset() {
   this->logic_.reset();
-  bool tripped = false;
-  this->pref_.save(&tripped);
+  this->save_tripped_(false);
   ESP_LOGW(TAG, "Trip reset by user");
   this->decide_(millis());
 }
@@ -94,10 +98,8 @@ void VivWatcher::decide_(uint32_t now) {
   const WatchDecision d = this->logic_.update(in, bus_age, test, &cut);
   if (!cut.empty())
     ESP_LOGE(TAG, "CUT: %s", cut.c_str());
-  if (this->logic_.tripped() != was_tripped) {
-    bool tripped = this->logic_.tripped();
-    this->pref_.save(&tripped);
-  }
+  if (this->logic_.tripped() != was_tripped)
+    this->save_tripped_(this->logic_.tripped());
 
   if (this->relay_ != nullptr && d.allow != this->relay_->state) {
     if (d.allow) {

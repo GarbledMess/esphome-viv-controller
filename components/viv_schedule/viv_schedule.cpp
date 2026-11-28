@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #ifdef VIV_SD
 #include <dirent.h>
@@ -13,16 +14,14 @@
 
 #include "esphome/core/log.h"
 
-#ifdef VIV_SCHEDULE_WEB
-#include "web_assets.h"
-#endif
-
 namespace esphome {
 namespace viv_schedule {
 
 static const char *const TAG = "viv_schedule";
-static constexpr uint32_t STORE_MAGIC = 0x52535631;  // "RSV1"
-static constexpr uint32_t RELAY_MAGIC = 0x52524C31;  // "RRL1"
+static constexpr uint32_t STORE_MAGIC = 0x52535631;                                    // "RSV1"
+static constexpr uint32_t RELAY_MAGIC = 0x52524C31;                                    // "RRL1"
+static const char *const FALLBACK_SCHEDULE = "08:00=30/smooth/60;20:00=24/smooth/60";  // a zone with no default
+static constexpr uint32_t RELAY_SAVE_MINUTES = 30;  // relay statistics are written this often (flash wear)
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -74,7 +73,8 @@ void VivSchedule::loop() {
 void VivSchedule::setup() {
   this->engine_.resize((int) this->jobs_.size());
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
-  this->pref_ = global_preferences->make_preference<ScheduleStore>(fnv1_hash("viv_schedule_v1"));
+  // v2: room for 8 zones (v1 had 4, so v1 schedules are not read back: the defaults apply once).
+  this->pref_ = global_preferences->make_preference<ScheduleStore>(fnv1_hash("viv_schedule_v2"));
   if (!this->pref_.load(&this->store_) || this->store_.magic != STORE_MAGIC) {
     ESP_LOGI(TAG, "No stored schedules, applying defaults");
     this->apply_defaults_();
@@ -96,7 +96,23 @@ void VivSchedule::setup() {
 
   this->publish_texts_();
 
-  // Relay statistics: restore, then track every state change.
+  this->setup_relay_stats_();
+#ifdef VIV_SD
+  this->setup_sd_();
+#endif
+  this->log_event("Controller started");
+#ifdef USE_API_CUSTOM_SERVICES
+  this->register_service(&VivSchedule::api_set_zone_schedule, "set_zone_schedule", {"zone", "schedule"});
+#endif
+
+#ifdef VIV_SCHEDULE_WEB
+  this->handler_ = new ScheduleWebHandler(this);  // NOLINT(cppcoreguidelines-owning-memory)
+  web_server_base::global_web_server_base->add_handler(this->handler_);
+#endif
+}
+
+/// Relay statistics: restore, then count every switch-on and the time on.
+void VivSchedule::setup_relay_stats_() {
   this->relay_pref_ = global_preferences->make_preference<RelayStore>(fnv1_hash("viv_relays_v1"));
   if (!this->relay_pref_.load(&this->relay_store_) || this->relay_store_.magic != RELAY_MAGIC) {
     this->relay_store_ = RelayStore{};
@@ -121,51 +137,43 @@ void VivSchedule::setup() {
       this->log_event(rr.name + (state ? " ON" : " OFF"));
     });
   }
+}
 
 #ifdef VIV_SD
-  {
-    // Binary log layout: values (x10) first, then relay bits. Must match update().
-    rlog::Layout l;
-    for (auto &z : this->zones_) {
-      l.names.push_back(z.name + " temperature");
-      if (z.humidity != nullptr)
-        l.names.push_back(z.name + " humidity");
-      l.names.push_back(z.name + " target");
-    }
-    for (auto &h : this->heaters_)
-      l.names.push_back(h.name + " output");
-    if ((int) l.names.size() > rlog::MAX_VALUES) {
-      ESP_LOGW(TAG, "Too many logged values; keeping the first %d", rlog::MAX_VALUES);
-      l.names.resize(rlog::MAX_VALUES);
-    }
-    l.n_values = (uint8_t) l.names.size();
-    for (auto &r : this->relays_)
-      l.names.push_back(r.name);
-    l.n_relays = (uint8_t) this->relays_.size();
-    l.record_size = rlog::record_size_for(l.n_values);
-    this->sd_.set_layout(l);
-    this->sd_.start();
-    ESP_LOGI(TAG, "SD log: %d values, %d relays, %d-byte records", l.n_values, l.n_relays, l.record_size);
+/// The binary log's layout (values x10 first, then relay bits: must match update()), then start it.
+void VivSchedule::setup_sd_() {
+  rlog::Layout l;
+  for (auto &z : this->zones_) {
+    l.names.push_back(z.name + " temperature");
+    if (z.humidity != nullptr)
+      l.names.push_back(z.name + " humidity");
+    l.names.push_back(z.name + " target");
   }
-#endif
-  this->log_event("Controller started");
-#ifdef USE_API_CUSTOM_SERVICES
-  this->register_service(&VivSchedule::api_set_zone_schedule, "set_zone_schedule", {"zone", "schedule"});
-#endif
-
-#ifdef VIV_SCHEDULE_WEB
-  this->handler_ = new ScheduleWebHandler(this);  // NOLINT(cppcoreguidelines-owning-memory)
-  web_server_base::global_web_server_base->add_handler(this->handler_);
-#endif
+  for (auto &h : this->heaters_)
+    l.names.push_back(h.name + " output");
+  if (static_cast<int>(l.names.size()) > rlog::MAX_VALUES) {
+    ESP_LOGW(TAG, "Too many logged values; keeping the first %d", rlog::MAX_VALUES);
+    l.names.resize(rlog::MAX_VALUES);
+  }
+  l.n_values = static_cast<uint8_t>(l.names.size());
+  for (auto &r : this->relays_)
+    l.names.push_back(r.name);
+  l.n_relays = static_cast<uint8_t>(this->relays_.size());
+  l.record_size = rlog::record_size_for(l.n_values);
+  this->sd_.set_layout(l);
+  this->sd_.start();
+  ESP_LOGI(TAG, "SD log: %d values, %d relays, %d-byte records", l.n_values, l.n_relays, l.record_size);
 }
+#endif
 
 void VivSchedule::apply_defaults_() {
   this->store_ = ScheduleStore{};
   this->store_.magic = STORE_MAGIC;
-  for (int z = 0; z < MAX_ZONES; z++) {
-    std::string d = this->defaults_[z].empty() ? "08:00=30/smooth/60;20:00=24/smooth/60" : this->defaults_[z];
-    if (z < (int) this->zones_.size() && !this->set_schedule_string(z, d))
+  for (int z = 0; z < this->zone_count(); z++) {
+    const std::string d = this->defaults_[z].empty() ? std::string(FALLBACK_SCHEDULE) : this->defaults_[z];
+    if (!this->set_schedule_string(z, d)) {
       ESP_LOGW(TAG, "Default schedule for zone %d is invalid", z + 1);
+    }
   }
   this->save_();
 }
@@ -192,7 +200,7 @@ void VivSchedule::dump_config() {
 }
 
 bool VivSchedule::set_schedule_string(int zone, const std::string &text) {
-  if (zone < 0 || zone >= MAX_ZONES)
+  if (zone < 0 || zone >= this->zone_count())
     return false;
   std::vector<SchedulePoint> pts;
   if (!parse_schedule(text, pts)) {
@@ -204,9 +212,7 @@ bool VivSchedule::set_schedule_string(int zone, const std::string &text) {
     this->store_.points[zone][i] = pts[i];
   this->save_();
   this->publish_texts_();
-  ESP_LOGI(TAG, "Zone %d schedule set: %s", zone + 1, this->get_schedule_string(zone).c_str());
-  if (zone < (int) this->zones_.size())
-    this->log_event(this->zones_[zone].name + " schedule set: " + this->get_schedule_string(zone));
+  this->log_event(this->zones_[zone].name + " schedule set: " + this->get_schedule_string(zone));
   return true;
 }
 
@@ -257,7 +263,7 @@ float VivSchedule::current_target(int zone) const {
 // ---------------------------------------------------------------------------
 void VivSchedule::update() {
   // Persist relay statistics every 30 minutes (limits flash wear).
-  if (++this->minutes_since_relay_save_ >= 30 && !this->relays_.empty()) {
+  if (++this->minutes_since_relay_save_ >= RELAY_SAVE_MINUTES && !this->relays_.empty()) {
     this->minutes_since_relay_save_ = 0;
     this->save_relays_();
   }
@@ -502,9 +508,21 @@ std::string VivSchedule::history_json(int step) const {
   return serialize(doc);
 }
 
+const WebAsset *VivSchedule::find_web_asset(const char *path, size_t len) const {
+  for (const WebAsset &a : this->web_assets_)
+    if (strlen(a.path) == len && memcmp(a.path, path, len) == 0)
+      return &a;
+  return nullptr;
+}
+
 void VivSchedule::api_set_zone_schedule(int32_t zone, std::string schedule) {
-  if (!this->set_schedule_string(zone - 1, schedule))
-    ESP_LOGW(TAG, "set_zone_schedule: invalid schedule for zone %d", (int) zone);
+  if (zone < 1 || zone > this->zone_count()) {
+    ESP_LOGW(TAG, "set_zone_schedule: there's no zone %d", static_cast<int>(zone));
+    return;
+  }
+  if (!this->set_schedule_string(zone - 1, schedule)) {
+    ESP_LOGW(TAG, "set_zone_schedule: invalid schedule for zone %d", static_cast<int>(zone));
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -541,7 +559,7 @@ bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
   StringRef url = request->url_to(buf);
   const std::string u(url.c_str(), url.size());
   if (request->method() == HTTP_GET)
-    return find_web_asset(url.c_str(), url.size()) != nullptr || is_api_get(u);
+    return this->parent_->find_web_asset(url.c_str(), url.size()) != nullptr || is_api_get(u);
   if (request->method() == HTTP_POST)
     return u == "/api/schedule" || u == "/api/jobs";
   return false;
@@ -551,85 +569,83 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
   char buf[AsyncWebServerRequest::URL_BUF_SIZE];
   StringRef url = request->url_to(buf);
   const std::string u(url.c_str(), url.size());
+  if (request->method() == HTTP_POST) {
+    if (u == "/api/jobs")
+      this->post_job_(request);
+    else
+      this->post_schedule_(request);
+    return;
+  }
+  if (const WebAsset *asset = this->parent_->find_web_asset(url.c_str(), url.size())) {
+    AsyncWebServerResponse *response = request->beginResponse(200, asset->content_type, asset->data, asset->size);
+    response->addHeader("Content-Encoding", "gzip");
+    request->send(response);
+    return;
+  }
+  this->get_api_(request, u);
+}
 
-  if (request->method() == HTTP_GET) {
-    if (const WebAsset *asset = find_web_asset(url.c_str(), url.size())) {
-      AsyncWebServerResponse *response = request->beginResponse(200, asset->content_type, asset->data, asset->size);
-      response->addHeader("Content-Encoding", "gzip");
-      request->send(response);
-      return;
-    }
-  }
+void ScheduleWebHandler::get_api_(AsyncWebServerRequest *request, const std::string &u) {
+  auto json = [request](const std::string &body) {
+    request->send(request->beginResponse(200, "application/json", body));
+  };
   if (u == "/api/state") {
-    request->send(request->beginResponse(200, "application/json", this->parent_->state_json()));
-    return;
-  }
-  if (u == "/api/history") {
-    const int step = request->hasArg("step") ? atoi(request->arg("step").c_str()) : 5;
-    request->send(request->beginResponse(200, "application/json", this->parent_->history_json(step)));
-    return;
-  }
-  if (u == "/api/logs") {
-    request->send(request->beginResponse(200, "application/json", this->parent_->logs_json()));
-    return;
-  }
-  if (u == "/logs") {
+    json(this->parent_->state_json());
+  } else if (u == "/api/history") {
+    json(this->parent_->history_json(request->hasArg("step") ? atoi(request->arg("step").c_str()) : 5));
+  } else if (u == "/api/logs") {
+    json(this->parent_->logs_json());
+  } else if (u == "/api/jobs") {
+    json(this->parent_->jobs_json());
 #ifdef VIV_SD
+  } else if (u == "/logs") {
     const std::string name = request->hasArg("f") ? request->arg("f") : "";
-    const bool csv = request->hasArg("fmt") && request->arg("fmt") == "csv";
-    this->serve_file_(request, name, csv);
+    this->serve_file_(request, name, request->hasArg("fmt") && request->arg("fmt") == "csv");
+  } else if (u == "/api/logdata") {
+    this->serve_logdata_(request);
+  } else if (u == "/api/logsummary") {
+    this->serve_summary_(request);
 #else
+  } else if (u == "/logs") {
     request->send(404, "text/plain", "No SD card support in this build");
-#endif
-    return;
-  }
-  if (u == "/api/logdata" || u == "/api/logsummary") {
-#ifdef VIV_SD
-    if (u == "/api/logdata") {
-      this->serve_logdata_(request);
-    } else {
-      this->serve_summary_(request);
-    }
-#else
+  } else if (u == "/api/logdata" || u == "/api/logsummary") {
     JsonDocument doc;
     doc["days"].to<JsonArray>();
     send_json(request, 200, doc);
 #endif
-    return;
+  } else {
+    request->send(404);
   }
-  if (u == "/api/jobs") {
-    if (request->method() == HTTP_GET) {
-      request->send(request->beginResponse(200, "application/json", this->parent_->jobs_json()));
-      return;
-    }
-    // POST i=N (1-based) [&def=...] [&en=0|1] [&run=1]
-    const int i = request->hasArg("i") ? atoi(request->arg("i").c_str()) - 1 : -1;
-    const bool has_def = request->hasArg("def");
-    const std::string def = has_def ? std::string(request->arg("def")) : std::string();
-    const int en = request->hasArg("en") ? (request->arg("en") == "1" ? 1 : 0) : -1;
-    const bool run = request->hasArg("run") && request->arg("run") == "1";
-    const std::string err = this->parent_->queue_job(i, has_def, def, en, run);
-    if (!err.empty()) {
-      send_error(request, err);
-      return;
-    }
+}
+
+// POST /api/jobs: i=N (1-based) [&def=...] [&en=0|1] [&run=1]
+void ScheduleWebHandler::post_job_(AsyncWebServerRequest *request) {
+  const int i = request->hasArg("i") ? atoi(request->arg("i").c_str()) - 1 : -1;
+  const bool has_def = request->hasArg("def");
+  const std::string def = has_def ? std::string(request->arg("def")) : std::string();
+  int en = -1;
+  if (request->hasArg("en"))
+    en = request->arg("en") == "1" ? 1 : 0;
+  const bool run = request->hasArg("run") && request->arg("run") == "1";
+  const std::string err = this->parent_->queue_job(i, has_def, def, en, run);
+  if (err.empty())
     send_ok(request);
+  else
+    send_error(request, err);
+}
+
+// POST /api/schedule: zone=N (1-based) & s=schedule text
+void ScheduleWebHandler::post_schedule_(AsyncWebServerRequest *request) {
+  const int zone = request->hasArg("zone") ? atoi(request->arg("zone").c_str()) - 1 : -1;
+  const std::string s = request->hasArg("s") ? request->arg("s") : "";
+  std::vector<SchedulePoint> pts;
+  if (zone < 0 || zone >= this->parent_->zone_count() || !parse_schedule(s, pts)) {
+    send_error(request, "invalid schedule");
     return;
   }
-  if (u == "/api/schedule") {
-    const int zone = request->hasArg("zone") ? atoi(request->arg("zone").c_str()) - 1 : -1;
-    const std::string s = request->hasArg("s") ? request->arg("s") : "";
-    std::vector<SchedulePoint> pts;
-    if (zone < 0 || zone >= this->parent_->zone_count() || !parse_schedule(s, pts)) {
-      send_error(request, "invalid schedule");
-      return;
-    }
-    // Requests run on the HTTP server task: apply (flash write, publish) on the main loop.
-    this->parent_->queue_schedule(zone, s);
-    send_ok(request);
-    return;
-  }
-  request->send(404);
+  // Requests run on the HTTP server task: apply (flash write, publish) on the main loop.
+  this->parent_->queue_schedule(zone, s);
+  send_ok(request);
 }
 
 #ifdef VIV_SD
@@ -638,6 +654,12 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
 // (never while sending to the network), so logging is never held up.
 // ---------------------------------------------------------------------------
 namespace {
+
+constexpr size_t CHUNK = 4096;              // bytes read from the card at a time
+constexpr int SPARSE_READS = 32;            // single-record reads per file open
+constexpr int MAX_DATA_DAYS = 400;          // /api/logdata
+constexpr int MAX_SUMMARY_DAYS = 3660;      // /api/logsummary
+constexpr int MAX_POINTS_PER_REPLY = 2000;  // /api/logdata thins its rows to about this many
 
 /// Sends a response in HTTP chunks; also an ArduinoJson output, so a document can be
 /// serialised straight to the network.
@@ -767,6 +789,48 @@ void send_streamed(AsyncWebServerRequest *request, const JsonDocument &doc) {
   out.end();
 }
 
+/// One record as a CSV line (no newline); "" for an empty slot.
+std::string csv_line(const rlog::Info &info, const uint8_t *r) {
+  const uint32_t t = rlog::get_u32(r);
+  if (t == 0)
+    return "";
+  char tb[64];
+  if (t & rlog::UPTIME_FLAG) {
+    // Clock not set: empty unix_time, time since boot instead of a date.
+    snprintf(tb, sizeof(tb), ",+%us since boot", static_cast<unsigned>(t & ~rlog::UPTIME_FLAG));
+  } else {
+    const time_t tt = t;
+    struct tm lt{};
+    localtime_r(&tt, &lt);
+    snprintf(tb, sizeof(tb), "%u,%04d-%02d-%02d %02d:%02d:%02d", static_cast<unsigned>(t), lt.tm_year + 1900,
+             lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
+  }
+  std::string line = tb;
+  for (int i = 0; i < info.n_values; i++)
+    line += "," + fmt_value(rlog::get_i16(r + 4 + 2 * i));
+  const uint8_t bits = r[4 + 2 * info.n_values];
+  for (int i = 0; i < info.n_relays; i++)
+    line += (bits & (1U << i)) ? ",1" : ",0";
+  return line;
+}
+
+std::string csv_header(const rlog::Info &info) {
+  std::string line = "unix_time,local_time";
+  for (const auto &n : info.names) {
+    std::string c = n;
+    std::replace_if(c.begin(), c.end(), [](char ch) { return ch == ',' || ch == '"'; }, ' ');
+    line += "," + c;
+  }
+  return line;
+}
+
+void attachment(httpd_req_t *req, const char *type, const std::string &filename) {
+  char disp[80];
+  snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", filename.c_str());
+  httpd_resp_set_type(req, type);
+  httpd_resp_set_hdr(req, "Content-Disposition", disp);
+}
+
 }  // namespace
 
 void ScheduleWebHandler::serve_file_(AsyncWebServerRequest *request, const std::string &name, bool csv) {
@@ -777,86 +841,61 @@ void ScheduleWebHandler::serve_file_(AsyncWebServerRequest *request, const std::
   }
   const std::string path = std::string(SD_LOG_DIR) + "/" + name;
   const bool is_rlog = name.size() > 4 && name.compare(name.size() - 4, 4, ".rlg") == 0;
-  httpd_req_t *req = *request;
-  std::vector<uint8_t> buf(4096);
+  if (csv && is_rlog)
+    this->serve_csv_(request, path, name.substr(0, name.size() - 4) + ".csv");
+  else
+    this->serve_raw_(request, path, name, is_rlog ? "application/octet-stream" : "text/plain");
+}
 
-  if (!csv || !is_rlog) {
-    // Raw file, streamed in 4 kB pieces.
-    long off = 0;
-    long n = locked_read(sd, path, off, buf.data(), buf.size());
-    if (n < 0) {
-      request->send(404, "text/plain", "Not found");
-      return;
-    }
-    char disp[64];
-    snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", name.c_str());
-    httpd_resp_set_type(req, is_rlog ? "application/octet-stream" : "text/plain");
-    httpd_resp_set_hdr(req, "Content-Disposition", disp);
-    while (n > 0) {
-      if (httpd_resp_send_chunk(req, (const char *) buf.data(), n) != ESP_OK)
-        return;
-      off += n;
-      if (n < (long) buf.size())
-        break;
-      n = locked_read(sd, path, off, buf.data(), buf.size());
-    }
-    httpd_resp_send_chunk(req, nullptr, 0);
+/// A file as it is, streamed in 4 kB pieces.
+void ScheduleWebHandler::serve_raw_(AsyncWebServerRequest *request, const std::string &path, const std::string &name,
+                                    const char *type) {
+  SdLogger &sd = this->parent_->sd();
+  std::vector<uint8_t> buf(CHUNK);
+  long off = 0;
+  long n = locked_read(sd, path, off, buf.data(), buf.size());
+  if (n < 0) {
+    request->send(404, "text/plain", "Not found");
     return;
   }
+  httpd_req_t *req = *request;
+  attachment(req, type, name);
+  while (n > 0) {
+    if (httpd_resp_send_chunk(req, reinterpret_cast<const char *>(buf.data()), n) != ESP_OK)
+      return;
+    off += n;
+    if (n < static_cast<long>(buf.size()))
+      break;
+    n = locked_read(sd, path, off, buf.data(), buf.size());
+  }
+  httpd_resp_send_chunk(req, nullptr, 0);
+}
 
-  // RLOG -> CSV on the fly
+/// An RLOG file converted to CSV on the fly.
+void ScheduleWebHandler::serve_csv_(AsyncWebServerRequest *request, const std::string &path,
+                                    const std::string &filename) {
+  SdLogger &sd = this->parent_->sd();
   rlog::Info info;
   long size = 0;
   if (!locked_info(sd, path, info, true, &size)) {
     request->send(404, "text/plain", "Not an RLOG file");
     return;
   }
+  httpd_req_t *req = *request;
+  attachment(req, "text/csv", filename);
+  ChunkWriter out(req);
+  out.add(csv_header(info) + "\n");
   const long rs = info.record_size;
   const long total = info.slots ? info.slots : std::max(0L, (size - info.header_size) / rs);
-  char disp[72];
-  snprintf(disp, sizeof(disp), "attachment; filename=\"%.*s.csv\"", (int) (name.size() - 4), name.c_str());
-  httpd_resp_set_type(req, "text/csv");
-  httpd_resp_set_hdr(req, "Content-Disposition", disp);
-  ChunkWriter out(req);
-  std::string line = "unix_time,local_time";
-  for (auto &n : info.names) {
-    std::string c = n;
-    for (auto &ch : c)
-      if (ch == ',' || ch == '"')
-        ch = ' ';
-    line += "," + c;
-  }
-  out.add(line + "\n");
-  const long per = (long) buf.size() / rs;
+  std::vector<uint8_t> buf(CHUNK);
+  const long per = static_cast<long>(buf.size()) / rs;
   for (long first = 0; first < total && out.ok; first += per) {
     const long want = std::min(per, total - first);
     const long n = locked_read(sd, path, info.header_size + first * rs, buf.data(), want * rs);
-    if (n <= 0)
-      break;
     for (long k = 0; k < n / rs; k++) {
-      const uint8_t *r = buf.data() + k * rs;
-      const uint32_t t = rlog::get_u32(r);
-      if (t == 0)
-        continue;  // empty slot
-      char tb[64];
-      if (t & rlog::UPTIME_FLAG) {
-        // Clock not set: empty unix_time, time since boot instead of a date.
-        snprintf(tb, sizeof(tb), ",+%us since boot", (unsigned) (t & ~rlog::UPTIME_FLAG));
-        line = tb;
-      } else {
-        time_t tt = t;
-        struct tm lt{};
-        localtime_r(&tt, &lt);
-        snprintf(tb, sizeof(tb), "%u,%04d-%02d-%02d %02d:%02d:%02d", (unsigned) t, lt.tm_year + 1900, lt.tm_mon + 1,
-                 lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
-        line = tb;
-      }
-      for (int i = 0; i < info.n_values; i++)
-        line += "," + fmt_value(rlog::get_i16(r + 4 + 2 * i));
-      const uint8_t bits = r[4 + 2 * info.n_values];
-      for (int i = 0; i < info.n_relays; i++)
-        line += (bits & (1 << i)) ? ",1" : ",0";
-      out.add(line + "\n");
+      const std::string line = csv_line(info, buf.data() + k * rs);
+      if (!line.empty())
+        out.add(line + "\n");
     }
     if (n < want * rs)
       break;
@@ -864,27 +903,68 @@ void ScheduleWebHandler::serve_file_(AsyncWebServerRequest *request, const std::
   out.end();
 }
 
+namespace {
+
+/// The records of one day file at every `step`th slot from slot 0. Dense spans are read in one
+/// go, sparse ones slot by slot (up to 32 seeks per open). Each record is passed to `row`.
+template <typename F>
+void each_sampled(SdLogger &sd, const std::string &path, const rlog::Info &info, int step, F row) {
+  const long rs = info.record_size;
+  std::vector<uint8_t> buf(CHUNK);
+  for (int s0 = 0; s0 < info.slots;) {
+    const int span = std::min<int>(static_cast<int>(buf.size() / rs), info.slots - s0);
+    if (step * 2 <= span) {  // dense: one read, every step-th record of it
+      const long n = locked_read(sd, path, info.header_size + s0 * rs, buf.data(), span * rs);
+      if (n <= 0)
+        return;
+      for (long k = 0; k < n / rs; k += step)
+        row(buf.data() + k * rs);
+      s0 += ((span + step - 1) / step) * step;
+      continue;
+    }
+    const int count = std::min(SPARSE_READS, (info.slots - s0 + step - 1) / step);
+    int got = 0;
+    if (!sd.present() || !sd.lock())
+      return;
+    FILE *f = fopen(path.c_str(), "rb");
+    for (; f != nullptr && got < count; got++) {
+      if (fseek(f, info.header_size + static_cast<long>(s0 + got * step) * rs, SEEK_SET) != 0 ||
+          fread(buf.data() + got * rs, 1, rs, f) != static_cast<size_t>(rs))
+        break;
+    }
+    if (f != nullptr)
+      fclose(f);
+    sd.unlock();
+    for (int k = 0; k < got; k++)
+      row(buf.data() + k * rs);
+    if (got < count)
+      return;
+    s0 += count * step;
+  }
+}
+
+}  // namespace
+
 // GET /api/logdata?from=YYYYMMDD&days=N&step=M
 // {"step":M,"days":[{"date":"YYYYMMDD","names":[...],"nv":n,"rows":[[t,v1..vn,relaybits],...]},...]}
 // "names"/"nv" are only sent when they differ from the previous day.
 // Only the sampled slots are read: one seek each, or one read for a dense span.
 void ScheduleWebHandler::serve_logdata_(AsyncWebServerRequest *request) {
   SdLogger &sd = this->parent_->sd();
-  uint32_t from;
-  int days;
-  if (!day_range(request, this->parent_->utc_day(), 1, 400, from, days)) {
+  uint32_t from = 0;
+  int days = 0;
+  if (!day_range(request, this->parent_->utc_day(), 1, MAX_DATA_DAYS, from, days)) {
     send_error(request, "from=YYYYMMDD needed");
     return;
   }
   int step = request->hasArg("step") ? atoi(request->arg("step").c_str()) : 1;
-  const int min_step = (days * rlog::SLOTS + 1999) / 2000;  // at most ~2000 points per request
+  const int min_step = (days * rlog::SLOTS + MAX_POINTS_PER_REPLY - 1) / MAX_POINTS_PER_REPLY;
   step = std::max({1, step, min_step});
 
   JsonDocument doc(json::heap_json_allocator());
   doc["step"] = step;
   JsonArray out_days = doc["days"].to<JsonArray>();
   std::vector<std::string> prev_names;
-  std::vector<uint8_t> buf(4096);
   for (int d = 0; d < days; d++) {
     const std::string name = rlog::day_file(from + d);
     const std::string path = std::string(SD_LOG_DIR) + "/" + name;
@@ -892,54 +972,16 @@ void ScheduleWebHandler::serve_logdata_(AsyncWebServerRequest *request) {
     if (!locked_info(sd, path, info, true) || info.slots == 0)
       continue;
     JsonArray rows = add_day(out_days, name, info, prev_names)["rows"].to<JsonArray>();
-    const long rs = info.record_size;
-    // Groups of sampled slots: dense spans are read in one go, sparse ones slot by slot.
-    for (int s0 = 0; s0 < info.slots;) {
-      const int span_slots = std::min<int>((int) (buf.size() / rs), info.slots - s0);
-      std::vector<const uint8_t *> recs;
-      std::vector<uint8_t> sparse;
-      if (step * 2 <= span_slots) {
-        const long n = locked_read(sd, path, info.header_size + s0 * rs, buf.data(), span_slots * rs);
-        if (n <= 0)
-          break;
-        for (int k = 0; k < n / rs; k += step)
-          recs.push_back(buf.data() + k * rs);
-        s0 += ((span_slots + step - 1) / step) * step;
-      } else {
-        // Sparse: up to 32 single-record reads in one locked open.
-        const int count = std::min(32, (info.slots - s0 + step - 1) / step);
-        sparse.resize((size_t) count * rs);
-        if (!sd.present() || !sd.lock())
-          break;
-        FILE *f = fopen(path.c_str(), "rb");
-        int got = 0;
-        if (f != nullptr) {
-          for (int k = 0; k < count; k++) {
-            if (fseek(f, info.header_size + (long) (s0 + k * step) * rs, SEEK_SET) != 0 ||
-                fread(sparse.data() + k * rs, 1, rs, f) != (size_t) rs)
-              break;
-            got++;
-          }
-          fclose(f);
-        }
-        sd.unlock();
-        for (int k = 0; k < got; k++)
-          recs.push_back(sparse.data() + k * rs);
-        s0 += count * step;
-        if (got < count)
-          s0 = info.slots;
-      }
-      for (const uint8_t *r : recs) {
-        const uint32_t t = rlog::get_u32(r);
-        if (t == 0 || (t & rlog::UPTIME_FLAG))
-          continue;
-        JsonArray row = rows.add<JsonArray>();
-        row.add(t);
-        for (int i = 0; i < info.n_values; i++)
-          set_logged(row.add<JsonVariant>(), rlog::get_i16(r + 4 + 2 * i));
-        row.add(r[4 + 2 * info.n_values]);
-      }
-    }
+    each_sampled(sd, path, info, step, [&rows, &info](const uint8_t *r) {
+      const uint32_t t = rlog::get_u32(r);
+      if (t == 0 || (t & rlog::UPTIME_FLAG))
+        return;
+      JsonArray row = rows.add<JsonArray>();
+      row.add(t);
+      for (int i = 0; i < info.n_values; i++)
+        set_logged(row.add<JsonVariant>(), rlog::get_i16(r + 4 + 2 * i));
+      row.add(r[4 + 2 * info.n_values]);
+    });
   }
   send_streamed(request, doc);
 }
@@ -950,7 +992,7 @@ void ScheduleWebHandler::serve_summary_(AsyncWebServerRequest *request) {
   SdLogger &sd = this->parent_->sd();
   uint32_t from;
   int days;
-  if (!day_range(request, this->parent_->utc_day(), 30, 3660, from, days)) {
+  if (!day_range(request, this->parent_->utc_day(), 30, MAX_SUMMARY_DAYS, from, days)) {
     send_error(request, "from=YYYYMMDD needed");
     return;
   }
