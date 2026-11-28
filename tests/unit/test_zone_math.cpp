@@ -93,3 +93,9 @@ TEST_CASE("IndexSet: any size, equal sets compare and fingerprint equal") {
   CHECK(a.intersects(IndexSet::of({40})));
   CHECK_FALSE(a.intersects(IndexSet::of({1, 39})));
 }
+
+TEST_CASE("zone math: an IndexSet from a bitmask") {
+  CHECK(IndexSet::from_mask(0).empty());
+  CHECK(IndexSet::from_mask(0b1001) == IndexSet::of({0, 3}));
+  CHECK(IndexSet::from_mask(0x80000000U) == IndexSet::of({31}));
+}

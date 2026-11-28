@@ -20,6 +20,14 @@ class IndexSet {
       s.add(i);
     return s;
   }
+  /// The set of bits in `mask` (bit i = member i).
+  static IndexSet from_mask(uint32_t mask) {
+    IndexSet s;
+    for (int i = 0; i < 32; i++)
+      if ((mask >> i) & 1U)
+        s.add(i);
+    return s;
+  }
   void add(int i) {
     if (i < 0)
       return;
