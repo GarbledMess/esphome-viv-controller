@@ -203,6 +203,9 @@ class VivControl : public Component,
 
   void read_inputs_(uint32_t now);
   void publish_(uint32_t now);
+  void read_time_(Inputs &in);
+  void publish_zones_heaters_(uint32_t now);
+  void publish_slow_();
   BuzzerMode buzzer_mode_now_() const;
   static void publish_bs_(binary_sensor::BinarySensor *b, bool v) {
     if (b != nullptr)
@@ -214,7 +217,9 @@ class VivControl : public Component,
   std::vector<std::unique_ptr<PidAdapter>> pids_;
   Inputs in_;
   Timing timing_;
-  ESPPreferenceObject pref_;
+  Persistent load_();
+  ESPPreferenceObject pref_;                     // StoredFlags
+  std::vector<ESPPreferenceObject> tune_prefs_;  // one TuneRecord per heater
 
   viv_schedule::VivSchedule *sched_{nullptr};
   time::RealTimeClock *clock_{nullptr};

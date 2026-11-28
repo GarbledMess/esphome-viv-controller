@@ -71,18 +71,8 @@ class ModbusSniffer {
   /// Is there a frame at the start of the buffer?
   Match match_() const {
     const uint8_t fn = this->buf_[1];
-    if (fn == READ_INPUT) {
-      const uint8_t count = this->buf_[2];
-      const bool count_ok = count > 0 && count <= MAX_DATA;
-      const size_t reply_len = MIN_FRAME + count;
-      if (count_ok && this->n_ >= reply_len && this->crc_ok_(reply_len))
-        return {reply_len, true, false};
-      if (this->n_ >= REQUEST_LEN && this->crc_ok_(REQUEST_LEN))
-        return {REQUEST_LEN, false, false};
-      // Not complete yet? Wait while it could still become a reply or a request.
-      const bool could_grow = this->n_ < REQUEST_LEN || (count_ok && this->n_ < reply_len);
-      return {0, false, could_grow};
-    }
+    if (fn == READ_INPUT)
+      return this->match_read_();
     if ((fn & ERROR_BIT) && this->crc_ok_(MIN_FRAME))
       return {MIN_FRAME, false, false};
     if (!(fn & ERROR_BIT) && this->n_ < REQUEST_LEN)
@@ -90,6 +80,20 @@ class ModbusSniffer {
     if (this->n_ >= REQUEST_LEN && this->crc_ok_(REQUEST_LEN))  // some other 8-byte request
       return {REQUEST_LEN, false, false};
     return {};
+  }
+
+  /// A read-input-registers frame: the reply (by its byte count) or the request.
+  Match match_read_() const {
+    const uint8_t count = this->buf_[2];
+    const bool count_ok = count > 0 && count <= MAX_DATA;
+    const size_t reply_len = MIN_FRAME + count;
+    if (count_ok && this->n_ >= reply_len && this->crc_ok_(reply_len))
+      return {reply_len, true, false};
+    if (this->n_ >= REQUEST_LEN && this->crc_ok_(REQUEST_LEN))
+      return {REQUEST_LEN, false, false};
+    // Not complete yet? Wait while it could still become a reply or a request.
+    const bool could_grow = this->n_ < REQUEST_LEN || (count_ok && this->n_ < reply_len);
+    return {0, false, could_grow};
   }
 
   bool crc_ok_(size_t len) const {

@@ -11,7 +11,15 @@ namespace esphome {
 namespace viv_control {
 
 static const char *const TAG = "viv_control";
-static constexpr uint32_t PREF_VERSION_HASH = 0x56495631;  // "VIV1": bump if Persistent changes
+// Saved state: the flags under one key, and one tune record per heater under its own key, so it
+// fits any number of heaters. "v2": the flags and records were one block (8 heaters at most).
+static const char *const FLAGS_KEY = "viv_flags_v2";
+static const char *const TUNE_KEY = "viv_tune_v2_h";  // + heater number
+
+struct StoredFlags {
+  bool scram_latched;
+  bool rtc_ever_set;
+};
 static constexpr uint32_t INPUT_PERIOD_MS = 100;
 static constexpr uint32_t PUBLISH_PERIOD_MS = 1000;
 static constexpr uint32_t SLOW_PUBLISH_PERIOD_MS = 10000;
@@ -38,7 +46,7 @@ HeaterInput read_heater(const HeaterEntities &e) {
   hi.regulate = selected(e.regulate, Aggregate::HOTTEST);
   for (size_t z = 0; z < e.links.size(); z++)
     if (e.links[z]->state)
-      hi.links |= static_cast<uint8_t>(1U << z);
+      hi.links.add(static_cast<int>(z));
   hi.manual = e.manual != nullptr && !std::isnan(e.manual->state) ? e.manual->state / 100.0f : 0.0f;
   hi.kp = state_or_nan(e.kp);
   hi.ki = state_or_nan(e.ki);
@@ -82,10 +90,7 @@ void VivControl::setup() {
   for (auto &h : this->heaters_)
     this->pids_.push_back(make_unique<PidAdapter>(h.pid, h.regulated));
 
-  Persistent stored;
-  this->pref_ = global_preferences->make_preference<Persistent>(PREF_VERSION_HASH);
-  if (!this->pref_.load(&stored))
-    stored = Persistent();
+  const Persistent stored = this->load_();
   this->ctl_->begin(millis(), stored);
   if (this->ts_scram_reason_ != nullptr)
     this->ts_scram_reason_->publish_state(stored.scram_latched ? this->ctl_->scram_reason() : "Normal");
@@ -166,6 +171,15 @@ void VivControl::read_inputs_(uint32_t now) {
                         : DEFAULT_SCRAM_MARGIN;
   in.lost_probe = selected(this->lost_probe_, LostProbeAction::SCRAM);
   in.auto_tune = this->auto_tune_ == nullptr || this->auto_tune_->state;
+  this->read_time_(in);
+  in.watcher_fitted = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
+  in.watcher_ok = this->watcher_ok_ != nullptr && this->watcher_ok_->state;
+  in.mains_hz = this->mains_source_ ? this->mains_source_() : this->zc_.hz();
+  in.buzzer = this->buzzer_mode_now_();
+}
+
+/// The clock and schedule inputs: time, day, the schedule lookup and the jobs' faults.
+void VivControl::read_time_(Inputs &in) {
   if (this->sched_ != nullptr) {
     in.time_valid = this->sched_->time_valid();
     in.utc_day = this->sched_->utc_day();
@@ -185,10 +199,6 @@ void VivControl::read_inputs_(uint32_t now) {
       in.day_of_year = t.day_of_year;
     }
   }
-  in.watcher_fitted = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
-  in.watcher_ok = this->watcher_ok_ != nullptr && this->watcher_ok_->state;
-  in.mains_hz = this->mains_source_ ? this->mains_source_() : this->zc_.hz();
-  in.buzzer = this->buzzer_mode_now_();
 }
 
 BuzzerMode VivControl::buzzer_mode_now_() const {
@@ -204,6 +214,31 @@ void VivControl::publish_change_(binary_sensor::BinarySensor *b, bool v, const s
 }
 
 void VivControl::publish_(uint32_t now) {
+  Controller &c = *this->ctl_;
+  this->publish_zones_heaters_(now);
+  for (const auto &a : this->aux_)
+    publish_bs_(a.state, a.relay->state);
+  publish_bs_(this->bs_scram_tripped_, c.scram_latched());
+  publish_bs_(this->bs_heater_power_, c.scram_closed());
+  publish_bs_(this->bs_relay_fault_, c.relay_fault() != RelayFault::NONE);
+  publish_bs_(this->bs_clock_battery_, c.clock_battery_fault());
+  publish_bs_(this->bs_clock_not_set_, this->sched_ != nullptr && !this->sched_->time_valid());
+  publish_bs_(this->bs_any_alarm_, c.any_alarm());
+
+  const std::string alarms = c.alarms().empty() ? std::string("None") : c.alarms();
+  if (this->ts_alarms_ != nullptr && this->ts_alarms_->state != alarms)
+    this->ts_alarms_->publish_state(alarms);
+  if (this->sched_ != nullptr)
+    this->sched_->set_job_inputs(c.any_alarm(), c.scram_latched(), c.alarms());
+
+  if (now - this->slow_published_ms_ < SLOW_PUBLISH_PERIOD_MS && this->slow_published_ms_ != 0)
+    return;
+  this->slow_published_ms_ = now;
+  this->publish_slow_();
+}
+
+/// Each zone's and heater's fault and state lines.
+void VivControl::publish_zones_heaters_(uint32_t now) {
   Controller &c = *this->ctl_;
   for (int z = 0; z < c.zones(); z++) {
     const ZoneEntities &e = this->zones_[z];
@@ -223,24 +258,11 @@ void VivControl::publish_(uint32_t now) {
     publish_bs_(e.tuning, c.tuning(h));
     publish_bs_(e.no_zone, c.no_zone_linked(h));
   }
-  for (const auto &a : this->aux_)
-    publish_bs_(a.state, a.relay->state);
-  publish_bs_(this->bs_scram_tripped_, c.scram_latched());
-  publish_bs_(this->bs_heater_power_, c.scram_closed());
-  publish_bs_(this->bs_relay_fault_, c.relay_fault() != RelayFault::NONE);
-  publish_bs_(this->bs_clock_battery_, c.clock_battery_fault());
-  publish_bs_(this->bs_clock_not_set_, this->sched_ != nullptr && !this->sched_->time_valid());
-  publish_bs_(this->bs_any_alarm_, c.any_alarm());
+}
 
-  const std::string alarms = c.alarms().empty() ? std::string("None") : c.alarms();
-  if (this->ts_alarms_ != nullptr && this->ts_alarms_->state != alarms)
-    this->ts_alarms_->publish_state(alarms);
-  if (this->sched_ != nullptr)
-    this->sched_->set_job_inputs(c.any_alarm(), c.scram_latched(), c.alarms());
-
-  if (now - this->slow_published_ms_ < SLOW_PUBLISH_PERIOD_MS && this->slow_published_ms_ != 0)
-    return;
-  this->slow_published_ms_ = now;
+/// Targets, outputs and the self-test summary, every SLOW_PUBLISH_PERIOD_MS.
+void VivControl::publish_slow_() {
+  Controller &c = *this->ctl_;
   for (int z = 0; z < c.zones(); z++)
     if (this->zones_[z].target != nullptr)
       this->zones_[z].target->publish_state(c.zone_target(z));
@@ -285,7 +307,7 @@ void VivControl::press(VivButton::Kind kind, int index) {
   }
 }
 
-void VivControl::api_play_tune(std::string tune) {
+void VivControl::api_play_tune(std::string tune) {  // NOLINT(performance-unnecessary-value-param)
   if (this->buzzer_mode_now_() == BuzzerMode::OFF) {
     ESP_LOGW(TAG, "play_tune: the buzzer is set to Off");
     return;
@@ -293,7 +315,8 @@ void VivControl::api_play_tune(std::string tune) {
   this->play(tune);
 }
 
-void VivControl::api_set_heater_links(int32_t heater, std::vector<int32_t> zones) {
+void VivControl::api_set_heater_links(int32_t heater,
+                                      std::vector<int32_t> zones) {  // NOLINT(performance-unnecessary-value-param)
   if (heater < 1 || heater > static_cast<int32_t>(this->heaters_.size())) {
     ESP_LOGW(TAG, "set_heater_links: no heater %d", (int) heater);
     return;
@@ -380,9 +403,32 @@ void VivControl::store_gains(int heater, float kp, float ki) {
     e.ki->make_call().set_value(ki).perform();
 }
 
+Persistent VivControl::load_() {
+  Persistent p;
+  StoredFlags flags{false, false};
+  this->pref_ = global_preferences->make_preference<StoredFlags>(fnv1_hash(FLAGS_KEY));
+  if (this->pref_.load(&flags)) {
+    p.scram_latched = flags.scram_latched;
+    p.rtc_ever_set = flags.rtc_ever_set;
+  }
+  p.tuned.resize(this->heaters_.size());
+  for (size_t h = 0; h < this->heaters_.size(); h++) {
+    this->tune_prefs_.push_back(
+        global_preferences->make_preference<TuneRecord>(fnv1_hash(TUNE_KEY + std::to_string(h + 1))));
+    if (!this->tune_prefs_[h].load(&p.tuned[h]))
+      p.tuned[h] = TuneRecord();
+  }
+  return p;
+}
+
 void VivControl::save() {
-  Persistent p = this->ctl_->persistent();
-  this->pref_.save(&p);
+  const Persistent &p = this->ctl_->persistent();
+  StoredFlags flags{p.scram_latched, p.rtc_ever_set};
+  this->pref_.save(&flags);
+  for (size_t h = 0; h < this->tune_prefs_.size() && h < p.tuned.size(); h++) {
+    TuneRecord rec = p.tuned[h];
+    this->tune_prefs_[h].save(&rec);
+  }
   // Written to flash now rather than at the next flash_write_interval (60 s by default): a SCRAM
   // latch must survive a power cut straight after the trip. Saves are rare (trip, reset, a
   // finished self-tune, the clock's first sync), so this costs no flash wear to speak of.

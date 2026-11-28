@@ -38,6 +38,12 @@ void set_number(JsonVariant dst, float v, int decimals) {
   dst.set(std::round(static_cast<double>(v) * scale) / scale);
 }
 
+/// An entity's state, NaN if it isn't configured.
+template <typename T>
+float state_of(const T *entity) {
+  return entity != nullptr ? entity->state : NAN;
+}
+
 std::string serialize(const JsonDocument &doc) {
   std::string out;
   serializeJson(doc, out);
@@ -71,24 +77,16 @@ void VivSchedule::loop() {
 }
 
 void VivSchedule::setup() {
-  this->engine_.resize((int) this->jobs_.size());
+  this->engine_.resize(static_cast<int>(this->jobs_.size()));
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
-  // v2: room for 8 zones (v1 had 4, so v1 schedules are not read back: the defaults apply once).
-  this->pref_ = global_preferences->make_preference<ScheduleStore>(fnv1_hash("viv_schedule_v2"));
-  if (!this->pref_.load(&this->store_) || this->store_.magic != STORE_MAGIC) {
-    ESP_LOGI(TAG, "No stored schedules, applying defaults");
-    this->apply_defaults_();
-  } else {
-    // Sanity-check what came back from flash
-    for (int z = 0; z < MAX_ZONES; z++)
-      if (this->store_.count[z] > MAX_POINTS)
-        this->store_.count[z] = 0;
-  }
+  this->zone_fresh_.assign(this->zones_.size(), false);
+  this->defaults_.resize(this->zones_.size());
+  this->load_schedules_();
 
-  this->hist_series_ = std::min<int>(MAX_SERIES, this->zones_.size() * 2 + this->heaters_.size());
+  this->hist_series_ = static_cast<int>(this->zones_.size() * 2 + this->heaters_.size());
   RAMAllocator<float> falloc;
   RAMAllocator<uint32_t> ualloc;
-  this->hist_ = falloc.allocate(HISTORY_SLOTS * this->hist_series_);
+  this->hist_ = falloc.allocate(static_cast<size_t>(HISTORY_SLOTS) * this->hist_series_);
   this->hist_time_ = ualloc.allocate(HISTORY_SLOTS);
   if (this->hist_ == nullptr || this->hist_time_ == nullptr) {
     ESP_LOGW(TAG, "Could not allocate history buffer; graphs will be empty");
@@ -113,30 +111,32 @@ void VivSchedule::setup() {
 
 /// Relay statistics: restore, then count every switch-on and the time on.
 void VivSchedule::setup_relay_stats_() {
-  this->relay_pref_ = global_preferences->make_preference<RelayStore>(fnv1_hash("viv_relays_v1"));
-  if (!this->relay_pref_.load(&this->relay_store_) || this->relay_store_.magic != RELAY_MAGIC) {
-    this->relay_store_ = RelayStore{};
-    this->relay_store_.magic = RELAY_MAGIC;
-  }
+  this->relay_stats_.assign(this->relays_.size(), RelayStats{RELAY_MAGIC, 0, 0});
   for (size_t i = 0; i < this->relays_.size(); i++) {
     auto &r = this->relays_[i];
+    // Keyed by name, so a relay keeps its statistics if others are added or reordered.
+    this->relay_prefs_.push_back(global_preferences->make_preference<RelayStats>(fnv1_hash("viv_relay_v2_" + r.name)));
+    if (!this->relay_prefs_[i].load(&this->relay_stats_[i]) || this->relay_stats_[i].magic != RELAY_MAGIC)
+      this->relay_stats_[i] = RelayStats{RELAY_MAGIC, 0, 0};
     r.last = r.sw->state;
     if (r.last)
       r.on_since_ms = millis();
-    r.sw->add_on_state_callback([this, i](bool state) {
-      auto &rr = this->relays_[i];
-      if (state == rr.last)
-        return;
-      if (state) {
-        this->relay_store_.count[i]++;
-        rr.on_since_ms = millis();
-      } else {
-        this->relay_store_.on_s[i] += (millis() - rr.on_since_ms) / 1000;
-      }
-      rr.last = state;
-      this->log_event(rr.name + (state ? " ON" : " OFF"));
-    });
+    r.sw->add_on_state_callback([this, i](bool state) { this->relay_switched_(i, state); });
   }
+}
+
+void VivSchedule::relay_switched_(size_t i, bool state) {
+  auto &r = this->relays_[i];
+  if (state == r.last)
+    return;
+  if (state) {
+    this->relay_stats_[i].count++;
+    r.on_since_ms = millis();
+  } else {
+    this->relay_stats_[i].on_s += (millis() - r.on_since_ms) / 1000;
+  }
+  r.last = state;
+  this->log_event(r.name + (state ? " ON" : " OFF"));
 }
 
 #ifdef VIV_SD
@@ -151,48 +151,55 @@ void VivSchedule::setup_sd_() {
   }
   for (auto &h : this->heaters_)
     l.names.push_back(h.name + " output");
-  if (static_cast<int>(l.names.size()) > rlog::MAX_VALUES) {
-    ESP_LOGW(TAG, "Too many logged values; keeping the first %d", rlog::MAX_VALUES);
-    l.names.resize(rlog::MAX_VALUES);
-  }
-  l.n_values = static_cast<uint8_t>(l.names.size());
+  l.n_values = static_cast<uint16_t>(l.names.size());
   for (auto &r : this->relays_)
     l.names.push_back(r.name);
-  l.n_relays = static_cast<uint8_t>(this->relays_.size());
-  l.record_size = rlog::record_size_for(l.n_values);
+  l.n_relays = static_cast<uint16_t>(this->relays_.size());
+  if (!rlog::fits(l)) {
+    ESP_LOGE(TAG, "SD log: %d values and %d relays are too many for the log format, not logging", l.n_values,
+             l.n_relays);
+    return;
+  }
+  l.record_size = rlog::record_size_for(l.n_values, l.n_relays);
   this->sd_.set_layout(l);
   this->sd_.start();
   ESP_LOGI(TAG, "SD log: %d values, %d relays, %d-byte records", l.n_values, l.n_relays, l.record_size);
 }
 #endif
 
-void VivSchedule::apply_defaults_() {
-  this->store_ = ScheduleStore{};
-  this->store_.magic = STORE_MAGIC;
+/// Each zone's schedule from flash (its own record, keyed by zone number), or its default.
+void VivSchedule::load_schedules_() {
+  this->store_.assign(this->zones_.size(), ZoneScheduleStore{});
   for (int z = 0; z < this->zone_count(); z++) {
+    this->prefs_.push_back(
+        global_preferences->make_preference<ZoneScheduleStore>(fnv1_hash("viv_schedule_v3_z" + std::to_string(z + 1))));
+    ZoneScheduleStore &st = this->store_[z];
+    if (this->prefs_[z].load(&st) && st.magic == STORE_MAGIC && st.count <= MAX_POINTS)
+      continue;
+    ESP_LOGI(TAG, "Zone %d: no stored schedule, applying its default", z + 1);
+    st = ZoneScheduleStore{};
     const std::string d = this->defaults_[z].empty() ? std::string(FALLBACK_SCHEDULE) : this->defaults_[z];
     if (!this->set_schedule_string(z, d)) {
       ESP_LOGW(TAG, "Default schedule for zone %d is invalid", z + 1);
     }
   }
-  this->save_();
 }
 
-void VivSchedule::save_() {
-  this->store_.magic = STORE_MAGIC;
-  this->pref_.save(&this->store_);
+void VivSchedule::save_(int zone) {
+  this->store_[zone].magic = STORE_MAGIC;
+  this->prefs_[zone].save(&this->store_[zone]);
   global_preferences->sync();
 }
 
 void VivSchedule::publish_texts_() {
-  for (int z = 0; z < (int) this->zones_.size(); z++)
+  for (int z = 0; z < this->zone_count(); z++)
     if (this->zones_[z].schedule_text != nullptr)
       this->zones_[z].schedule_text->publish_state(this->get_schedule_string(z));
 }
 
 void VivSchedule::dump_config() {
   ESP_LOGCONFIG(TAG, "Vivarium schedule: %d zones, %d heaters", (int) this->zones_.size(), (int) this->heaters_.size());
-  for (int z = 0; z < (int) this->zones_.size(); z++)
+  for (int z = 0; z < this->zone_count(); z++)
     ESP_LOGCONFIG(TAG, "  %s: %s", this->zones_[z].name.c_str(), this->get_schedule_string(z).c_str());
 #ifdef VIV_SCHEDULE_WEB
   ESP_LOGCONFIG(TAG, "  Web UI: /schedule");
@@ -207,25 +214,26 @@ bool VivSchedule::set_schedule_string(int zone, const std::string &text) {
     ESP_LOGW(TAG, "Rejected invalid schedule for zone %d: %s", zone + 1, text.c_str());
     return false;
   }
-  this->store_.count[zone] = (uint8_t) pts.size();
+  ZoneScheduleStore &st = this->store_[zone];
+  st.count = static_cast<uint8_t>(pts.size());
   for (size_t i = 0; i < pts.size(); i++)
-    this->store_.points[zone][i] = pts[i];
-  this->save_();
+    st.points[i] = pts[i];
+  this->save_(zone);
   this->publish_texts_();
   this->log_event(this->zones_[zone].name + " schedule set: " + this->get_schedule_string(zone));
   return true;
 }
 
 std::string VivSchedule::get_schedule_string(int zone) const {
-  if (zone < 0 || zone >= MAX_ZONES)
+  if (zone < 0 || zone >= static_cast<int>(this->store_.size()))
     return "";
-  return format_schedule(this->store_.points[zone], this->store_.count[zone]);
+  return format_schedule(this->store_[zone].points, this->store_[zone].count);
 }
 
 float VivSchedule::scheduled_target(int zone, float minute) const {
-  if (zone < 0 || zone >= MAX_ZONES)
+  if (zone < 0 || zone >= static_cast<int>(this->store_.size()))
     return NAN;
-  return target_at(this->store_.points[zone], this->store_.count[zone], minute);
+  return target_at(this->store_[zone].points, this->store_[zone].count, minute);
 }
 
 bool VivSchedule::time_valid() const {
@@ -238,7 +246,7 @@ bool VivSchedule::time_valid() const {
 long VivSchedule::utc_day() const {
   if (!this->time_valid())
     return -1;
-  return (long) (::time(nullptr) / 86400);
+  return static_cast<long>(::time(nullptr) / 86400);
 }
 
 float VivSchedule::minute_of_day() const {
@@ -247,9 +255,9 @@ float VivSchedule::minute_of_day() const {
 }
 
 float VivSchedule::coolest_temp(int zone) const {
-  if (zone < 0 || zone >= MAX_ZONES)
+  if (zone < 0 || zone >= static_cast<int>(this->store_.size()))
     return NAN;
-  return coolest(this->store_.points[zone], this->store_.count[zone]);
+  return coolest(this->store_[zone].points, this->store_[zone].count);
 }
 
 float VivSchedule::current_target(int zone) const {
@@ -269,41 +277,7 @@ void VivSchedule::update() {
   }
 
 #ifdef VIV_SD
-  // One fixed-size binary record per minute into its slot in the UTC day file.
-  // Non-blocking: dropped if no card.
-  {
-    const auto &l = this->sd_.layout();
-    uint8_t rec[rlog::RECORD_MAX] = {0};
-    uint32_t day = UNDATED;
-    uint16_t slot = rlog::NO_SLOT;
-    if (this->time_valid()) {
-      const uint32_t now = (uint32_t) ::time(nullptr);
-      rlog::put_u32(rec, now);
-      day = now / 86400;
-      slot = (uint16_t) ((now % 86400) / 60);
-    } else {
-      rlog::put_u32(rec, rlog::UPTIME_FLAG | (millis() / 1000));
-    }
-    int i = 0;
-    auto add = [&](float v) {
-      if (i < l.n_values)
-        rlog::put_u16(rec + 4 + 2 * i++, (uint16_t) rlog::to_value(v));
-    };
-    for (auto &z : this->zones_) {
-      add(z.temperature ? z.temperature->state : NAN);
-      if (z.humidity != nullptr)
-        add(z.humidity->state);
-      add(z.target ? z.target->state : NAN);
-    }
-    for (auto &h : this->heaters_)
-      add(h.output ? h.output->state : NAN);
-    uint8_t bits = 0;
-    for (int k = 0; k < (int) this->relays_.size(); k++)
-      if (this->relays_[k].sw->state)
-        bits |= 1 << k;
-    rec[4 + 2 * l.n_values] = bits;
-    this->sd_.enqueue_record(day, slot, rec);
-  }
+  this->log_minute_();
   if (this->sd_present_sensor_ != nullptr)
     this->sd_present_sensor_->publish_state(this->sd_.present());
   if (this->sd_free_sensor_ != nullptr)
@@ -313,41 +287,77 @@ void VivSchedule::update() {
     this->sd_present_sensor_->publish_state(false);
 #endif
 
+  this->record_history_();
+}
+
+/// One sample into the RAM history ring: every zone's temperature and target, every heater's
+/// output (hist_series_ = 2 x zones + heaters).
+void VivSchedule::record_history_() {
   if (this->hist_ == nullptr || this->hist_time_ == nullptr)
     return;
-  float *row = this->hist_ + this->hist_head_ * this->hist_series_;
-  int c = 0;
-  for (auto &z : this->zones_) {
-    if (c < this->hist_series_)
-      row[c++] = z.temperature ? z.temperature->state : NAN;
-    if (c < this->hist_series_)
-      row[c++] = z.target ? z.target->state : NAN;
+  float *row = this->hist_ + static_cast<ptrdiff_t>(this->hist_head_) * this->hist_series_;
+  for (const auto &z : this->zones_) {
+    *row++ = state_of(z.temperature);
+    *row++ = state_of(z.target);
   }
-  for (auto &h : this->heaters_)
-    if (c < this->hist_series_)
-      row[c++] = h.output ? h.output->state : NAN;
-  uint32_t ts = 0;
-  if (this->time_valid())
-    ts = (uint32_t) this->time_->now().timestamp;
+  for (const auto &h : this->heaters_)
+    *row++ = state_of(h.output);
+  const uint32_t ts = this->time_valid() ? static_cast<uint32_t>(this->time_->now().timestamp) : 0;
   this->hist_time_[this->hist_head_] = ts;
   this->hist_head_ = (this->hist_head_ + 1) % HISTORY_SLOTS;
   if (this->hist_count_ < HISTORY_SLOTS)
     this->hist_count_++;
 }
 
+#ifdef VIV_SD
+/// One binary record per minute into its slot in the UTC day file (values in setup_sd_()'s
+/// order, then the relay bits). Non-blocking: dropped if there's no card.
+void VivSchedule::log_minute_() {
+  const auto &l = this->sd_.layout();
+  std::vector<uint8_t> rec(l.record_size, 0);
+  uint32_t day = UNDATED;
+  uint16_t slot = rlog::NO_SLOT;
+  if (this->time_valid()) {
+    const auto now = static_cast<uint32_t>(::time(nullptr));
+    rlog::put_u32(rec.data(), now);
+    day = now / 86400;
+    slot = static_cast<uint16_t>((now % 86400) / 60);
+  } else {
+    rlog::put_u32(rec.data(), rlog::UPTIME_FLAG | (millis() / 1000));
+  }
+  int i = 0;
+  auto add = [&rec, &i, &l](float v) {
+    if (i < l.n_values)
+      rlog::put_u16(rec.data() + rlog::value_at(i++), static_cast<uint16_t>(rlog::to_value(v)));
+  };
+  for (const auto &z : this->zones_) {
+    add(state_of(z.temperature));
+    if (z.humidity != nullptr)
+      add(z.humidity->state);
+    add(state_of(z.target));
+  }
+  for (const auto &h : this->heaters_)
+    add(state_of(h.output));
+  for (int k = 0; k < static_cast<int>(this->relays_.size()); k++)
+    if (this->relays_[k].sw->state)
+      rlog::set_relay(rec.data(), l.n_values, k);
+  this->sd_.enqueue_record(day, slot, rec.data());
+}
+#endif
+
 void VivSchedule::save_relays_() {
-  this->relay_store_.magic = RELAY_MAGIC;
-  this->relay_pref_.save(&this->relay_store_);
+  for (size_t i = 0; i < this->relay_prefs_.size(); i++)
+    this->relay_prefs_[i].save(&this->relay_stats_[i]);
 }
 
 uint32_t VivSchedule::relay_count(int i) const {
-  return (i >= 0 && i < (int) this->relays_.size()) ? this->relay_store_.count[i] : 0;
+  return (i >= 0 && i < static_cast<int>(this->relay_stats_.size())) ? this->relay_stats_[i].count : 0;
 }
 
 float VivSchedule::relay_on_hours(int i) const {
-  if (i < 0 || i >= (int) this->relays_.size())
+  if (i < 0 || i >= static_cast<int>(this->relays_.size()))
     return NAN;
-  uint32_t s = this->relay_store_.on_s[i];
+  uint32_t s = this->relay_stats_[i].on_s;
   if (this->relays_[i].last)
     s += (millis() - this->relays_[i].on_since_ms) / 1000;
   return s / 3600.0f;
@@ -362,7 +372,7 @@ std::string VivSchedule::timestamp_str_() const {
     return buf;
   }
   char buf[24];
-  snprintf(buf, sizeof(buf), "uptime %us", (unsigned) (millis() / 1000));
+  snprintf(buf, sizeof(buf), "uptime %us", static_cast<unsigned>(millis() / 1000));
   return buf;
 }
 
@@ -392,6 +402,26 @@ void VivSchedule::log_event(const std::string &text) {
 // ---------------------------------------------------------------------------
 // JSON for the web page
 // ---------------------------------------------------------------------------
+/// A zone for /api/state: its readings, limits and schedule (as text and as points).
+void VivSchedule::add_zone_json_(JsonObject o, int z) const {
+  const ZoneConfig &zc = this->zones_[z];
+  o["name"] = zc.name;
+  set_number(o["temp"], state_of(zc.temperature), 1);
+  set_number(o["target"], state_of(zc.target), 1);
+  set_number(o["min"], state_of(zc.min), 1);
+  set_number(o["max"], state_of(zc.max), 1);
+  o["schedule"] = this->get_schedule_string(z);
+  JsonArray points = o["points"].to<JsonArray>();
+  for (int i = 0; i < this->store_[z].count; i++) {
+    const SchedulePoint &p = this->store_[z].points[i];
+    JsonObject po = points.add<JsonObject>();
+    po["m"] = p.minute;
+    set_number(po["t"], p.temp10 / 10.0f, 1);
+    po["s"] = style_name(p.style);
+    po["r"] = p.ramp;
+  }
+}
+
 std::string VivSchedule::state_json() const {
   JsonDocument doc;
   const bool valid = this->time_valid();
@@ -402,31 +432,14 @@ std::string VivSchedule::state_json() const {
     styles.add(style_name(s));
 
   JsonArray zones = doc["zones"].to<JsonArray>();
-  for (int z = 0; z < static_cast<int>(this->zones_.size()); z++) {
-    const ZoneConfig &zc = this->zones_[z];
-    JsonObject o = zones.add<JsonObject>();
-    o["name"] = zc.name;
-    set_number(o["temp"], zc.temperature ? zc.temperature->state : NAN, 1);
-    set_number(o["target"], zc.target ? zc.target->state : NAN, 1);
-    set_number(o["min"], zc.min ? zc.min->state : NAN, 1);
-    set_number(o["max"], zc.max ? zc.max->state : NAN, 1);
-    o["schedule"] = this->get_schedule_string(z);
-    JsonArray points = o["points"].to<JsonArray>();
-    for (int i = 0; i < this->store_.count[z]; i++) {
-      const SchedulePoint &p = this->store_.points[z][i];
-      JsonObject po = points.add<JsonObject>();
-      po["m"] = p.minute;
-      set_number(po["t"], p.temp10 / 10.0f, 1);
-      po["s"] = style_name(p.style);
-      po["r"] = p.ramp;
-    }
-  }
+  for (int z = 0; z < static_cast<int>(this->zones_.size()); z++)
+    this->add_zone_json_(zones.add<JsonObject>(), z);
 
   JsonArray heaters = doc["heaters"].to<JsonArray>();
   for (const HeaterConfig &h : this->heaters_) {
     JsonObject o = heaters.add<JsonObject>();
     o["name"] = h.name;
-    set_number(o["output"], h.output ? h.output->state : NAN, 0);
+    set_number(o["output"], state_of(h.output), 0);
   }
 
   JsonArray relays = doc["relays"].to<JsonArray>();
@@ -459,7 +472,7 @@ std::string VivSchedule::state_json() const {
 
 std::string VivSchedule::logs_json() {
   JsonDocument doc;
-  JsonArray files = doc["files"].to<JsonArray>();
+  [[maybe_unused]] JsonArray files = doc["files"].to<JsonArray>();  // stays empty without an SD card
 #ifdef VIV_SD
   if (this->sd_.present() && this->sd_.lock()) {
     DIR *d = opendir(SD_LOG_DIR);
@@ -500,7 +513,7 @@ std::string VivSchedule::history_json(int step) const {
       const int slot = (oldest + i) % HISTORY_SLOTS;
       JsonArray row = rows.add<JsonArray>();
       row.add(this->hist_time_[slot]);
-      const float *values = this->hist_ + slot * this->hist_series_;
+      const float *values = this->hist_ + static_cast<ptrdiff_t>(slot) * this->hist_series_;
       for (int s = 0; s < this->hist_series_; s++)
         set_number(row.add<JsonVariant>(), values[s], 1);
     }
@@ -515,7 +528,8 @@ const WebAsset *VivSchedule::find_web_asset(const char *path, size_t len) const 
   return nullptr;
 }
 
-void VivSchedule::api_set_zone_schedule(int32_t zone, std::string schedule) {
+void VivSchedule::api_set_zone_schedule(int32_t zone,
+                                        std::string schedule) {  // NOLINT(performance-unnecessary-value-param)
   if (zone < 1 || zone > this->zone_count()) {
     ESP_LOGW(TAG, "set_zone_schedule: there's no zone %d", static_cast<int>(zone));
     return;
@@ -700,7 +714,7 @@ bool safe_name(const std::string &n) {
   if (n.empty() || n.size() > 24)
     return false;
   for (char ch : n)
-    if (!(isalnum((unsigned char) ch) || ch == '.' || ch == '_' || ch == '-'))
+    if (!isalnum(static_cast<unsigned char>(ch)) && ch != '.' && ch != '_' && ch != '-')
       return false;
   return n[0] != '.';
 }
@@ -731,7 +745,7 @@ long locked_read(SdLogger &sd, const std::string &path, long off, uint8_t *buf, 
   long n = -1;
   FILE *f = fopen(path.c_str(), "rb");
   if (f != nullptr) {
-    n = (fseek(f, off, SEEK_SET) == 0) ? (long) fread(buf, 1, len, f) : -1;
+    n = (fseek(f, off, SEEK_SET) == 0) ? static_cast<long>(fread(buf, 1, len, f)) : -1;
     fclose(f);
   }
   sd.unlock();
@@ -777,7 +791,7 @@ bool day_range(AsyncWebServerRequest *request, long today, int def_days, int max
     return rlog::parse_day(request->arg("from"), from);
   if (today < 0)
     return false;
-  from = (uint32_t) std::max(0L, today - days + 1);
+  from = static_cast<uint32_t>(std::max(0L, today - days + 1));
   return true;
 }
 
@@ -807,10 +821,9 @@ std::string csv_line(const rlog::Info &info, const uint8_t *r) {
   }
   std::string line = tb;
   for (int i = 0; i < info.n_values; i++)
-    line += "," + fmt_value(rlog::get_i16(r + 4 + 2 * i));
-  const uint8_t bits = r[4 + 2 * info.n_values];
+    line += "," + fmt_value(rlog::get_i16(r + rlog::value_at(i)));
   for (int i = 0; i < info.n_relays; i++)
-    line += (bits & (1U << i)) ? ",1" : ",0";
+    line += rlog::relay_on(r, info.n_values, i) ? ",1" : ",0";
   return line;
 }
 
@@ -905,6 +918,40 @@ void ScheduleWebHandler::serve_csv_(AsyncWebServerRequest *request, const std::s
 
 namespace {
 
+/// Reads `count` records, `step` slots apart from slot `s0`, into `buf` in one open of the file.
+/// Returns how many it read (fewer at the end of the file or on a read error).
+int read_sparse(SdLogger &sd, const std::string &path, const rlog::Info &info, int s0, int step, int count,
+                uint8_t *buf) {
+  if (!sd.present() || !sd.lock())
+    return 0;
+  const long rs = info.record_size;
+  int got = 0;
+  FILE *f = fopen(path.c_str(), "rb");
+  for (; f != nullptr && got < count; got++) {
+    if (fseek(f, info.header_size + static_cast<long>(s0 + got * step) * rs, SEEK_SET) != 0 ||
+        fread(buf + got * rs, 1, rs, f) != static_cast<size_t>(rs))
+      break;
+  }
+  if (f != nullptr)
+    fclose(f);
+  sd.unlock();
+  return got;
+}
+
+/// One /api/logdata row: [time, values..., [relays on 0/1...]]. Undated and empty slots are skipped.
+void add_log_row(JsonArray &rows, const rlog::Info &info, const uint8_t *r) {
+  const uint32_t t = rlog::get_u32(r);
+  if (t == 0 || (t & rlog::UPTIME_FLAG))
+    return;
+  JsonArray row = rows.add<JsonArray>();
+  row.add(t);
+  for (int i = 0; i < info.n_values; i++)
+    set_logged(row.add<JsonVariant>(), rlog::get_i16(r + rlog::value_at(i)));
+  JsonArray relays = row.add<JsonArray>();
+  for (int i = 0; i < info.n_relays; i++)
+    relays.add(rlog::relay_on(r, info.n_values, i) ? 1 : 0);
+}
+
 /// The records of one day file at every `step`th slot from slot 0. Dense spans are read in one
 /// go, sparse ones slot by slot (up to 32 seeks per open). Each record is passed to `row`.
 template <typename F>
@@ -923,18 +970,7 @@ void each_sampled(SdLogger &sd, const std::string &path, const rlog::Info &info,
       continue;
     }
     const int count = std::min(SPARSE_READS, (info.slots - s0 + step - 1) / step);
-    int got = 0;
-    if (!sd.present() || !sd.lock())
-      return;
-    FILE *f = fopen(path.c_str(), "rb");
-    for (; f != nullptr && got < count; got++) {
-      if (fseek(f, info.header_size + static_cast<long>(s0 + got * step) * rs, SEEK_SET) != 0 ||
-          fread(buf.data() + got * rs, 1, rs, f) != static_cast<size_t>(rs))
-        break;
-    }
-    if (f != nullptr)
-      fclose(f);
-    sd.unlock();
+    const int got = read_sparse(sd, path, info, s0, step, count, buf.data());
     for (int k = 0; k < got; k++)
       row(buf.data() + k * rs);
     if (got < count)
@@ -946,7 +982,7 @@ void each_sampled(SdLogger &sd, const std::string &path, const rlog::Info &info,
 }  // namespace
 
 // GET /api/logdata?from=YYYYMMDD&days=N&step=M
-// {"step":M,"days":[{"date":"YYYYMMDD","names":[...],"nv":n,"rows":[[t,v1..vn,relaybits],...]},...]}
+// {"step":M,"days":[{"date":"YYYYMMDD","names":[...],"nv":n,"rows":[[t,v1..vn,[relay on 0/1...]],...]},...]}
 // "names"/"nv" are only sent when they differ from the previous day.
 // Only the sampled slots are read: one seek each, or one read for a dense span.
 void ScheduleWebHandler::serve_logdata_(AsyncWebServerRequest *request) {
@@ -972,16 +1008,7 @@ void ScheduleWebHandler::serve_logdata_(AsyncWebServerRequest *request) {
     if (!locked_info(sd, path, info, true) || info.slots == 0)
       continue;
     JsonArray rows = add_day(out_days, name, info, prev_names)["rows"].to<JsonArray>();
-    each_sampled(sd, path, info, step, [&rows, &info](const uint8_t *r) {
-      const uint32_t t = rlog::get_u32(r);
-      if (t == 0 || (t & rlog::UPTIME_FLAG))
-        return;
-      JsonArray row = rows.add<JsonArray>();
-      row.add(t);
-      for (int i = 0; i < info.n_values; i++)
-        set_logged(row.add<JsonVariant>(), rlog::get_i16(r + 4 + 2 * i));
-      row.add(r[4 + 2 * info.n_values]);
-    });
+    each_sampled(sd, path, info, step, [&rows, &info](const uint8_t *r) { add_log_row(rows, info, r); });
   }
   send_streamed(request, doc);
 }
@@ -990,8 +1017,8 @@ void ScheduleWebHandler::serve_logdata_(AsyncWebServerRequest *request) {
 // {"days":[{"date":"YYYYMMDD","names":[...],"nv":n,"filled":f,"min":[..],"max":[..],"on":[minutes..]},...]}
 void ScheduleWebHandler::serve_summary_(AsyncWebServerRequest *request) {
   SdLogger &sd = this->parent_->sd();
-  uint32_t from;
-  int days;
+  uint32_t from = 0;
+  int days = 0;
   if (!day_range(request, this->parent_->utc_day(), 30, MAX_SUMMARY_DAYS, from, days)) {
     send_error(request, "from=YYYYMMDD needed");
     return;

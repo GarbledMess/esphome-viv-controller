@@ -10,10 +10,40 @@ namespace esphome::viv_core {
 namespace {
 constexpr float TUNE_NOISE_BAND = 0.25f;
 constexpr float TARGET_RESEND = 0.05f;  // PID target updated when it moves this much
+
+/// What a lamp fault alarm says after "Heater N", or nullptr if none.
+const char *lamp_fault_text(LampFault f) {
+  switch (f) {
+    case LampFault::NO_HEAT:
+      return "gives no heat";
+    case LampFault::CANT_REACH:
+      return "can't reach target";
+    case LampFault::STUCK_ON:
+      return "dimmer stuck on";
+    case LampFault::NONE:
+      break;
+  }
+  return nullptr;
+}
+
+/// Alarm text for a SCRAM relay fault, or nullptr if none.
+const char *relay_fault_text(RelayFault f) {
+  switch (f) {
+    case RelayFault::STUCK_CLOSED:
+      return "SCRAM relay stuck closed";
+    case RelayFault::NO_MAINS:
+      return "No mains at dimmer";
+    case RelayFault::WATCHER_STUCK:
+      return "Watcher relay stuck closed";
+    case RelayFault::NONE:
+      break;
+  }
+  return nullptr;
+}
 }  // namespace
 
 Controller::Controller(int zones, int heaters, int aux, ControllerIo &io, const Timing &timing)
-    : nz_(std::min(zones, MAX_ZONES)), nh_(std::min(heaters, MAX_HEATERS)), naux_(aux), io_(io), t_(timing) {
+    : nz_(zones), nh_(heaters), naux_(aux), io_(io), t_(timing) {
   this->last_ok_.assign(this->nz_, 0);
   this->stuck_.assign(this->nz_, StuckProbe());
   for (int z = 0; z < this->nz_; z++)
@@ -35,15 +65,16 @@ Controller::Controller(int zones, int heaters, int aux, ControllerIo &io, const 
   this->tune_start_ms_.assign(this->nh_, 0);
   this->tune_hold_since_.assign(this->nh_, 0);
   this->tune_start_power_.assign(this->nh_, 0.0f);
-  this->tune_peers_start_.assign(this->nh_, 0);
+  this->tune_peers_start_.assign(this->nh_, IndexSet());
   this->hold_power_.assign(this->nh_, -1.0f);
   this->last_mode_.assign(this->nh_, HeaterMode::OFF);
-  this->last_links_.assign(this->nh_, 0);
+  this->last_links_.assign(this->nh_, IndexSet());
   this->aux_state_.assign(this->naux_, -1);
 }
 
 void Controller::begin(uint32_t now, const Persistent &stored) {
   this->persist_ = stored;
+  this->persist_.tuned.resize(this->nh_);  // one record per heater, however many there are
   this->boot_ms_ = now;
   this->started_ = true;
   if (this->persist_.scram_latched)
@@ -98,7 +129,7 @@ bool Controller::zone_at_max(int zone) const {
 }
 
 bool Controller::no_zone_linked(int heater) const {
-  return this->last_mode_[heater] != HeaterMode::OFF && this->last_links_[heater] == 0;
+  return this->last_mode_[heater] != HeaterMode::OFF && this->last_links_[heater].empty();
 }
 
 std::vector<ZoneReading> Controller::readings_(const Inputs &in) const {
@@ -110,8 +141,8 @@ std::vector<ZoneReading> Controller::readings_(const Inputs &in) const {
   return r;
 }
 
-std::vector<uint8_t> Controller::links_(const Inputs &in) const {
-  std::vector<uint8_t> l(this->nh_);
+std::vector<IndexSet> Controller::links_(const Inputs &in) const {
+  std::vector<IndexSet> l(this->nh_);
   for (int h = 0; h < this->nh_; h++)
     l[h] = in.heaters[h].links;
   return l;
@@ -155,19 +186,7 @@ void Controller::step_regulation(const Inputs &in) {
     const HeaterInput &hi = in.heaters[h];
     PidPort &pid = this->io_.pid(h);
     const bool is_auto = hi.mode == HeaterMode::AUTO;
-
-    // Stored gains, divided between the Auto heaters that share its busiest zone (without this,
-    // two self-tuned heaters on one zone oscillated in simulation).
-    if (!this->tuning_[h] && !std::isnan(hi.kp) && !std::isnan(hi.ki)) {
-      const float share = static_cast<float>(gain_share(h, links, modes, this->nz_));
-      const float kp = hi.kp / share;
-      const float ki = hi.ki / share;
-      if (kp != this->applied_kp_[h] || ki != this->applied_ki_[h] || fabsf(pid.kp() - kp) > 1e-7f) {
-        pid.set_gains(kp, ki);
-        this->applied_kp_[h] = kp;
-        this->applied_ki_[h] = ki;
-      }
-    }
+    this->apply_gains_(h, hi, links, modes);
 
     const Regulated r = regulated_value(hi.links, hi.regulate, zones);
     this->reg_target_[h] = r.target;
@@ -178,19 +197,43 @@ void Controller::step_regulation(const Inputs &in) {
         (std::isnan(pid.target()) || fabsf(pid.target() - r.target) >= TARGET_RESEND))
       pid.set_target(r.target);
 
-    // Anti-windup by integrator tracking: while something overrides the PID (min boost, max
-    // throttle, SCRAM or probe gates), its integral is set so its output equals the power the
-    // lamp is actually getting. When the override ends, it carries on from there with no jump.
-    const float overridden = this->out_[h].override_level();
-    if (!is_auto) {
-      pid.reset_integral();
-    } else if (!this->tuning_[h] && !this->proof_.running() && !this->lamp_[h].forcing_off() && overridden >= 0.0f) {
-      const float e = (std::isnan(r.temp) || std::isnan(r.target)) ? 0.0f : r.target - r.temp;
-      pid.set_integral(std::clamp(overridden - pid.kp() * e, 0.0f, 1.0f));
-    }
+    this->track_integral_(h, is_auto, r);
     // Feeding the PID its input runs it.
     pid.feed(r.temp);
   }
+}
+
+/// Stored gains, divided between the Auto heaters that share its busiest zone (without this, two
+/// self-tuned heaters on one zone oscillated in simulation). Not while it self-tunes.
+void Controller::apply_gains_(int h, const HeaterInput &hi, const std::vector<IndexSet> &links,
+                              const std::vector<HeaterMode> &modes) {
+  if (this->tuning_[h] || std::isnan(hi.kp) || std::isnan(hi.ki))
+    return;
+  PidPort &pid = this->io_.pid(h);
+  const float share = static_cast<float>(gain_share(h, links, modes, this->nz_));
+  const float kp = hi.kp / share;
+  const float ki = hi.ki / share;
+  if (kp != this->applied_kp_[h] || ki != this->applied_ki_[h] || fabsf(pid.kp() - kp) > 1e-7f) {
+    pid.set_gains(kp, ki);
+    this->applied_kp_[h] = kp;
+    this->applied_ki_[h] = ki;
+  }
+}
+
+/// Anti-windup by integrator tracking: while something overrides the PID (min boost, max
+/// throttle, SCRAM or probe gates), its integral is set so its output equals the power the lamp
+/// is actually getting. When the override ends, it carries on from there with no jump.
+void Controller::track_integral_(int h, bool is_auto, const Regulated &r) {
+  PidPort &pid = this->io_.pid(h);
+  if (!is_auto) {
+    pid.reset_integral();
+    return;
+  }
+  const float overridden = this->out_[h].override_level();
+  if (this->tuning_[h] || this->proof_.running() || this->lamp_[h].forcing_off() || overridden < 0.0f)
+    return;
+  const float e = (std::isnan(r.temp) || std::isnan(r.target)) ? 0.0f : r.target - r.temp;
+  pid.set_integral(std::clamp(overridden - pid.kp() * e, 0.0f, 1.0f));
 }
 
 // ---------------------------------------------------------------------------
@@ -348,19 +391,34 @@ bool Controller::lost_zone_witnessed_(const Inputs &in, int zone) const {
     if (in.heaters[h].mode == HeaterMode::OFF || !linked_to(in.heaters[h].links, zone))
       continue;
     bool witnessed = false;
-    for (int w = 0; w < this->nz_ && !witnessed; w++) {
-      if (w == zone || !linked_to(in.heaters[h].links, w) || !this->zone_fresh(w, in.now))
-        continue;
-      bool all_off = true;
-      for (int k = 0; k < this->nh_; k++)
-        if (linked_to(in.heaters[k].links, w) && this->out_[k].applied() > 0.0f)
-          all_off = false;
-      witnessed = all_off;
-    }
+    for (int w = 0; w < this->nz_ && !witnessed; w++)
+      witnessed = w != zone && linked_to(in.heaters[h].links, w) && this->zone_fresh(w, in.now) &&
+                  this->zone_heaters_off_(in, w);
     if (!witnessed)
       return false;
   }
   return true;
+}
+
+/// Every heater linked to zone `z` is at 0.
+bool Controller::zone_heaters_off_(const Inputs &in, int z) const {
+  for (int k = 0; k < this->nh_; k++)
+    if (linked_to(in.heaters[k].links, z) && this->out_[k].applied() > 0.0f)
+      return false;
+  return true;
+}
+
+/// Heater `h` is linked to at least one zone, and every zone it's linked to is reporting.
+bool Controller::links_reporting_(const Inputs &in, int h) const {
+  int linked = 0;
+  for (int z = 0; z < this->nz_; z++) {
+    if (!linked_to(in.heaters[h].links, z))
+      continue;
+    linked++;
+    if (!this->zone_fresh(z, in.now))
+      return false;
+  }
+  return linked > 0;
 }
 
 void Controller::close_scram_if_safe_(const Inputs &in) {
@@ -376,15 +434,7 @@ void Controller::close_scram_if_safe_(const Inputs &in) {
     if (in.heaters[h].mode == HeaterMode::OFF)
       continue;
     any_active = true;
-    int linked = 0;
-    for (int z = 0; z < this->nz_; z++) {
-      if (!linked_to(in.heaters[h].links, z))
-        continue;
-      linked++;
-      if (!this->zone_fresh(z, in.now))
-        return;
-    }
-    if (linked == 0)
+    if (!this->links_reporting_(in, h))
       return;
   }
   if (!any_active || (in.watcher_fitted && !in.watcher_ok))
@@ -437,42 +487,18 @@ void Controller::update_alarms_(const Inputs &in) {
   if (this->persist_.scram_latched)
     items.push_back("SCRAM tripped: " + this->scram_reason_);
   for (int z = 0; z < this->nz_; z++) {
-    if (!this->zone_fresh(z, in.now) && elapsed(in.now, this->boot_ms_, this->t_.alarm_boot_grace)) {
-      items.push_back(format(this->stuck_[z].stuck() ? "Zone %d probe stuck" : "Zone %d probe not reporting", z + 1));
-    } else if (this->zone_below_min(z)) {
-      items.push_back(format("Zone %d below min", z + 1));
-    } else if (this->zone_at_max(z)) {
-      items.push_back(format("Zone %d at max", z + 1));
-    }
+    std::string zone = this->zone_alarm_(in, z);
+    if (!zone.empty())
+      items.push_back(std::move(zone));
   }
   for (int h = 0; h < this->nh_; h++) {
-    switch (this->lamp_[h].fault()) {
-      case LampFault::NO_HEAT:
-        items.push_back(format("Heater %d gives no heat", h + 1));
-        break;
-      case LampFault::CANT_REACH:
-        items.push_back(format("Heater %d can't reach target", h + 1));
-        break;
-      case LampFault::STUCK_ON:
-        items.push_back(format("Heater %d dimmer stuck on", h + 1));
-        break;
-      case LampFault::NONE:
-        break;
-    }
+    const char *lamp = lamp_fault_text(this->lamp_[h].fault());
+    if (lamp != nullptr)
+      items.push_back(format("Heater %d %s", h + 1, lamp));
   }
-  switch (this->relay_.fault()) {
-    case RelayFault::STUCK_CLOSED:
-      items.emplace_back("SCRAM relay stuck closed");
-      break;
-    case RelayFault::NO_MAINS:
-      items.emplace_back("No mains at dimmer");
-      break;
-    case RelayFault::WATCHER_STUCK:
-      items.emplace_back("Watcher relay stuck closed");
-      break;
-    case RelayFault::NONE:
-      break;
-  }
+  const char *relay = relay_fault_text(this->relay_.fault());
+  if (relay != nullptr)
+    items.emplace_back(relay);
   if (in.watcher_fitted && !in.watcher_ok && !this->watcher_test_)
     items.emplace_back("Watcher not allowing heating");
   if (!in.job_faults.empty())
@@ -485,6 +511,17 @@ void Controller::update_alarms_(const Inputs &in) {
   if (any != this->alarm_logged_)
     this->log_(any ? "Alarm raised: " + this->alarms_ : std::string("All alarms cleared"));
   this->alarm_logged_ = any;
+}
+
+/// The alarm for zone `z` ("" if none).
+std::string Controller::zone_alarm_(const Inputs &in, int z) const {
+  if (!this->zone_fresh(z, in.now) && elapsed(in.now, this->boot_ms_, this->t_.alarm_boot_grace))
+    return format(this->stuck_[z].stuck() ? "Zone %d probe stuck" : "Zone %d probe not reporting", z + 1);
+  if (this->zone_below_min(z))
+    return format("Zone %d below min", z + 1);
+  if (this->zone_at_max(z))
+    return format("Zone %d at max", z + 1);
+  return "";
 }
 
 std::string Controller::self_test_summary() const {
@@ -562,8 +599,9 @@ void Controller::finish_tunes_(const Inputs &in) {
     this->applied_ki_[h] = -1.0f;
     this->tuning_[h] = false;
     TuneRecord &rec = this->persist_.tuned[h];
-    rec.links = in.heaters[h].links;
-    rec.peers = this->tune_peers_start_[h];
+    rec.tuned = true;
+    rec.links = in.heaters[h].links.fingerprint();
+    rec.peers = this->tune_peers_start_[h].fingerprint();
     rec.hold = this->tune_start_power_[h];
     rec.target = pid.target();
     rec.day = static_cast<uint32_t>(std::max(0L, in.utc_day));
@@ -598,8 +636,8 @@ void Controller::start_tune_if_due_(const Inputs &in) {
       why = "requested";
     } else if (in.auto_tune && in.time_valid && this->tune_hold_since_[h] != 0 &&
                elapsed(in.now, this->tune_hold_since_[h], this->t_.tune_hold)) {
-      const TuneSituation now{links[h], zone_peers(h, links, modes), this->hold_power_[h], this->reg_target_[h],
-                              in.utc_day};
+      const TuneSituation now{links[h].fingerprint(), zone_peers(h, links, modes).fingerprint(), this->hold_power_[h],
+                              this->reg_target_[h], in.utc_day};
       why = tune_reason(this->persist_.tuned[h], now, this->t_.retune_days);
       if (why != nullptr &&
           (!in.scheduled_at || !schedule_flat(links[h], this->nz_, in.minute_of_day, in.scheduled_at)))
@@ -619,7 +657,7 @@ bool Controller::track_hold_(const Inputs &in, int h) {
   const float t = this->reg_temp_[h];
   const float g = this->reg_target_[h];
   const bool live =
-      is_auto && in.heaters[h].links != 0 && !this->out_[h].min_boost() && !std::isnan(t) && !std::isnan(g);
+      is_auto && !in.heaters[h].links.empty() && !this->out_[h].min_boost() && !std::isnan(t) && !std::isnan(g);
   if (this->tune_request_[h] && !is_auto) {
     this->tune_request_[h] = false;
     this->log_("Retune request dropped: heater not in Auto");
@@ -637,11 +675,11 @@ bool Controller::track_hold_(const Inputs &in, int h) {
 
 /// Starts heater h's relay test. Auto heaters sharing its zones (`peers`) hold their output
 /// during it, so it measures this heater alone.
-void Controller::start_tune_(const Inputs &in, int h, uint8_t peers, const char *why) {
+void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, const char *why) {
   const float hold = this->hold_power_[h] >= 0.0f ? this->hold_power_[h] : this->demand_[h];
   const RelayBand band = relay_band(hold);
   for (int k = 0; k < this->nh_; k++)
-    if ((peers >> k) & 1U)
+    if (peers.has(k))
       this->freeze_[k] = this->demand_[k];
   PidPort &pid = this->io_.pid(h);
   pid.start_autotune(TUNE_NOISE_BAND, band.positive, band.negative);
@@ -653,7 +691,8 @@ void Controller::start_tune_(const Inputs &in, int h, uint8_t peers, const char 
   this->tune_peers_start_[h] = peers;
   this->tune_hold_since_[h] = 0;
   this->log_(format("Heater %d self-tune started (%s) at %.1f C: relay %.0f-%.0f %% power%s", h + 1, why, pid.target(),
-                    band.negative * 100.0f, band.positive * 100.0f, peers ? ", heaters sharing its zones held" : ""));
+                    band.negative * 100.0f, band.positive * 100.0f,
+                    !peers.empty() ? ", heaters sharing its zones held" : ""));
 }
 
 // ---------------------------------------------------------------------------

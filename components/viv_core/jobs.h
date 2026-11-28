@@ -27,7 +27,6 @@ enum class Target : uint8_t { NONE, AUX, HA, SOUND };
 enum class Src : uint8_t { NONE, TEMP, HUM, DEV, HEAT, ALARM, SCRAM, JOB, HA, TIME };
 enum class Op : uint8_t { FLAG, LT, GT, EQ, NE };
 
-static constexpr int MAX_JOBS = 16;
 static constexpr size_t MAX_TEXT = 255;  ///< longest job line (a Home Assistant text entity's limit)
 
 /// What a job may refer to: z1..zN, h1..hN, aux1..auxN, job1..jobN. The defaults are the
@@ -111,7 +110,13 @@ class Engine {
     std::function<const std::string *(int job)> ha_state;  // job's HA input; nullptr = nothing yet
   };
 
-  void resize(int n) { this->n_ = n > MAX_JOBS ? MAX_JOBS : n; }
+  void resize(int n) {
+    this->n_ = n < 0 ? 0 : n;
+    this->jobs_.resize(this->n_);
+    this->text_.resize(this->n_);
+    this->set_.resize(this->n_, false);
+    this->st_.resize(this->n_);
+  }
   /// What job text may refer to (zones, heaters, aux relays): the device's own counts.
   void set_limits(const Limits &limits) { this->limits_ = limits; }
   const Limits &limits() const { return this->limits_; }
@@ -166,10 +171,13 @@ class Engine {
   };
   float update_level_(int i, const Inputs &in, const std::vector<bool> &was_running);
   Want want_(int i, const Inputs &in, const std::vector<bool> &was_running);
+  void tick_job_(int i, const Inputs &in, const std::vector<bool> &was_running);
   bool condition_(int i, const Inputs &in, const std::vector<bool> &was_running, std::string &reason);
+  static std::string compare_(const Job &j, State &s, float v, float t, const std::string &name);
   bool event_due_(int i, const Inputs &in);
   bool in_window_(const Job &j, int m) const;
   void advance_(int i, uint32_t now, const Want &w);
+  void stop_if_done_(int i, uint32_t now, const Want &w);
   void send_level_(int i, uint32_t now, float level);
   void start_(int i, uint32_t now, const std::string &why, uint32_t for_s);
   void stop_(int i, uint32_t now, const std::string &why);
@@ -177,10 +185,10 @@ class Engine {
 
   int n_{0};
   Limits limits_;
-  Job jobs_[MAX_JOBS];
-  std::string text_[MAX_JOBS];
-  bool set_[MAX_JOBS]{};
-  State st_[MAX_JOBS];
+  std::vector<Job> jobs_;
+  std::vector<std::string> text_;
+  std::vector<bool> set_;
+  std::vector<State> st_;
   std::vector<Transition> trans_;
 };
 

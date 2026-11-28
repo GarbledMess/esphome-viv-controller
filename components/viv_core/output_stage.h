@@ -35,6 +35,7 @@ class OutputStage {
   void cut() { this->applied_ = 0.0f; }
 
  protected:
+  float wanted_(const OutputRequest &r) const;
   bool min_boost_{false};
   float applied_{0.0f};
   float override_level_{-1.0f};

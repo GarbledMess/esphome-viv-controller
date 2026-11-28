@@ -2,7 +2,7 @@
 
 ## How control works
 
-- **Zones 1–3** are the three probes (up to 8 are supported: see [Adding a zone or heater](#adding-a-zone-or-heater)). Each zone has:
+- **Zones 1–3** are the three probes (add as many more as you like: see [Adding a zone or heater](#adding-a-zone-or-heater)). Each zone has:
   - a **schedule** (up to 12 points per day)
   - a **min temperature**
   - a **max temperature**
@@ -66,8 +66,8 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 ## Adding a zone or heater
 
 The standard controller has 3 zones, 4 heaters and 4 aux relays, set in
-`packages/controller/vivarium.yaml`. The firmware takes up to 8 zones and 8 heaters, and everything
-else follows from what's configured: jobs accept `z1`–`zN`, `h1`–`hN` and `aux1`–`auxN` for the
+`packages/controller/vivarium.yaml`. There's no fixed limit on zones, heaters, aux relays or jobs: the
+firmware takes as many as you configure, and everything else follows from that: jobs accept `z1`–`zN`, `h1`–`hN` and `aux1`–`auxN` for the
 counts you have, and the `/schedule` page offers the same.
 
 To add a zone (a fourth probe, say):
@@ -81,5 +81,9 @@ To add a zone (a fourth probe, say):
    heater line of `vivarium.yaml`. The build refuses a heater whose links don't match the zones.
 5. To have the watcher watch it, add it to `packages/viv-watcher.yaml` likewise.
 
-Flashing a version with a different number of zones resets the stored schedules to the YAML defaults
-once.
+Each zone's schedule and each heater's tuning are stored separately, by number, so adding a zone
+or heater after the existing ones keeps everything already set. A new zone starts from its YAML
+default schedule; a new heater self-tunes as described above. A heater you link to the new zone
+retunes too, because its links changed. Renumbering existing zones or heaters moves their stored
+settings with the numbers, not with the hardware. Relay statistics are stored by relay name, so
+they stay with a relay if others are added or reordered.

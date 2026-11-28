@@ -33,6 +33,23 @@ const char *proof_relay_result(RelayFault f) {
   }
 }
 
+/// The fault for what the mains detector sees, given the relays' states. A fault is kept until
+/// the opposite is seen, so a borderline reading doesn't flicker it.
+RelayFault judge_relay(RelayFault was, bool relay_on, bool watcher_open, float mains_hz) {
+  const bool mains = mains_hz > MAINS_PRESENT_HZ;
+  const bool no_mains = mains_hz < MAINS_ABSENT_HZ;
+  if (!relay_on && mains)
+    return RelayFault::STUCK_CLOSED;
+  if (relay_on && watcher_open && mains)
+    return RelayFault::WATCHER_STUCK;  // the watcher's relay should have cut it
+  if (relay_on && !watcher_open && no_mains)
+    return RelayFault::NO_MAINS;
+  const bool cleared = (was == RelayFault::STUCK_CLOSED && !relay_on && no_mains) ||
+                       (was == RelayFault::NO_MAINS && relay_on && mains) ||
+                       (was == RelayFault::WATCHER_STUCK && watcher_open && no_mains);
+  return cleared ? RelayFault::NONE : was;
+}
+
 }  // namespace
 
 void RelayMonitor::update(bool relay_on, bool watcher_open, float mains_hz, uint32_t now, uint32_t boot_ms,
@@ -46,20 +63,7 @@ void RelayMonitor::update(bool relay_on, bool watcher_open, float mains_hz, uint
       !elapsed(now, boot_ms, t.relay_boot_judge))
     return;
 
-  const bool mains = mains_hz > MAINS_PRESENT_HZ;
-  const bool no_mains = mains_hz < MAINS_ABSENT_HZ;
-  RelayFault f = this->fault_;
-  if (!relay_on && mains) {
-    f = RelayFault::STUCK_CLOSED;
-  } else if (relay_on && watcher_open && mains) {
-    f = RelayFault::WATCHER_STUCK;  // the watcher's relay should have cut it
-  } else if (relay_on && !watcher_open && no_mains) {
-    f = RelayFault::NO_MAINS;
-  } else if ((f == RelayFault::STUCK_CLOSED && !relay_on && no_mains) ||
-             (f == RelayFault::NO_MAINS && relay_on && mains) ||
-             (f == RelayFault::WATCHER_STUCK && watcher_open && no_mains)) {
-    f = RelayFault::NONE;
-  }
+  const RelayFault f = judge_relay(this->fault_, relay_on, watcher_open, mains_hz);
   if (f != this->fault_) {
     this->fault_ = f;
     log(relay_fault_message(f));

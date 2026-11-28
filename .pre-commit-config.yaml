@@ -21,6 +21,15 @@ repos:
       - id: ruff-check
       - id: ruff-format
 
+  - repo: local
+    hooks:
+      - id: complexipy
+        name: cognitive complexity (Python, limit in pyproject.toml)
+        entry: complexipy --failed --plain --color no
+        language: python
+        additional_dependencies: [complexipy==9.0.0]
+        types: [python]
+
   - repo: https://github.com/pre-commit/mirrors-clang-format
     rev: v23.1.5
     hooks:

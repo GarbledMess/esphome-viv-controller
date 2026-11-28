@@ -4,8 +4,55 @@
 // PC, so the unit tests exercise exactly the code the device runs.
 
 #include <cstdint>
+#include <initializer_list>
+#include <vector>
 
 namespace esphome::viv_core {
+
+/// A set of zones or heaters by number (0-based), of any size: which zones a heater is linked
+/// to, or which heaters share a zone.
+class IndexSet {
+ public:
+  IndexSet() = default;
+  static IndexSet of(std::initializer_list<int> members) {
+    IndexSet s;
+    for (const int i : members)
+      s.add(i);
+    return s;
+  }
+  void add(int i) {
+    if (i < 0)
+      return;
+    if (static_cast<size_t>(i) >= this->bits_.size())
+      this->bits_.resize(static_cast<size_t>(i) + 1, false);
+    this->bits_[static_cast<size_t>(i)] = true;
+  }
+  bool has(int i) const { return i >= 0 && static_cast<size_t>(i) < this->bits_.size() && this->bits_[i]; }
+  /// Members only are stored and the last stored entry is always one, so an empty vector is an
+  /// empty set and equal sets compare equal.
+  bool empty() const { return this->bits_.empty(); }
+  bool intersects(const IndexSet &other) const {
+    for (size_t i = 0; i < this->bits_.size(); i++)
+      if (this->bits_[i] && other.has(static_cast<int>(i)))
+        return true;
+    return false;
+  }
+  bool operator==(const IndexSet &other) const = default;
+  /// A number that's the same for the same set, for storing what a heater was tuned with.
+  uint32_t fingerprint() const {
+    uint32_t h = 2166136261U;  // FNV-1a over the members
+    for (size_t i = 0; i < this->bits_.size(); i++) {
+      if (!this->bits_[i])
+        continue;
+      h ^= static_cast<uint32_t>(i) + 1U;
+      h *= 16777619U;
+    }
+    return h;
+  }
+
+ private:
+  std::vector<bool> bits_;
+};
 
 enum class HeaterMode : uint8_t { OFF = 0, AUTO = 1, MANUAL = 2 };
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode reptile thermostat RLOG v1 log files (.rlg) from the SD card.
+"""Decode Viv Climate Controller RLOG log files (.rlg, v1 or v2) from the SD card.
 
   rlog2csv.py 20261118.rlg                  -> CSV on stdout
   rlog2csv.py logs/*.rlg -o all.csv         -> one CSV, files in date order
@@ -15,41 +15,51 @@ import argparse
 import csv
 import datetime as dt
 import glob
+import operator
 import os
 import re
 import struct
 import sys
 
-HEADER = 1024
 SECTOR = 512
+SUMMARY = 32  # where the day summary starts
 NO_VALUE = -32768
 UPTIME = 0x80000000
 
 
 class Rlog:
+    """One log file. See components/viv_core/rlog.h for the layout."""
+
     def __init__(self, path):
         self.path = path
         with open(path, "rb") as f:
-            s0 = f.read(SECTOR)
-            s1 = f.read(SECTOR)
-        if len(s0) < SECTOR or s0[:4] != b"RLG1":
-            raise ValueError(f"{path}: not an RLOG v1 file")
-        (self.nv, self.nr, self.rs, self.interval, self.slots, self.hs, names_len, self.day) = struct.unpack_from(
-            "<BBHHHHHI", s0, 4
-        )
-        p = 32
-        (self.filled,) = struct.unpack_from("<H", s0, p)
+            head = f.read(SECTOR)
+            magic = head[:4]
+            if len(head) < SECTOR or magic not in (b"RLG1", b"RLG2"):
+                raise ValueError(f"{path}: not an RLOG file")
+            (self.rs, self.interval, self.slots, self.hs, names_len, self.day) = struct.unpack_from("<HHHHHI", head, 6)
+            if magic == b"RLG1":
+                self.nv, self.nr = head[4], head[5]
+                summary_size = SECTOR
+            else:
+                (self.nv, self.nr, summary_size) = struct.unpack_from("<HHH", head, 20)
+            f.seek(0)
+            summary = f.read(summary_size)
+            f.seek(summary_size)
+            names = f.read(names_len).split(b"\0")
+        p = SUMMARY
+        (self.filled,) = struct.unpack_from("<H", summary, p)
         p += 2
-        self.mn = list(struct.unpack_from(f"<{self.nv}h", s0, p))
+        self.mn = list(struct.unpack_from(f"<{self.nv}h", summary, p))
         p += 2 * self.nv
-        self.mx = list(struct.unpack_from(f"<{self.nv}h", s0, p))
+        self.mx = list(struct.unpack_from(f"<{self.nv}h", summary, p))
         p += 2 * self.nv
-        self.on_min = list(struct.unpack_from(f"<{self.nr}H", s0, p))
-        names = s1[:names_len].split(b"\0")
+        self.on_min = list(struct.unpack_from(f"<{self.nr}H", summary, p))
         self.names = [n.decode("utf-8", "replace") for n in names[: self.nv + self.nr]]
         while len(self.names) < self.nv + self.nr:
             self.names.append(f"value {len(self.names) + 1}")
-        self.fmt = f"<I{self.nv}hB"
+        self.relay_bytes = max(1, (self.nr + 7) // 8)
+        self.fmt = f"<I{self.nv}h{self.relay_bytes}s"
 
     def value_names(self):
         return self.names[: self.nv]
@@ -80,7 +90,7 @@ class Rlog:
         t, *rest = struct.unpack_from(self.fmt, r)
         if t == 0:
             return
-        bits = rest[-1]
+        bits = int.from_bytes(rest[-1], "little")  # bit i = relay i on
         vals = [None if v == NO_VALUE else v / 10 for v in rest[:-1]]
         yield t, vals, bits
 
@@ -129,26 +139,33 @@ def summary(files):
             print(f"  {n:<34} on {lg.on_min[i]} min")
 
 
+def find_in_day(lg, name, beyond, val):
+    """Prints the minutes of one day file where `name` is beyond `val`; returns how many."""
+    i = lg.value_names().index(name)
+    # Day summary first: skip the whole day without reading its records.
+    edge = lg.mx[i] if beyond is operator.gt else lg.mn[i]
+    if edge == NO_VALUE or not beyond(edge / 10, val):
+        return 0
+    hits = 0
+    for t, vals, _ in lg.records():
+        v = vals[i]
+        if v is not None and beyond(v, val):
+            print(f"{fmt_time(t)[1]}  {name} = {v:.1f}")
+            hits += 1
+    return hits
+
+
 def find(files, expr):
     m = re.fullmatch(r"\s*(.+?)\s*([<>])\s*(-?\d+(?:\.\d+)?)\s*", expr)
     if not m:
         sys.exit('--find needs "<name> > value" or "<name> < value"')
-    name, op, val = m.group(1), m.group(2), float(m.group(3))
+    name, val = m.group(1), float(m.group(3))
+    beyond = operator.gt if m.group(2) == ">" else operator.lt
     hits = 0
     for path in files:
         lg = Rlog(path)
-        if not lg.slots or name not in lg.value_names():
-            continue
-        i = lg.value_names().index(name)
-        # Day summary first: skip the whole day without reading its records.
-        edge = lg.mx[i] if op == ">" else lg.mn[i]
-        if edge == NO_VALUE or not ((edge / 10 > val) if op == ">" else (edge / 10 < val)):
-            continue
-        for t, vals, _ in lg.records():
-            v = vals[i]
-            if v is not None and ((v > val) if op == ">" else (v < val)):
-                print(f"{fmt_time(t)[1]}  {name} = {v:.1f}")
-                hits += 1
+        if lg.slots and name in lg.value_names():
+            hits += find_in_day(lg, name, beyond, val)
     print(f"{hits} matching minutes", file=sys.stderr)
 
 

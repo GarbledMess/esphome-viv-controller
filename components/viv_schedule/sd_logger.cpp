@@ -21,72 +21,72 @@ static constexpr uint32_t QUEUE_WAIT_MS = 1000;
 static constexpr uint32_t IDLE_DELAY_MS = 500;
 static constexpr float MIN_FREE_MB = 0.25f;  // a new day file needs ~47 kB; stop short of a full card
 static constexpr int MAX_RENAMES = 10;       // old-layout copies kept per day
+static constexpr int QUEUE_LENGTH = 12;      // minutes and events waiting for the card
+static constexpr uint32_t TASK_STACK = 6144;
 
 void SdLogger::start() {
-  this->queue_ = xQueueCreate(12, sizeof(SdMessage));
+  if (this->layout_.record_size == 0) {
+    ESP_LOGE(TAG, "Invalid log layout");
+    return;
+  }
+  this->item_size_ = sizeof(SdMessage) + std::max<size_t>(this->layout_.record_size, SD_EVENT_MAX);
+  this->batch_.assign(static_cast<size_t>(BATCH_RECORDS) * this->layout_.record_size, 0);
+  this->queue_ = xQueueCreate(QUEUE_LENGTH, this->item_size_);
   this->mutex_ = xSemaphoreCreateMutex();
   if (this->queue_ == nullptr || this->mutex_ == nullptr) {
     ESP_LOGE(TAG, "Could not create logger queue");
     return;
   }
-  if (this->layout_.record_size == 0 || this->layout_.record_size > rlog::RECORD_MAX) {
-    ESP_LOGE(TAG, "Invalid log layout");
-    return;
-  }
   // Low priority, on the core that does not run the ESPHome main loop.
-  xTaskCreatePinnedToCore(task_trampoline_, "sd_logger", 6144, this, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(task_trampoline_, "sd_logger", TASK_STACK, this, 1, nullptr, 0);
+}
+
+/// Queues the header and payload as one item. Non-blocking: a full queue drops it.
+bool SdLogger::send_(const SdMessage &m, const uint8_t *payload) {
+  std::vector<uint8_t> item(this->item_size_, 0);
+  memcpy(item.data(), &m, sizeof(m));
+  memcpy(item.data() + sizeof(m), payload, m.len);
+  if (xQueueSend(this->queue_, item.data(), 0) != pdTRUE) {
+    this->dropped_++;
+    return false;
+  }
+  return true;
 }
 
 bool SdLogger::enqueue_record(uint32_t day, uint16_t slot, const uint8_t *rec) {
   if (this->queue_ == nullptr || !this->mounted_.load())
     return false;  // no card: nothing to do, not counted as a drop
-  SdMessage m;
+  SdMessage m{};
   m.kind = KIND_RECORD;
-  m.len = (uint8_t) this->layout_.record_size;
+  m.len = this->layout_.record_size;
   m.slot = slot;
   m.day = day;
-  m.file[0] = 0;
-  memcpy(m.payload, rec, m.len);
-  if (xQueueSend(this->queue_, &m, 0) != pdTRUE) {
-    this->dropped_++;
-    return false;
-  }
-  return true;
+  return this->send_(m, rec);
 }
 
 bool SdLogger::enqueue_event(const char *file, const std::string &line) {
   if (this->queue_ == nullptr || !this->mounted_.load())
     return false;
-  SdMessage m;
+  SdMessage m{};
   m.kind = KIND_EVENT;
-  const size_t n = std::min(line.size(), SD_PAYLOAD_MAX);
-  m.len = (uint8_t) n;
+  m.len = static_cast<uint16_t>(std::min(line.size(), SD_EVENT_MAX));
   m.slot = rlog::NO_SLOT;
   m.day = UNDATED;
   snprintf(m.file, sizeof(m.file), "%s", file);
-  memcpy(m.payload, line.data(), n);
-  if (xQueueSend(this->queue_, &m, 0) != pdTRUE) {
-    this->dropped_++;
-    return false;
-  }
-  return true;
+  return this->send_(m, reinterpret_cast<const uint8_t *>(line.data()));
 }
 
 void SdLogger::task_trampoline_(void *arg) { static_cast<SdLogger *>(arg)->task_(); }
 
 void SdLogger::task_() {
-  SdMessage m;
+  std::vector<uint8_t> item(this->item_size_);
   while (true) {
     if (!this->mounted_.load()) {
       this->wait_for_card_();
       continue;
     }
-    if (xQueueReceive(this->queue_, &m, pdMS_TO_TICKS(QUEUE_WAIT_MS)) == pdTRUE) {
-      const char *failed = nullptr;
-      if (m.kind == KIND_EVENT)
-        failed = this->write_event_(m) == FLUSH_FAIL ? "Event write failed" : nullptr;
-      else
-        failed = this->add_record_(m);
+    if (xQueueReceive(this->queue_, item.data(), pdMS_TO_TICKS(QUEUE_WAIT_MS)) == pdTRUE) {
+      const char *failed = this->handle_(item);
       if (failed != nullptr) {
         this->fail_(failed);
         continue;
@@ -96,10 +96,20 @@ void SdLogger::task_() {
   }
 }
 
+/// One queued item: an event line, or a minute record. Returns why the card failed, or nullptr.
+const char *SdLogger::handle_(const std::vector<uint8_t> &item) {
+  SdMessage m;
+  memcpy(&m, item.data(), sizeof(m));
+  const uint8_t *payload = item.data() + sizeof(m);
+  if (m.kind == KIND_EVENT)
+    return this->write_event_(m, payload) == FLUSH_FAIL ? "Event write failed" : nullptr;
+  return this->add_record_(m, payload);
+}
+
 /// No card: drop what's queued and try to mount now and then.
 void SdLogger::wait_for_card_() {
-  SdMessage m;
-  while (xQueueReceive(this->queue_, &m, 0) == pdTRUE) {
+  std::vector<uint8_t> item(this->item_size_);
+  while (xQueueReceive(this->queue_, item.data(), 0) == pdTRUE) {
   }
   this->batch_n_ = 0;
   const TickType_t now = xTaskGetTickCount();
@@ -122,7 +132,7 @@ void SdLogger::fail_(const char *why) {
 
 /// Adds a minute record to the batch, writing the batch first on a new day or when it's full.
 /// Returns why the card failed, or nullptr.
-const char *SdLogger::add_record_(const SdMessage &m) {
+const char *SdLogger::add_record_(const SdMessage &m, const uint8_t *record) {
   if (this->batch_n_ > 0 && (m.day != this->batch_day_ || this->batch_n_ >= BATCH_RECORDS)) {
     const Flush r = this->flush_batch_();
     if (r == FLUSH_FAIL)
@@ -138,7 +148,7 @@ const char *SdLogger::add_record_(const SdMessage &m) {
   }
   if (this->batch_n_ == 0)
     this->batch_day_ = m.day;
-  memcpy(this->batch_ + static_cast<size_t>(this->batch_n_) * this->layout_.record_size, m.payload,
+  memcpy(this->batch_.data() + static_cast<size_t>(this->batch_n_) * this->layout_.record_size, record,
          this->layout_.record_size);
   this->batch_slots_[this->batch_n_++] = m.slot;
   if (this->batch_n_ >= BATCH_RECORDS && this->flush_batch_() == FLUSH_FAIL)
@@ -189,13 +199,13 @@ bool SdLogger::try_mount_() {
   host.max_freq_khz = SDMMC_FREQ_DEFAULT;  // 20 MHz
 
   sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
-  slot.gpio_cs = (gpio_num_t) this->cs_;
+  slot.gpio_cs = static_cast<gpio_num_t>(this->cs_);
   slot.host_id = SPI2_HOST;
 
   esp_vfs_fat_sdmmc_mount_config_t mount{};
   mount.format_if_mount_failed = false;  // never wipe a card automatically
   mount.max_files = 4;
-  mount.allocation_unit_size = 16 * 1024;
+  mount.allocation_unit_size = static_cast<size_t>(16) * 1024;
 
   if (!this->lock())
     return false;
@@ -244,7 +254,7 @@ bool SdLogger::append_undated_() {
     ok = fwrite(h.data(), 1, h.size(), f) == h.size();
   }
   const size_t len = static_cast<size_t>(this->batch_n_) * this->layout_.record_size;
-  ok = ok && fwrite(this->batch_, 1, len, f) == len;
+  ok = ok && fwrite(this->batch_.data(), 1, len, f) == len;
   return (fclose(f) == 0) && ok;
 }
 
@@ -290,7 +300,7 @@ bool SdLogger::write_day_() {
   FILE *f = this->open_day_file_(path);
   if (f == nullptr)
     return false;
-  const bool ok = rlog::write_slots(f, this->layout_, this->batch_slots_, this->batch_, this->batch_n_);
+  const bool ok = rlog::write_slots(f, this->layout_, this->batch_slots_, this->batch_.data(), this->batch_n_);
   return (fclose(f) == 0) && ok;
 }
 
@@ -305,7 +315,7 @@ SdLogger::Flush SdLogger::flush_batch_() {
   return ok ? FLUSH_OK : FLUSH_FAIL;
 }
 
-SdLogger::Flush SdLogger::write_event_(const SdMessage &m) {
+SdLogger::Flush SdLogger::write_event_(const SdMessage &m, const uint8_t *text) {
   char path[48];
   snprintf(path, sizeof(path), "%s/%s", SD_LOG_DIR, m.file);
   if (!this->lock()) {
@@ -315,7 +325,7 @@ SdLogger::Flush SdLogger::write_event_(const SdMessage &m) {
   bool ok = false;
   FILE *f = fopen(path, "a");
   if (f != nullptr) {
-    ok = fwrite(m.payload, 1, m.len, f) == m.len && fputc('\n', f) != EOF;
+    ok = fwrite(text, 1, m.len, f) == m.len && fputc('\n', f) != EOF;
     ok = (fclose(f) == 0) && ok;
   }
   this->unlock();
@@ -323,7 +333,8 @@ SdLogger::Flush SdLogger::write_event_(const SdMessage &m) {
 }
 
 void SdLogger::refresh_space_() {
-  uint64_t total = 0, free = 0;
+  uint64_t total = 0;
+  uint64_t free = 0;
   if (!this->lock())
     return;
   const esp_err_t err = esp_vfs_fat_info(SD_MOUNT, &total, &free);

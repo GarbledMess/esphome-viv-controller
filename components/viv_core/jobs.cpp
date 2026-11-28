@@ -302,21 +302,27 @@ bool split_fields(const std::string &all, Fields &f, std::string &err) {
   return true;
 }
 
-bool parse_window_and_times(const Fields &f, Job &j, std::string &err) {
+/// from= and to=, both or neither.
+bool parse_window(const Fields &f, Job &j, std::string &err) {
   const std::string from = field(f, "from");
   const std::string to = field(f, "to");
-  if (!from.empty() || !to.empty()) {
-    if (from.empty() || to.empty()) {
-      err = "from and to go together";
-      return false;
-    }
-    if (!parse_hhmm(from, j.from) || !parse_hhmm(to, j.to)) {
-      err = "from and to: HH:MM";
-      return false;
-    }
-    if (j.from == j.to)
-      j.from = j.to = -1;  // same time = all day
+  if (from.empty() && to.empty())
+    return true;
+  if (from.empty() || to.empty()) {
+    err = "from and to go together";
+    return false;
   }
+  if (!parse_hhmm(from, j.from) || !parse_hhmm(to, j.to)) {
+    err = "from and to: HH:MM";
+    return false;
+  }
+  if (j.from == j.to)
+    j.from = j.to = -1;  // same time = all day
+  return true;
+}
+
+/// at= (times of day) and every= (whole minutes).
+bool parse_times(const Fields &f, Job &j, std::string &err) {
   for (const std::string &t : split(field(f, "at"), ',')) {
     int m = 0;
     if (!parse_hhmm(t, m)) {
@@ -325,28 +331,65 @@ bool parse_window_and_times(const Fields &f, Job &j, std::string &err) {
     }
     j.at.push_back(m);
   }
+  if (!has(f, "every"))
+    return true;
   uint32_t s = 0;
-  if (has(f, "every")) {
-    if (!parse_duration(field(f, "every"), SECONDS_PER_MINUTE, s) || s < SECONDS_PER_MINUTE ||
-        s % SECONDS_PER_MINUTE != 0) {
-      err = "every: whole minutes, at least 1";
-      return false;
-    }
-    j.every = static_cast<int>(s / SECONDS_PER_MINUTE);
-  }
-  if (has(f, "for") && (!parse_duration(field(f, "for"), 1, j.for_s) || j.for_s == 0)) {
-    err = "for: a duration such as 30s or 5m";
+  if (!parse_duration(field(f, "every"), SECONDS_PER_MINUTE, s) || s < SECONDS_PER_MINUTE ||
+      s % SECONDS_PER_MINUTE != 0) {
+    err = "every: whole minutes, at least 1";
     return false;
   }
-  if (has(f, "max") && !parse_duration(field(f, "max"), SECONDS_PER_MINUTE, j.max_s)) {
-    err = "max: a duration such as 10 (minutes) or 30s";
-    return false;
-  }
-  if (has(f, "rest") && !parse_duration(field(f, "rest"), SECONDS_PER_MINUTE, j.rest_s)) {
-    err = "rest: a duration such as 10 (minutes) or 30s";
-    return false;
-  }
+  j.every = static_cast<int>(s / SECONDS_PER_MINUTE);
   return true;
+}
+
+/// for=, max= and rest=.
+bool parse_durations(const Fields &f, Job &j, std::string &err) {
+  if (has(f, "for") && (!parse_duration(field(f, "for"), 1, j.for_s) || j.for_s == 0))
+    err = "for: a duration such as 30s or 5m";
+  else if (has(f, "max") && !parse_duration(field(f, "max"), SECONDS_PER_MINUTE, j.max_s))
+    err = "max: a duration such as 10 (minutes) or 30s";
+  else if (has(f, "rest") && !parse_duration(field(f, "rest"), SECONDS_PER_MINUTE, j.rest_s))
+    err = "rest: a duration such as 10 (minutes) or 30s";
+  return err.empty();
+}
+
+bool parse_window_and_times(const Fields &f, Job &j, std::string &err) {
+  return parse_window(f, j, err) && parse_times(f, j, err) && parse_durations(f, j, err);
+}
+
+std::string every_problem(const Job &j, bool has_for) {
+  if (j.every <= 0)
+    return "run=every needs every (minutes)";
+  if (!has_for)
+    return "run=every needs for (how long each run lasts)";
+  if (j.for_s >= static_cast<uint32_t>(j.every) * SECONDS_PER_MINUTE)
+    return "for must be shorter than every";
+  return "";
+}
+
+/// What's missing or contradictory for the job's run= type ("" if nothing).
+std::string trigger_problem(const Job &j, const std::string &run, bool has_for) {
+  switch (j.run) {
+    case Run::WINDOW:
+      if (j.from < 0)
+        return "run=window needs from and to";
+      return has_for ? "for doesn't apply to run=window (use run=every to repeat)" : "";
+    case Run::TIMES:
+      if (j.at.empty())
+        return "run=times needs at=HH:MM,HH:MM";
+      return has_for ? "" : "run=times needs for (how long each run lasts)";
+    case Run::EVERY:
+      return every_problem(j, has_for);
+    case Run::WHEN:
+    case Run::ALWAYS:
+      if (has_for && j.rest_s == 0)
+        return "for with run=" + run + " repeats while it holds: give it a rest time too";
+      return "";
+    case Run::NONE:
+      break;
+  }
+  return "";
 }
 
 bool parse_trigger(const Fields &f, Job &j, std::string &err) {
@@ -363,21 +406,7 @@ bool parse_trigger(const Fields &f, Job &j, std::string &err) {
     return false;
   }
   j.run = it->second;
-  const bool has_for = has(f, "for");
-  if (j.run == Run::WINDOW && j.from < 0)
-    err = "run=window needs from and to";
-  else if (j.run == Run::WINDOW && has_for)
-    err = "for doesn't apply to run=window (use run=every to repeat)";
-  else if (j.run == Run::TIMES && j.at.empty())
-    err = "run=times needs at=HH:MM,HH:MM";
-  else if (j.run == Run::EVERY && j.every <= 0)
-    err = "run=every needs every (minutes)";
-  else if ((j.run == Run::TIMES || j.run == Run::EVERY) && !has_for)
-    err = "run=" + run + " needs for (how long each run lasts)";
-  else if (j.run == Run::EVERY && j.for_s >= static_cast<uint32_t>(j.every) * SECONDS_PER_MINUTE)
-    err = "for must be shorter than every";
-  else if ((j.run == Run::WHEN || j.run == Run::ALWAYS) && has_for && j.rest_s == 0)
-    err = "for with run=" + run + " repeats while it holds: give it a rest time too";
+  err = trigger_problem(j, run, has(f, "for"));
   return err.empty();
 }
 
@@ -399,6 +428,19 @@ bool parse_threshold(const std::string &t, Job &j, std::string &err) {
   return true;
 }
 
+/// if=ha:entity=state or ha:entity!=state.
+bool parse_state_match(const std::string &c, size_t op, bool ne, Job &j, std::string &err) {
+  if (j.src.kind != Src::HA) {
+    err = "if: = and != compare a Home Assistant state, e.g. ha:climate.viv=heat";
+    return false;
+  }
+  j.op = ne ? Op::NE : Op::EQ;
+  j.text = trim(c.substr(op + (ne ? 2 : 1)));
+  if (j.text.empty())
+    err = "if: missing the state to compare with";
+  return err.empty();
+}
+
 bool parse_comparison(const std::string &c, size_t op, Job &j, std::string &err) {
   if (op == std::string::npos) {  // on/off: alarm, scram, jobN, or an HA entity that's on/open/home
     if (!is_flag(j.src.kind) && j.src.kind != Src::HA) {
@@ -409,17 +451,8 @@ bool parse_comparison(const std::string &c, size_t op, Job &j, std::string &err)
     return true;
   }
   const bool ne = c[op] == '!' && op + 1 < c.size() && c[op + 1] == '=';
-  if (c[op] == '=' || ne) {
-    if (j.src.kind != Src::HA) {
-      err = "if: = and != compare a Home Assistant state, e.g. ha:climate.viv=heat";
-      return false;
-    }
-    j.op = ne ? Op::NE : Op::EQ;
-    j.text = trim(c.substr(op + (ne ? 2 : 1)));
-    if (j.text.empty())
-      err = "if: missing the state to compare with";
-    return err.empty();
-  }
+  if (c[op] == '=' || ne)
+    return parse_state_match(c, op, ne, j, err);
   if (c[op] != '<' && c[op] != '>') {
     err = "if: use <, >, = or !=";
     return false;
@@ -465,6 +498,20 @@ bool parse_condition(const Fields &f, const Limits &lim, Job &j, std::string &er
   return true;
 }
 
+/// The source part of level=: time, or a reading that has a value (not an on/off flag).
+bool parse_level_source(const std::string &src, const Limits &lim, Job &j, std::string &err) {
+  if (src == "time") {
+    j.level_src = {Src::TIME, 0};
+    return true;
+  }
+  if (parse_any_source(src, lim, j, j.level_src, err) && !is_flag(j.level_src.kind))
+    return true;
+  if (err.empty())
+    err = "source is time, a zone reading (z1t, z1h, z1d), a heater (h1) or ha:entity";
+  err = "level: " + err;
+  return false;
+}
+
 /// level=source:points, worked out continuously while running and sent as {level}.
 bool parse_level(const Fields &f, const Limits &lim, Job &j, std::string &err) {
   const std::string level = field(f, "level");
@@ -480,14 +527,8 @@ bool parse_level(const Fields &f, const Limits &lim, Job &j, std::string &err) {
   }
   const std::string src = lower(trim(level.substr(0, colon)));
   const bool by_time = src == "time";
-  if (by_time) {
-    j.level_src = {Src::TIME, 0};
-  } else if (!parse_any_source(src, lim, j, j.level_src, err) || is_flag(j.level_src.kind)) {
-    err = "level: " + (err.empty() ? std::string("source is time, a zone reading (z1t, z1h, z1d), a heater (h1) or "
-                                                 "ha:entity")
-                                   : err);
+  if (!parse_level_source(src, lim, j, err))
     return false;
-  }
   if (!parse_points(level.substr(colon + 1), by_time, j.level_pts) || j.level_pts.size() < 2) {
     err = by_time ? "level: at least two time points, e.g. 07:00=0,08:00=100"
                   : "level: at least two points, e.g. 0=30,3=100";
@@ -784,31 +825,34 @@ void Engine::stop_(int i, uint32_t now, const std::string &why) {
 }
 
 void Engine::tick(const Inputs &in) {
-  const uint32_t now = in.now_ms;
   std::vector<bool> was_running(this->n_);
   for (int i = 0; i < this->n_; i++)
     was_running[i] = this->st_[i].running;
 
-  for (int i = 0; i < this->n_; i++) {
-    const Job &j = this->jobs_[i];
-    State &s = this->st_[i];
-    if (s.resting && static_cast<int32_t>(now - s.rest_until) >= 0)
-      s.resting = false;
-    if (!j.valid || !s.enabled) {
-      if (s.running)
-        this->stop_(i, now, j.valid ? "disabled" : "definition changed");
-      s.cond = false;
-      s.max_latched = false;
-      continue;
-    }
-    const float lv = this->update_level_(i, in, was_running);  // first, so a start sends the current level
-    const Want w = this->want_(i, in, was_running);
-    const size_t before = this->trans_.size();
-    this->advance_(i, now, w);
-    const bool just_started = this->trans_.size() > before && this->trans_.back().on;
-    if (j.has_level && s.running && !just_started)  // a start sends the current level itself
-      this->send_level_(i, now, lv);
+  for (int i = 0; i < this->n_; i++)
+    this->tick_job_(i, in, was_running);
+}
+
+void Engine::tick_job_(int i, const Inputs &in, const std::vector<bool> &was_running) {
+  const uint32_t now = in.now_ms;
+  const Job &j = this->jobs_[i];
+  State &s = this->st_[i];
+  if (s.resting && static_cast<int32_t>(now - s.rest_until) >= 0)
+    s.resting = false;
+  if (!j.valid || !s.enabled) {
+    if (s.running)
+      this->stop_(i, now, j.valid ? "disabled" : "definition changed");
+    s.cond = false;
+    s.max_latched = false;
+    return;
   }
+  const float lv = this->update_level_(i, in, was_running);  // first, so a start sends the current level
+  const Want w = this->want_(i, in, was_running);
+  const size_t before = this->trans_.size();
+  this->advance_(i, now, w);
+  const bool just_started = this->trans_.size() > before && this->trans_.back().on;
+  if (j.has_level && s.running && !just_started)  // a start sends the current level itself
+    this->send_level_(i, now, lv);
 }
 
 /// Level jobs: the level now (NaN without a reading, keeping the last good one), else NaN.
@@ -867,7 +911,6 @@ bool Engine::condition_(int i, const Inputs &in, const std::vector<bool> &was_ru
   const float v = this->source_value_(i, j.src, in, was_running);
   s.value = v;
   const std::string name = source_name(j, j.src);
-  char why[128];
   switch (j.op) {
     case Op::EQ:
     case Op::NE: {
@@ -875,33 +918,36 @@ bool Engine::condition_(int i, const Inputs &in, const std::vector<bool> &was_ru
       const bool known = st != nullptr && *st != "unavailable" && *st != "unknown";
       const bool eq = known && lower(trim(*st)) == lower(j.text);
       s.cond = known && (j.op == Op::EQ) == eq;
-      snprintf(why, sizeof(why), "%s is %s", name.c_str(), st ? st->c_str() : "unknown");
+      reason = name + " is " + (st ? *st : std::string("unknown"));
       break;
     }
     case Op::FLAG:
       s.cond = !std::isnan(v) && ((v > FLAG_ON) != j.negate);
-      snprintf(why, sizeof(why), "%s%s", j.negate ? "not " : "", name.c_str());
+      reason = (j.negate ? "not " : "") + name;
       break;
     case Op::LT:
-    case Op::GT: {
-      const float t = threshold_at(j, in.minute);
-      const bool above = j.op == Op::GT;
-      if (std::isnan(v)) {
-        s.cond = false;
-        snprintf(why, sizeof(why), "%s: no reading", name.c_str());
-        break;
-      }
-      // Once on, it stays on until the reading is back past the threshold by the hysteresis.
-      if (above)
-        s.cond = s.cond ? v > t - j.hys : v >= t;
-      else
-        s.cond = s.cond ? v < t + j.hys : v <= t;
-      snprintf(why, sizeof(why), "%s %.1f, on %s %.1f", name.c_str(), v, above ? "above" : "below", t);
+    case Op::GT:
+      reason = compare_(j, s, v, threshold_at(j, in.minute), name);
       break;
-    }
   }
-  reason = why;
   return s.cond;
+}
+
+/// run=when with < or >: sets s.cond with hysteresis. Once on, it stays on until the reading is
+/// back past the threshold by the hysteresis. Returns the reason text.
+std::string Engine::compare_(const Job &j, State &s, float v, float t, const std::string &name) {
+  if (std::isnan(v)) {
+    s.cond = false;
+    return name + ": no reading";
+  }
+  const bool above = j.op == Op::GT;
+  if (above)
+    s.cond = s.cond ? v > t - j.hys : v >= t;
+  else
+    s.cond = s.cond ? v < t + j.hys : v <= t;
+  char why[96];
+  snprintf(why, sizeof(why), " %.1f, on %s %.1f", v, above ? "above" : "below", t);
+  return name + why;
 }
 
 /// run=times / run=every: true once at each matching minute.
@@ -925,17 +971,21 @@ bool Engine::event_due_(int i, const Inputs &in) {
 
 /// Starts or stops the job for what its trigger wants now.
 void Engine::advance_(int i, uint32_t now, const Want &w) {
-  const Job &j = this->jobs_[i];
   State &s = this->st_[i];
   if (!w.level)
     s.max_latched = false;
-  if (!s.running) {
-    if (w.event && s.resting)
-      s.note = w.reason + " skipped: resting";
-    else if (w.event || (w.level && !s.resting && !s.max_latched))
-      this->start_(i, now, w.reason, j.for_s);  // for_s set: a pulse, repeated after rest while still wanted
-    return;
-  }
+  if (s.running)
+    this->stop_if_done_(i, now, w);
+  else if (w.event && s.resting)
+    s.note = w.reason + " skipped: resting";
+  else if (w.event || (w.level && !s.resting && !s.max_latched))
+    this->start_(i, now, w.reason, this->jobs_[i].for_s);  // for_s set: a pulse, repeated after rest while wanted
+}
+
+/// A running job: stops when its run-now or pulse time is up, at max run, or when no longer wanted.
+void Engine::stop_if_done_(int i, uint32_t now, const Want &w) {
+  const Job &j = this->jobs_[i];
+  State &s = this->st_[i];
   const bool pulse_over = s.end != 0 && static_cast<int32_t>(now - s.end) >= 0;
   if (s.manual) {
     if (pulse_over)

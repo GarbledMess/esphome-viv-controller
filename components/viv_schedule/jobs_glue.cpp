@@ -113,6 +113,57 @@ std::string VivSchedule::ha_data_value_(int i, const std::string &text) const {
   return s;
 }
 
+#ifdef VIV_HA_ACTIONS
+namespace {
+/// The action's entity_id, and (when starting) the job's data= values. The request points into
+/// `j` and `values`, so both must outlive sending it.
+void fill_ha_data(api::HomeassistantActionRequest &req, const viv_core::jobs::Job &j,
+                  const std::vector<std::string> &values, bool with_data) {
+  static const std::string ENTITY_ID = "entity_id";
+  if (!j.entity.empty()) {
+    req.data.init(1);
+    auto &kv = req.data.emplace_back();
+    kv.key = ProgmemStringRef(StringRef(ENTITY_ID));
+    kv.value = ProgmemStringRef(StringRef(j.entity));
+  }
+  if (!with_data || values.empty())
+    return;
+  req.data_template.init(values.size());
+  for (size_t k = 0; k < values.size(); k++) {
+    auto &kv = req.data_template.emplace_back();
+    kv.key = ProgmemStringRef(StringRef(j.data[k].first));
+    kv.value = ProgmemStringRef(StringRef(values[k]));
+  }
+}
+}  // namespace
+#endif
+
+#if defined(VIV_HA_ACTIONS) && defined(USE_API_HOMEASSISTANT_ACTION_RESPONSES)
+/// Asks HA to confirm, so a mistyped action or entity shows up on the job: the request's call id,
+/// or 0 (no reply wanted). Capped: a Home Assistant that never answers (too old, or actions not
+/// allowed) can't pile up callbacks.
+uint32_t VivSchedule::ask_ha_to_confirm_(int i, const std::string &action) {
+  if (this->ha_unanswered_ >= MAX_UNANSWERED)
+    return 0;
+  static uint32_t next_id = 1;
+  const uint32_t call_id = next_id++;
+  this->ha_unanswered_++;
+  api::global_api_server->register_action_response_callback(call_id, [this, i, action](const api::ActionResponse &r) {
+    this->ha_unanswered_ = 0;
+    if (i >= static_cast<int>(this->jobs_.size()))
+      return;
+    if (r.is_success()) {
+      this->jobs_[i].ha_result.clear();
+      return;
+    }
+    const StringRef &e = r.get_error_message();
+    this->jobs_[i].ha_result = "Home Assistant refused " + action + ": " + std::string(e.c_str(), e.size());
+    this->log_event("Job " + std::to_string(i + 1) + ": " + this->jobs_[i].ha_result);
+  });
+  return call_id;
+}
+#endif
+
 void VivSchedule::ha_send_(int i, bool start) {
   const auto &j = this->engine_.job(i);
   const std::string &action = start ? j.start : j.stop;
@@ -129,44 +180,11 @@ void VivSchedule::ha_send_(int i, bool start) {
   values.reserve(j.data.size());
   for (const auto &kv : j.data)
     values.push_back(this->ha_data_value_(i, kv.second));
-  static const std::string ENTITY_ID = "entity_id";
   api::HomeassistantActionRequest req;
   req.service = ProgmemStringRef(StringRef(action));
-  if (!j.entity.empty()) {
-    req.data.init(1);
-    auto &kv = req.data.emplace_back();
-    kv.key = ProgmemStringRef(StringRef(ENTITY_ID));
-    kv.value = ProgmemStringRef(StringRef(j.entity));
-  }
-  if (start && !j.data.empty()) {
-    req.data_template.init(j.data.size());
-    for (size_t k = 0; k < j.data.size(); k++) {
-      auto &kv = req.data_template.emplace_back();
-      kv.key = ProgmemStringRef(StringRef(j.data[k].first));
-      kv.value = ProgmemStringRef(StringRef(values[k]));
-    }
-  }
+  fill_ha_data(req, j, values, start);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-  // Ask HA to confirm, so a mistyped action or entity shows up on the job. Capped: a Home
-  // Assistant that never answers (too old, or actions not allowed) can't pile up callbacks.
-  if (this->ha_unanswered_ < MAX_UNANSWERED) {
-    static uint32_t call_id = 1;
-    req.call_id = call_id++;
-    this->ha_unanswered_++;
-    const std::string what = action;
-    api->register_action_response_callback(req.call_id, [this, i, what](const api::ActionResponse &r) {
-      this->ha_unanswered_ = 0;
-      if (i >= static_cast<int>(this->jobs_.size()))
-        return;
-      if (r.is_success()) {
-        this->jobs_[i].ha_result.clear();
-        return;
-      }
-      const StringRef &e = r.get_error_message();
-      this->jobs_[i].ha_result = "Home Assistant refused " + what + ": " + std::string(e.c_str(), e.size());
-      this->log_event("Job " + std::to_string(i + 1) + ": " + this->jobs_[i].ha_result);
-    });
-  }
+  req.call_id = this->ask_ha_to_confirm_(i, action);
 #endif
   api->send_homeassistant_action(req);
   this->jobs_[i].ha_result.clear();
@@ -188,11 +206,9 @@ void VivSchedule::sync_subscription_(int i, HaSubscription &sub, const std::stri
   if (entity.size() >= sub.entity.size() || attribute.size() >= sub.attribute.size())
     return;
   if (entity.empty()) {  // no longer needed: keep the buffer (HA must never be sent an empty id)
-    if (sub.used) {
-      sub.used = false;
-      sub.state.clear();
-      sub.have = false;
-    }
+    sub.used = false;
+    sub.state.clear();
+    sub.have = false;
     return;
   }
   const bool same = entity == sub.entity.data() && attribute == sub.attribute.data();
@@ -205,18 +221,22 @@ void VivSchedule::sync_subscription_(int i, HaSubscription &sub, const std::stri
   memcpy(sub.attribute.data(), attribute.c_str(), attribute.size() + 1);
   sub.state.clear();
   sub.have = false;
-  if (!sub.registered) {
-    sub.registered = true;
-    api::global_api_server->subscribe_home_assistant_state(
-        sub.entity.data(), is_input ? sub.attribute.data() : nullptr, [this, i, is_input](StringRef st) {
-          HaSubscription &s = is_input ? this->jobs_[i].input : this->jobs_[i].feedback;
-          if (!s.used)
-            return;
-          s.state = std::string(st.c_str(), st.size());
-          s.have = true;
-        });
-  }
+  if (!sub.registered)
+    this->register_subscription_(i, sub, is_input);
   this->resubscribe_ = true;
+}
+
+/// Registers the subscription with the API once; later changes only rewrite its buffers.
+void VivSchedule::register_subscription_(int i, HaSubscription &sub, bool is_input) {
+  sub.registered = true;
+  api::global_api_server->subscribe_home_assistant_state(
+      sub.entity.data(), is_input ? sub.attribute.data() : nullptr, [this, i, is_input](StringRef st) {
+        HaSubscription &s = is_input ? this->jobs_[i].input : this->jobs_[i].feedback;
+        if (!s.used)
+          return;
+        s.state = std::string(st.c_str(), st.size());
+        s.have = true;
+      });
 }
 #endif
 
@@ -252,34 +272,36 @@ void VivSchedule::jobs_subscriptions_(uint32_t now) {
 
 // After an on/off action, check the device really changed: once more if not, then report it.
 void VivSchedule::jobs_feedback_(uint32_t now) {
-  for (int i = 0; i < static_cast<int>(this->jobs_.size()); i++) {
-    auto &s = this->jobs_[i];
-    if (s.expect == Expect::NONE || !s.feedback.used) {
-      s.expect = Expect::NONE;
-      continue;
-    }
-    const std::string &st = s.feedback.state;
-    const bool ok = s.feedback.have && (s.expect == Expect::ON ? state_is_on(st) : state_is_off(st));
-    if (ok) {
-      if (!s.fault.empty())
-        this->log_event("Job " + std::to_string(i + 1) + ": " + s.feedback.entity.data() + " responding again");
-      s.fault.clear();
-      s.expect = Expect::NONE;
-    } else if (!ha_connected()) {
-      s.expect_by = now + FEEDBACK_WAIT_MS;  // can't tell while HA is away
-    } else if (static_cast<int32_t>(now - s.expect_by) < 0) {
-      continue;
-    } else if (s.tries == 0) {  // one more try: the first command may have crossed a reconnect
-      s.tries = 1;
-      s.expect_by = now + FEEDBACK_WAIT_MS;
-      this->ha_send_(i, s.expect == Expect::ON);
-    } else {
-      const std::string seen = s.feedback.have ? st : std::string("no state from Home Assistant");
-      s.fault = std::string(s.feedback.entity.data()) +
-                (s.expect == Expect::ON ? " didn't turn on (" : " didn't turn off (") + seen + ")";
-      this->log_event("Job " + std::to_string(i + 1) + ": " + s.fault);
-      s.expect = Expect::NONE;
-    }
+  for (int i = 0; i < static_cast<int>(this->jobs_.size()); i++)
+    this->check_feedback_(i, now);
+}
+
+void VivSchedule::check_feedback_(int i, uint32_t now) {
+  auto &s = this->jobs_[i];
+  if (s.expect == Expect::NONE || !s.feedback.used) {
+    s.expect = Expect::NONE;
+    return;
+  }
+  const std::string &st = s.feedback.state;
+  const bool on = s.expect == Expect::ON;
+  if (s.feedback.have && (on ? state_is_on(st) : state_is_off(st))) {
+    if (!s.fault.empty())
+      this->log_event("Job " + std::to_string(i + 1) + ": " + s.feedback.entity.data() + " responding again");
+    s.fault.clear();
+    s.expect = Expect::NONE;
+  } else if (!ha_connected()) {
+    s.expect_by = now + FEEDBACK_WAIT_MS;  // can't tell while HA is away
+  } else if (static_cast<int32_t>(now - s.expect_by) < 0) {
+    return;
+  } else if (s.tries == 0) {  // one more try: the first command may have crossed a reconnect
+    s.tries = 1;
+    s.expect_by = now + FEEDBACK_WAIT_MS;
+    this->ha_send_(i, on);
+  } else {
+    const std::string seen = s.feedback.have ? st : std::string("no state from Home Assistant");
+    s.fault = std::string(s.feedback.entity.data()) + (on ? " didn't turn on (" : " didn't turn off (") + seen + ")";
+    this->log_event("Job " + std::to_string(i + 1) + ": " + s.fault);
+    s.expect = Expect::NONE;
   }
 }
 
@@ -365,6 +387,25 @@ void VivSchedule::log_transitions_(bool &any_ha_change) {
 void VivSchedule::ha_sync_(uint32_t now, bool resync) {
   std::map<std::string, int> want;     // key -> a running job (or -1)
   std::map<std::string, int> stopper;  // key -> some job with a stop action, to switch it off
+  this->ha_wanted_(want, stopper);
+  // Entities no job uses any more are forgotten.
+  for (auto it = this->ha_on_.begin(); it != this->ha_on_.end();)
+    it = want.count(it->first) ? std::next(it) : this->ha_on_.erase(it);
+
+  const bool connected = ha_connected();
+  for (const auto &[key, running] : want) {
+    const auto stop_it = stopper.find(key);
+    this->ha_sync_key_(key, running, stop_it == stopper.end() ? -1 : stop_it->second, now, resync, connected);
+  }
+  if (resync && connected)
+    this->resync_pending_ = false;
+  if (!connected)
+    this->resync_pending_ = true;  // send everything once HA is back
+}
+
+/// Per Home Assistant entity (or one-shot key): a job that's running on it, and a job that can
+/// switch it off.
+void VivSchedule::ha_wanted_(std::map<std::string, int> &want, std::map<std::string, int> &stopper) const {
   for (int i = 0; i < this->engine_.size(); i++) {
     const auto &j = this->engine_.job(i);
     if (!j.valid || j.target != Target::HA)
@@ -376,41 +417,40 @@ void VivSchedule::ha_sync_(uint32_t now, bool resync) {
     if (!j.stop.empty())
       stopper.emplace(k, i);
   }
-  // Entities no job uses any more are forgotten.
-  for (auto it = this->ha_on_.begin(); it != this->ha_on_.end();)
-    it = want.count(it->first) ? std::next(it) : this->ha_on_.erase(it);
+}
 
-  const bool connected = ha_connected();
-  for (const auto &[key, running] : want) {
-    const bool on = running >= 0;
-    const auto prev = this->ha_on_.find(key);
-    const bool changed = prev == this->ha_on_.end() || prev->second != on;
-    if (!changed && !resync)
-      continue;
-    const auto stop_it = stopper.find(key);
-    const int ji = on ? running : (stop_it == stopper.end() ? -1 : stop_it->second);
-    // On resync, only re-send things with an off action (a switch, not a notification).
-    if (on && (changed || !this->engine_.job(ji).stop.empty()))
-      this->ha_send_(ji, true);
-    else if (!on && ji >= 0)
-      this->ha_send_(ji, false);
-    if (connected && changed && ji >= 0) {
-      for (int i = 0; i < static_cast<int>(this->jobs_.size()); i++) {
-        auto &s = this->jobs_[i];
-        if (this->job_key_(i) != key || !s.feedback.used)
-          continue;
-        s.expect = on ? Expect::ON : Expect::OFF;
-        s.expect_by = now + FEEDBACK_WAIT_MS;
-        s.tries = 0;
-      }
-    }
-    if (connected)
-      this->ha_on_[key] = on;
-  }
-  if (resync && connected)
-    this->resync_pending_ = false;
+/// One entity: sends its start (a running job's) or stop (`stopper`'s) action if it changed, or
+/// on a resync if it has an off action.
+void VivSchedule::ha_sync_key_(const std::string &key, int running, int stopper, uint32_t now, bool resync,
+                               bool connected) {
+  const bool on = running >= 0;
+  const auto prev = this->ha_on_.find(key);
+  const bool changed = prev == this->ha_on_.end() || prev->second != on;
+  if (!changed && !resync)
+    return;
+  const int ji = on ? running : stopper;
+  // On resync, only re-send things with an off action (a switch, not a notification).
+  if (on && (changed || !this->engine_.job(ji).stop.empty()))
+    this->ha_send_(ji, true);
+  else if (!on && ji >= 0)
+    this->ha_send_(ji, false);
   if (!connected)
-    this->resync_pending_ = true;  // send everything once HA is back
+    return;
+  if (changed && ji >= 0)
+    this->expect_feedback_(key, on, now);
+  this->ha_on_[key] = on;
+}
+
+/// Every job on `key` that watches its entity's state expects it to turn on or off shortly.
+void VivSchedule::expect_feedback_(const std::string &key, bool on, uint32_t now) {
+  for (int i = 0; i < static_cast<int>(this->jobs_.size()); i++) {
+    auto &s = this->jobs_[i];
+    if (this->job_key_(i) != key || !s.feedback.used)
+      continue;
+    s.expect = on ? Expect::ON : Expect::OFF;
+    s.expect_by = now + FEEDBACK_WAIT_MS;
+    s.tries = 0;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -487,33 +527,37 @@ std::string VivSchedule::jobs_json() {
 std::string VivSchedule::queue_job(int i, bool set_def, const std::string &def, int enabled, bool run_now) {
   if (i < 0 || i >= static_cast<int>(this->jobs_.size()))
     return "no such job";
-  if (set_def) {
-    if (def.size() > viv_core::jobs::MAX_TEXT)
-      return "too long: " + std::to_string(viv_core::jobs::MAX_TEXT) + " characters at most";
+  if (set_def && def.size() > viv_core::jobs::MAX_TEXT)
+    return "too long: " + std::to_string(viv_core::jobs::MAX_TEXT) + " characters at most";
+  if (set_def && !def.empty()) {
     const auto j = viv_core::jobs::parse_job(def, this->engine_.limits());
-    if (!def.empty() && !j.valid)
+    if (!j.valid)
       return j.error;
   }
-  this->defer([this, i, def, enabled, run_now, set_def]() {
-#ifdef USE_TEXT
-    if (set_def && this->jobs_[i].def != nullptr && this->jobs_[i].def->state != def) {
-      auto call = this->jobs_[i].def->make_call();
-      call.set_value(def);
-      call.perform();
-    }
-#endif
-    if (enabled >= 0 && this->jobs_[i].enabled != nullptr) {
-      if (enabled)
-        this->jobs_[i].enabled->turn_on();
-      else
-        this->jobs_[i].enabled->turn_off();
-    }
-    this->jobs_tick_();  // apply at once
-    if (run_now)
-      this->engine_.run_now(i, millis());
-    this->jobs_publish_(true);
-  });
+  this->defer(
+      [this, i, def, enabled, run_now, set_def]() { this->apply_job_change_(i, set_def, def, enabled, run_now); });
   return "";
+}
+
+/// queue_job's change, in the main loop: through the entities, so HA and the page see it too.
+void VivSchedule::apply_job_change_(int i, bool set_def, const std::string &def, int enabled, bool run_now) {
+#ifdef USE_TEXT
+  if (set_def && this->jobs_[i].def != nullptr && this->jobs_[i].def->state != def) {
+    auto call = this->jobs_[i].def->make_call();
+    call.set_value(def);
+    call.perform();
+  }
+#endif
+  if (enabled >= 0 && this->jobs_[i].enabled != nullptr) {
+    if (enabled)
+      this->jobs_[i].enabled->turn_on();
+    else
+      this->jobs_[i].enabled->turn_off();
+  }
+  this->jobs_tick_();  // apply at once
+  if (run_now)
+    this->engine_.run_now(i, millis());
+  this->jobs_publish_(true);
 }
 
 }  // namespace viv_schedule

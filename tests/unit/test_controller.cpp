@@ -129,7 +129,7 @@ TEST_CASE("lost probe, stepped: with nothing to confirm its heater is off, SCRAM
 TEST_CASE("lost probe, stepped: a second probe on the heater keeps the rest heating, and catches a stuck channel") {
   Vivarium v;
   v.in.lost_probe = LostProbeAction::STEPPED;
-  v.in.heaters[0].links = 0b011;  // heater 1 heats zones 1 and 2 (e.g. basking and cool end)
+  v.in.heaters[0].links = IndexSet::of({0, 1});  // heater 1 heats zones 1 and 2 (e.g. basking and cool end)
   v.in.heaters[1].mode = HeaterMode::OFF;
   v.run(300);
   v.probe_ok[0] = false;
@@ -146,7 +146,7 @@ TEST_CASE("lost probe, stepped: a second probe on the heater keeps the rest heat
 TEST_CASE("lost probe, stepped: the witness's own heater running means it can't confirm") {
   Vivarium v;
   v.in.lost_probe = LostProbeAction::STEPPED;
-  v.in.heaters[0].links = 0b011;  // heater 1 on zones 1 and 2; heater 2 also heats zone 2
+  v.in.heaters[0].links = IndexSet::of({0, 1});  // heater 1 on zones 1 and 2; heater 2 also heats zone 2
   v.run(300);
   v.probe_ok[0] = false;
   v.run(400);
@@ -318,7 +318,7 @@ TEST_CASE("clock battery: a clock that lost time while off is reported once netw
 TEST_CASE("self-tune: first tune once the target's been held, PI gains stored, peers held") {
   Vivarium v(quick());
   v.in.heaters[3].mode = HeaterMode::AUTO;  // heater 4 shares zone 1 with heater 1
-  v.in.heaters[3].links = 0b001;
+  v.in.heaters[3].links = IndexSet::of({0});
   REQUIRE(v.run_until([&] { return v.ctl->tuning(0) || v.ctl->tuning(3); }, 3600));
   const int h = v.ctl->tuning(0) ? 0 : 3;
   CHECK(v.logged("self-tune started (first tune)"));
@@ -327,8 +327,9 @@ TEST_CASE("self-tune: first tune once the target's been held, PI gains stored, p
   CHECK(v.logged("self-tune done"));
   CHECK(v.in.heaters[h].kp == doctest::Approx(0.15f));  // 0.75 x the autotuner's 0.2
   CHECK(v.in.heaters[h].ki == doctest::Approx(0.0009f));
-  CHECK(v.stored.tuned[h].links == 0b001);
-  CHECK(v.stored.tuned[h].peers != 0);
+  CHECK(v.stored.tuned[h].tuned);
+  CHECK(v.stored.tuned[h].links == IndexSet::of({0}).fingerprint());
+  CHECK(v.stored.tuned[h].peers != IndexSet().fingerprint());
   v.run(60);
   CHECK(v.pids[h].kp() == doctest::Approx(0.075f));  // shared between the two Auto heaters on zone 1
 }
@@ -371,7 +372,7 @@ TEST_CASE("alarms: below min, at max, job faults") {
 
 TEST_CASE("a heater active with no zone linked gets no power and is reported") {
   Vivarium v;
-  v.in.heaters[0].links = 0;
+  v.in.heaters[0].links = IndexSet();
   v.run(30);
   CHECK(v.ctl->no_zone_linked(0));
   CHECK_FALSE(v.ctl->scram_closed());  // never closes with an active heater linked to nothing
@@ -389,4 +390,19 @@ TEST_CASE("alarms: a changing reading doesn't make an alarm new again (buzzer, s
   v.tunes.clear();
   v.run(400);
   CHECK(v.tunes.empty());  // silenced stays silenced while the same alarms show
+}
+
+TEST_CASE("controller: as many zones and heaters as configured (well past 8)") {
+  constexpr int ZONES = 12;
+  constexpr int HEATERS = 10;
+  Vivarium v(ZONES, HEATERS, 2);
+  v.in.heaters[9].links = IndexSet::of({9, 11});  // the last heater also heats the last zone
+  v.in.zones[11].scheduled = 30.0f;
+  v.run(1800);
+  CHECK(v.temp[9] == doctest::Approx(30.0f).epsilon(0.03));
+  CHECK_FALSE(v.ctl->scram_latched());
+  v.temp[11] = 56.0f;  // the 12th zone over max + margin trips SCRAM like any other
+  v.run(5);
+  CHECK(v.ctl->scram_latched());
+  CHECK(v.ctl->scram_reason().find("Zone 12") != std::string::npos);
 }

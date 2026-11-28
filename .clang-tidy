@@ -1,5 +1,6 @@
 # Run on the controller logic built for the PC (see tests/unit and the CI "lint" job).
-# readability-function-cognitive-complexity is SonarQube's rule S3776 (same metric, same C++ limit).
+# readability-function-cognitive-complexity is SonarQube's rule S3776 (same metric). The limit is
+# 15, Sonar's default for most languages, not its looser 25 for C++.
 Checks: >
   -*,
   bugprone-*,
@@ -28,5 +29,5 @@ WarningsAsErrors: '*'
 HeaderFilterRegex: 'components/.*'
 CheckOptions:
   readability-braces-around-statements.ShortStatementLines: 3
-  readability-function-cognitive-complexity.Threshold: 25
+  readability-function-cognitive-complexity.Threshold: 15
   readability-function-cognitive-complexity.IgnoreMacros: true

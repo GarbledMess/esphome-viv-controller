@@ -105,12 +105,12 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(VivSchedule),
         cv.Required(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
-        cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1, max=8)),
-        cv.Optional(CONF_HEATERS, default=[]): cv.All(cv.ensure_list(HEATER_SCHEMA), cv.Length(max=8)),
-        cv.Optional(CONF_RELAYS, default=[]): cv.All(cv.ensure_list(RELAY_SCHEMA), cv.Length(max=8)),
+        cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1)),
+        cv.Optional(CONF_HEATERS, default=[]): cv.ensure_list(HEATER_SCHEMA),
+        cv.Optional(CONF_RELAYS, default=[]): cv.ensure_list(RELAY_SCHEMA),
         cv.Optional(CONF_SD_CARD): SD_SCHEMA,
         # Jobs: aux relays or Home Assistant actions, on a schedule or a condition (jobs.h).
-        cv.Optional(CONF_JOBS, default=[]): cv.All(cv.ensure_list(JOB_SCHEMA), cv.Length(max=16)),
+        cv.Optional(CONF_JOBS, default=[]): cv.ensure_list(JOB_SCHEMA),
         # Ask Home Assistant to confirm each action, so a mistyped action or entity is reported.
         cv.Optional(CONF_HA_ACTION_STATUS, default=True): cv.boolean,
         cv.Optional(CONF_WEB_UI, default=True): cv.boolean,

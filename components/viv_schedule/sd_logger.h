@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <vector>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -37,20 +38,22 @@ namespace rlog = viv_core::rlog;
 
 static constexpr const char *SD_MOUNT = "/sd";
 static constexpr const char *SD_LOG_DIR = "/sd/logs";
-static constexpr size_t SD_PAYLOAD_MAX = 192;
-static constexpr int BATCH_RECORDS = 5;  // write to the card every 5 minutes
+static constexpr size_t SD_EVENT_MAX = 192;  // longest event line
+static constexpr int BATCH_RECORDS = 5;      // write to the card every 5 minutes
 static constexpr uint32_t UNDATED = 0xFFFFFFFFu;
 
 static constexpr uint8_t KIND_RECORD = 0;
 static constexpr uint8_t KIND_EVENT = 1;
 
+/// What goes through the queue: this header, then the payload (a record, or an event's text).
+/// The queue's items are sized at start() for the layout's record size, so a record of any
+/// size fits.
 struct SdMessage {
   uint8_t kind;   // KIND_RECORD or KIND_EVENT
-  uint8_t len;    // payload length
+  uint16_t len;   // payload length
   uint16_t slot;  // data: minute of the UTC day, or rlog::NO_SLOT (undated)
   uint32_t day;   // data: UTC day number, or UNDATED
   char file[20];  // event: file name
-  uint8_t payload[SD_PAYLOAD_MAX];
 };
 
 class SdLogger {
@@ -82,12 +85,14 @@ class SdLogger {
   void unlock() { xSemaphoreGive(this->mutex_); }
 
  protected:
-  enum Flush { FLUSH_OK, FLUSH_BUSY, FLUSH_FAIL };
+  enum Flush : uint8_t { FLUSH_OK, FLUSH_BUSY, FLUSH_FAIL };
   static void task_trampoline_(void *arg);
   void task_();
   void wait_for_card_();
   void fail_(const char *why);
-  const char *add_record_(const SdMessage &m);
+  const char *handle_(const std::vector<uint8_t> &item);
+  const char *add_record_(const SdMessage &m, const uint8_t *record);
+  bool send_(const SdMessage &m, const uint8_t *payload);
   void check_card_();
   bool append_undated_();
   FILE *open_day_file_(const std::string &path);
@@ -95,7 +100,7 @@ class SdLogger {
   bool try_mount_();
   void unmount_();
   Flush flush_batch_();
-  Flush write_event_(const SdMessage &m);
+  Flush write_event_(const SdMessage &m, const uint8_t *text);
   void refresh_space_();
 
   int cs_{-1}, clk_{-1}, mosi_{-1}, miso_{-1};
@@ -106,7 +111,8 @@ class SdLogger {
   bool bus_ok_{false};
 
   // Batch buffer (task-owned)
-  uint8_t batch_[BATCH_RECORDS * rlog::RECORD_MAX];
+  std::vector<uint8_t> batch_;  // BATCH_RECORDS records, sized at start()
+  size_t item_size_{0};         // queue item: SdMessage + the largest payload
   uint16_t batch_slots_[BATCH_RECORDS];
   int batch_n_{0};
   uint32_t batch_day_{UNDATED};

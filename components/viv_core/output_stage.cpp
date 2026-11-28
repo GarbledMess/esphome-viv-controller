@@ -14,24 +14,10 @@ float OutputStage::step(const OutputRequest &r) {
   if (!is_auto || r.zones.all_above_min_band)
     this->min_boost_ = false;
 
-  float level = 0.0f;
   // No linked live probe = no heat in any mode: nothing could catch an overheat.
-  if (r.power_ok && r.zones.linked > 0 && r.zones.all_fresh) {
-    if (is_auto) {
-      if (this->min_boost_) {
-        level = 1.0f;
-      } else if (r.freeze >= 0.0f) {
-        level = r.freeze;
-      } else {
-        level = r.pid_demand;
-      }
-    } else if (r.mode == HeaterMode::MANUAL) {
-      level = r.manual;
-    }
-    level *= r.zones.limit;  // the max limit always wins
-    if (r.lamp_check_off)
-      level = 0.0f;
-  }
+  float level = 0.0f;
+  if (r.power_ok && r.zones.linked > 0 && r.zones.all_fresh && !r.lamp_check_off)
+    level = this->wanted_(r) * r.zones.limit;  // the max limit always wins
   if (std::isnan(level))
     level = 0.0f;
   level = std::clamp(level, 0.0f, 1.0f);
@@ -41,6 +27,18 @@ float OutputStage::step(const OutputRequest &r) {
   level = std::min(level, this->applied_ + SOFT_START_STEP);
   this->applied_ = level;
   return level;
+}
+
+/// The level the mode asks for, before the max limit: min boost, a self-tune's frozen level or
+/// the PID in Auto; the set level in Manual; 0 when Off.
+float OutputStage::wanted_(const OutputRequest &r) const {
+  if (r.mode == HeaterMode::MANUAL)
+    return r.manual;
+  if (r.mode != HeaterMode::AUTO)
+    return 0.0f;
+  if (this->min_boost_)
+    return 1.0f;
+  return r.freeze >= 0.0f ? r.freeze : r.pid_demand;
 }
 
 }  // namespace esphome::viv_core

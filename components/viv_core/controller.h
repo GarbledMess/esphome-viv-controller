@@ -33,9 +33,6 @@
 
 namespace esphome::viv_core {
 
-static constexpr int MAX_ZONES = 8;    // link masks are 8 bits
-static constexpr int MAX_HEATERS = 8;  // peer masks are 8 bits
-
 /// Probe readings outside this range are ignored (a probe that's misread, not a temperature).
 static constexpr float PROBE_VALID_MIN = -20.0f;
 static constexpr float PROBE_VALID_MAX = 90.0f;
@@ -43,8 +40,8 @@ static constexpr float PROBE_VALID_MAX = 90.0f;
 /// Kept across reboots.
 struct Persistent {
   bool scram_latched{false};
-  bool rtc_ever_set{false};  ///< the battery-backed clock has been set from network time
-  std::array<TuneRecord, MAX_HEATERS> tuned{};
+  bool rtc_ever_set{false};       ///< the battery-backed clock has been set from network time
+  std::vector<TuneRecord> tuned;  ///< one per heater (sized at begin())
 };
 
 struct ZoneInput {
@@ -57,7 +54,7 @@ struct ZoneInput {
 struct HeaterInput {
   HeaterMode mode{HeaterMode::OFF};
   Aggregate regulate{Aggregate::HOTTEST};
-  uint8_t links{0};
+  IndexSet links;
   float manual{0.0f};  ///< 0..1
   float kp{NAN};       ///< stored PI gains (settings)
   float ki{NAN};
@@ -152,12 +149,15 @@ class Controller {
   void log_(const std::string &text) { this->io_.event(text); }
   bool heater_power_ok_(uint32_t now) const;
   std::vector<ZoneReading> readings_(const Inputs &in) const;
-  std::vector<uint8_t> links_(const Inputs &in) const;
+  std::vector<IndexSet> links_(const Inputs &in) const;
   std::vector<HeaterMode> modes_(const Inputs &in) const;
+  void apply_gains_(int h, const HeaterInput &hi, const std::vector<IndexSet> &links,
+                    const std::vector<HeaterMode> &modes);
+  void track_integral_(int h, bool is_auto, const Regulated &r);
   void finish_tunes_(const Inputs &in);
   void start_tune_if_due_(const Inputs &in);
   bool track_hold_(const Inputs &in, int h);
-  void start_tune_(const Inputs &in, int h, uint8_t peers, const char *why);
+  void start_tune_(const Inputs &in, int h, const IndexSet &peers, const char *why);
   ZoneState zone_state_(const Inputs &in, int z) const;
   void guard_zones_(const Inputs &in);
   void check_lamps_(const Inputs &in);
@@ -167,7 +167,10 @@ class Controller {
   void close_scram_if_safe_(const Inputs &in);
   void run_proof_test_(const Inputs &in);
   void update_alarms_(const Inputs &in);
+  std::string zone_alarm_(const Inputs &in, int z) const;
   bool lost_zone_witnessed_(const Inputs &in, int zone) const;
+  bool zone_heaters_off_(const Inputs &in, int z) const;
+  bool links_reporting_(const Inputs &in, int h) const;
 
   const int nz_;
   const int nh_;
@@ -217,10 +220,10 @@ class Controller {
   std::vector<uint32_t> tune_start_ms_;
   std::vector<uint32_t> tune_hold_since_;
   std::vector<float> tune_start_power_;
-  std::vector<uint8_t> tune_peers_start_;
+  std::vector<IndexSet> tune_peers_start_;
   std::vector<float> hold_power_;
   std::vector<HeaterMode> last_mode_;
-  std::vector<uint8_t> last_links_;
+  std::vector<IndexSet> last_links_;
   int tuning_heater_{-1};
 
   // SCRAM and the relays

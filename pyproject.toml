@@ -29,3 +29,7 @@ quote-style = "double"
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python", "tests/web"]
+
+# Cognitive complexity (SonarQube rule S3776, same metric): 15 per function, Sonar's default.
+[tool.complexipy]
+max-complexity-allowed = 15

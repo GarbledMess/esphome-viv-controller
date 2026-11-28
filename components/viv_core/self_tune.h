@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <functional>
 
+#include "types.h"
+
 namespace esphome::viv_core {
 
 /// Holding counts from within this far of the target.
@@ -13,22 +15,22 @@ static constexpr float TUNE_HOLD_BAND = 0.5f;
 static constexpr float TUNE_POWER_CHANGE = 0.15f;
 /// ...at a target within this of the one it was tuned at.
 static constexpr float TUNE_SAME_TARGET = 1.0f;
-/// Never tuned (stored link mask).
-static constexpr uint8_t NEVER_TUNED = 0xFF;
-
-/// What a heater was last tuned with (stored on the device).
+/// What a heater was last tuned with (stored on the device, one record per heater). The zone
+/// links and peers are kept as IndexSet fingerprints, so a record has the same size whatever
+/// the number of zones and heaters.
 struct TuneRecord {
-  uint8_t links{NEVER_TUNED};  ///< zone links when tuned
-  uint8_t peers{0};            ///< other Auto heaters that shared its zones
-  float hold{0.0f};            ///< power that held the target
+  bool tuned{false};
+  uint32_t links{0};  ///< fingerprint of its zone links when tuned
+  uint32_t peers{0};  ///< fingerprint of the other Auto heaters that shared its zones
+  float hold{0.0f};   ///< power that held the target
   float target{0.0f};
   uint32_t day{0};  ///< UTC day number, 0 = unknown
 };
 
 struct TuneSituation {
-  uint8_t links;  ///< its zone links now
-  uint8_t peers;  ///< Auto heaters sharing its zones now
-  float hold;     ///< smoothed power holding the target now
+  uint32_t links;  ///< fingerprint of its zone links now
+  uint32_t peers;  ///< fingerprint of the Auto heaters sharing its zones now
+  float hold;      ///< smoothed power holding the target now
   float target;
   long day;  ///< UTC day number now
 };
@@ -58,6 +60,6 @@ RelayBand relay_band(float hold);
 float smooth_hold(float previous, float demand);
 
 /// The schedule of every linked zone stays within 0.05 C for the next 4 hours.
-bool schedule_flat(uint8_t links, int zones, float minute, const std::function<float(int, float)> &target_at);
+bool schedule_flat(const IndexSet &links, int zones, float minute, const std::function<float(int, float)> &target_at);
 
 }  // namespace esphome::viv_core

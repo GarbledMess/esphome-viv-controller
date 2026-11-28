@@ -5,7 +5,7 @@
 
 namespace esphome::viv_core {
 
-LinkSummary summarise_links(uint8_t links, const std::vector<ZoneReading> &zones) {
+LinkSummary summarise_links(const IndexSet &links, const std::vector<ZoneReading> &zones) {
   LinkSummary s;
   for (int z = 0; z < static_cast<int>(zones.size()); z++) {
     if (!linked_to(links, z))
@@ -25,7 +25,7 @@ LinkSummary summarise_links(uint8_t links, const std::vector<ZoneReading> &zones
   return s;
 }
 
-Regulated regulated_value(uint8_t links, Aggregate how, const std::vector<ZoneReading> &zones) {
+Regulated regulated_value(const IndexSet &links, Aggregate how, const std::vector<ZoneReading> &zones) {
   float sum_t = 0.0f;
   float sum_g = 0.0f;
   int n = 0;
@@ -56,7 +56,7 @@ Regulated regulated_value(uint8_t links, Aggregate how, const std::vector<ZoneRe
   }
 }
 
-int gain_share(int heater, const std::vector<uint8_t> &links, const std::vector<HeaterMode> &modes, int zones) {
+int gain_share(int heater, const std::vector<IndexSet> &links, const std::vector<HeaterMode> &modes, int zones) {
   int share = 1;
   for (int z = 0; z < zones; z++) {
     if (!linked_to(links[heater], z))
@@ -70,11 +70,11 @@ int gain_share(int heater, const std::vector<uint8_t> &links, const std::vector<
   return share;
 }
 
-uint8_t zone_peers(int heater, const std::vector<uint8_t> &links, const std::vector<HeaterMode> &modes) {
-  uint8_t peers = 0;
+IndexSet zone_peers(int heater, const std::vector<IndexSet> &links, const std::vector<HeaterMode> &modes) {
+  IndexSet peers;
   for (int k = 0; k < static_cast<int>(links.size()); k++)
-    if (k != heater && modes[k] == HeaterMode::AUTO && (links[k] & links[heater]) != 0)
-      peers |= static_cast<uint8_t>(1U << k);
+    if (k != heater && modes[k] == HeaterMode::AUTO && links[k].intersects(links[heater]))
+      peers.add(k);
   return peers;
 }
 

@@ -74,6 +74,7 @@ class VivWatcher : public Component, public uart::UARTDevice {
  protected:
   void save_tripped_(bool tripped);
   void read_bus_(uint32_t now);
+  void take_reading_(const ModbusSniffer::Reply &r, uint32_t now);
   void decide_(uint32_t now);
   uint32_t age_ms_(const WatchZone &z, uint32_t now) const;
 
