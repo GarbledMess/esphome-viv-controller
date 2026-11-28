@@ -42,17 +42,29 @@ Trip ZoneGuard::update(const ZoneState &s, uint32_t now, const Timing &t) {
     return trip;
   }
 
-  // 2. Probe lost for a while on a zone an active heater is linked to.
+  // 2. Probe lost for a while on a zone an active heater is linked to. Its heaters are already
+  //    at 0 (output stage); this decides whether every other heater goes off too. A probe no
+  //    active heater uses never gets here.
   if (s.linked_active && !s.fresh) {
     if (!this->lost_) {
       this->lost_ = true;
+      this->lost_reported_ = false;
       this->lost_since_ = now;
     } else if (elapsed(now, this->lost_since_, t.probe_lost_trip)) {
-      trip.trip = true;
-      trip.reason = format("Zone %d probe lost for %s", n, duration(t.probe_lost_trip).c_str());
+      const std::string what = format("Zone %d probe lost for %s", n, duration(t.probe_lost_trip).c_str());
+      if (s.lost_trips) {
+        trip.trip = true;
+        trip.reason = what;
+      } else if (!this->lost_reported_) {
+        this->lost_reported_ = true;
+        trip.notice = what + ": its heaters stay off until it reports again (SCRAM not tripped, as set)";
+      }
     }
   } else {
+    if (this->lost_ && this->lost_reported_)
+      trip.notice = format("Zone %d probe reporting again: its heaters resume", n);
     this->lost_ = false;
+    this->lost_reported_ = false;
   }
 
   // 3. Runaway: every linked heater commanded off for a while, yet the zone rose and is above

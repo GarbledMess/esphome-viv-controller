@@ -45,12 +45,14 @@ struct ZoneState {
   bool linked_active;   ///< a linked heater is not Off
   bool linked_all_off;  ///< every linked heater is commanded to 0
   bool scram_closed;
+  bool lost_trips;  ///< a probe lost for `probe_lost_trip` trips SCRAM (else it's only reported)
 };
 
 struct Trip {
   bool trip{false};
   std::string reason;
   int stuck_heater{-1};  ///< heater named as stuck on, if known
+  std::string notice;    ///< something to log once, with no trip ("" if none)
 };
 
 class ZoneGuard {
@@ -61,6 +63,7 @@ class ZoneGuard {
  protected:
   int zone_;
   bool lost_{false};
+  bool lost_reported_{false};
   uint32_t lost_since_{0};
   bool off_{false};
   uint32_t off_since_{0};

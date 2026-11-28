@@ -147,6 +147,7 @@ class VivControl : public Component,
   void add_aux(const AuxEntities &a) { this->aux_.push_back(a); }
   void set_scram_relay(switch_::Switch *s) { this->scram_relay_ = s; }
   void set_scram_margin(number::Number *n) { this->scram_margin_ = n; }
+  void set_lost_probe(select::Select *s) { this->lost_probe_ = s; }
   void set_auto_tune(switch_::Switch *s) { this->auto_tune_ = s; }
   void set_watcher(switch_::Switch *fitted, binary_sensor::BinarySensor *ok, switch_::Switch *test) {
     this->watcher_fitted_ = fitted;
@@ -224,6 +225,7 @@ class VivControl : public Component,
   std::vector<AuxEntities> aux_;
   switch_::Switch *scram_relay_{nullptr};
   number::Number *scram_margin_{nullptr};
+  select::Select *lost_probe_{nullptr};
   switch_::Switch *auto_tune_{nullptr};
   switch_::Switch *watcher_fitted_{nullptr};
   binary_sensor::BinarySensor *watcher_ok_{nullptr};

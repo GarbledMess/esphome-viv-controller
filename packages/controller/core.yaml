@@ -46,6 +46,19 @@ select:
     initial_option: "Off (not fitted)"
     optimistic: true
     restore_value: true
+  # What a probe that stays lost for 5 min does, if an active heater uses it. Its own heaters
+  # go to 0 at once either way. Stepped keeps the rest heating only while another live probe on
+  # the same heaters can show they're really off; otherwise it trips SCRAM. Order matters: it
+  # matches LostProbeAction in viv_core/types.h.
+  - platform: template
+    id: lost_probe
+    name: "Lost probe"
+    icon: mdi:thermometer-off
+    entity_category: config
+    options: ["SCRAM (all heaters off)", "Stepped (its heaters off, SCRAM if unconfirmed)", "Only its own heaters off"]
+    initial_option: "SCRAM (all heaters off)"
+    optimistic: true
+    restore_value: true
 
 number:
   - platform: template
@@ -100,6 +113,7 @@ viv_control:
   scram:
     relay: scram_relay
     margin: scram_margin
+    lost_probe: lost_probe
     tripped:
       name: "SCRAM tripped"
     heater_power:
