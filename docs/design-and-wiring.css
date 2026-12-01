@@ -142,3 +142,9 @@ ol.steps{padding-left:22px} ol.steps li{margin:0 0 8px}
 .sw.dotted { border-top-style: dotted; }
 .sw.dashed { border-top-style: dashed; }
 .sw.heavy { border-top-width: 2px; }
+
+/* sheet 3: module pins as on the boards */
+svg .d-pin{fill:var(--ink)}
+svg .d-pin-off{fill:none;stroke:var(--mute);stroke-width:1.2}
+svg .d-hole{fill:none;stroke:var(--mute);stroke-width:1.2}
+svg .bx-feat{fill:var(--panel);stroke:var(--mute);stroke-width:1.2}

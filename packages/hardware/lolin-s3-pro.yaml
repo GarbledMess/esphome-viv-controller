@@ -8,26 +8,26 @@
 
 substitutions:
   # --- Pin map (verified against sch_s3_pro_v1.0.0) ---
-  pin_zero_cross: GPIO4      # J3-3   dimmer Z-C
-  pin_dim1: GPIO5            # J3-4   dimmer D1 -> heater 1
-  pin_dim2: GPIO6            # J3-5   dimmer D2 -> heater 2
-  pin_dim3: GPIO7            # J3-6   dimmer D3 -> heater 3
-  pin_dim4: GPIO15           # J3-7   dimmer D4 -> heater 4
-  pin_rs485_tx: GPIO17       # J3-9
-  pin_rs485_rx: GPIO18       # J3-10  (high glitch at power-up: input only)
-  pin_rs485_de: GPIO16       # J3-8   only if the RS485 board has DE/RE pins
-  pin_i2c_sda: GPIO9         # J3-13
-  pin_i2c_scl: GPIO10        # J3-14
-  pin_scram: GPIO1           # J4-2   SCRAM relay, on the live feed to the dimmer (self-tested)
-  pin_aux1: GPIO2            # J4-3
-  pin_aux2: GPIO8            # J3-11
-  pin_aux3: GPIO40           # J4-8
-  pin_aux4: GPIO41           # J4-7
+  pin_zero_cross: GPIO4      # pin printed "4"  dimmer Z-C
+  pin_dim1: GPIO5            # pin printed "5"  dimmer D1 -> heater 1
+  pin_dim2: GPIO6            # pin printed "6"  dimmer D2 -> heater 2
+  pin_dim3: GPIO7            # pin printed "7"  dimmer D3 -> heater 3
+  pin_dim4: GPIO15           # pin printed "15"  dimmer D4 -> heater 4
+  pin_rs485_tx: GPIO17       # pin printed "17"
+  pin_rs485_rx: GPIO18       # pin printed "18"  (high glitch at power-up: input only)
+  pin_rs485_de: GPIO16       # pin printed "16"  only if the RS485 board has DE/RE pins
+  pin_i2c_sda: GPIO9         # pin printed "9"
+  pin_i2c_scl: GPIO10        # pin printed "10"
+  pin_scram: GPIO1           # pin printed "1"  SCRAM relay, on the live feed to the dimmer (self-tested)
+  pin_aux1: GPIO2            # pin printed "2"
+  pin_aux2: GPIO8            # pin printed "8"
+  pin_aux3: GPIO40           # pin printed "40"
+  pin_aux4: GPIO41           # pin printed "41"
   # Optional independent watcher: only used with "Independent watcher fitted" on
-  pin_watcher_ok: GPIO39     # J4-9   input: high = the watcher allows heating
-  pin_watcher_test: GPIO42   # J4-6   output: asks the watcher to open its relay (daily proof test)
+  pin_watcher_ok: GPIO39     # pin printed "39"  input: high = the watcher allows heating
+  pin_watcher_test: GPIO42   # pin printed "42"  output: asks the watcher to open its relay (daily proof test)
   # Optional piezo buzzer (TDK PS1240): this pin and GND; set "Buzzer" once it's fitted
-  pin_buzzer: GPIO3          # J3-12
+  pin_buzzer: GPIO3          # pin printed "3"
   # --- Probe Modbus addresses (set with probe-readdress) ---
   probe1_address: "0x01"
   probe2_address: "0x02"

@@ -1,21 +1,42 @@
 # Hardware and wiring
 
-LOLIN S3 PRO pin map, verified against sch_s3_pro_v1.0.0. Every pin is a substitution in
-`packages/hardware/lolin-s3-pro.yaml`; set any of them in your device config to change it.
+LOLIN S3 PRO pin map, verified against sch_s3_pro_v1.0.0 and the board itself. The board labels
+each pin with its GPIO number on the underside, so "pin 4" below means the pin printed **4**.
+Every pin is a substitution in `packages/hardware/lolin-s3-pro.yaml`; set any of them in your
+device config to change it.
 
-| Function | GPIO | Header pin | Connects to |
-|---|---|---|---|
-| Dimmer Z-C | 4 | J3-3 | Dimmer Z-C |
-| Dimmer D1–D4 (heaters 1–4) | 5, 6, 7, 15 | J3-4, 5, 6, 7 | Dimmer D1–D4 |
-| RS485 TX / RX | 17 / 18 | J3-9 / J3-10 | RS485 board RXD / TXD |
-| RS485 DE/RE | 16 | J3-8 | Only if your board has it; uncomment `flow_control_pin` |
-| I²C SDA / SCL (DS3231) | 9 / 10 | J3-13 / J3-14 | DS3231 SDA / SCL |
-| SCRAM relay (on the dimmer's live feed) | 1 | J4-2 | DFR0251 #1 |
-| Aux 1–4 | 2, 8, 40, 41 | J4-3, J3-11, J4-8, J4-7 | DFR0251 #2–#5 |
-| Watcher "allows heating" (optional) | 39 (input) | J4-9 | Watcher C3 GPIO6 |
-| Watcher proof-test request (optional) | 42 | J4-6 | Watcher C3 GPIO7 |
-| Piezo buzzer (optional) | 3 | J3-12 | PS1240, other leg to GND |
-| 5 V in | VIN | J3-16 | IRM-20-5 +5 V |
+| Function | Pin printed on the LOLIN | Connects to (as printed on that module) |
+|---|---|---|
+| Dimmer zero-cross | 4 | Dimmer **Z-C** |
+| Dimmer channels (heaters 1–4) | 5, 6, 7, 15 | Dimmer **D1**, **D2**, **D3**, **D4** |
+| RS485 TX / RX | 17 / 18 | RS485 board **RXD** / **TXD** |
+| RS485 DE/RE | 16 | Unused with the auto-direction board; only for a board with DE/RE |
+| I²C SDA / SCL (DS3231) | 9 (SDA) / 10 (SCL) | DS3231 **D** / **C** |
+| SCRAM relay (on the dimmer's live feed) | 1 | DFR0251 #1 **D** |
+| Aux 1–4 | 2, 8, 40, 41 | DFR0251 #2–#5 **D** |
+| Watcher "allows heating" (optional) | 39 (input) | C3 SuperMini **6** |
+| Watcher proof-test request (optional) | 42 | C3 SuperMini **7** |
+| Piezo buzzer (optional) | 3 | PS1240, other leg to GND |
+| 5 V in | VIN | IRM-20-5 **+V** |
+| 3.3 V out | 3V3 | Dimmer **VCC**, DS3231 **+**, RS485 board **Vin** |
+
+Module pin order, as printed:
+
+| Module | Pins, end to end | Orientation |
+|---|---|---|
+| LOLIN S3 PRO | GND, 1, 2, TXD0 43, RXD0 44, 42, 41, 40, 39, 38 RGB, 0, 13 MISO, 12 SCK, 11 MOSI, GND, GND / 3V3, EN, 4, 5, 6, 7, 15, 16, 17, 18, 8, 3, SDA 9, SCL 10, 3V3, VIN | Labels on the underside; GND and 3V3 at the LOLIN logo end, USB-C at the other |
+| RobotDyn 4-ch dimmer (logic) | VCC, GND, Z-C, D1, D2, D3, D4 | VCC at the end beside the "AC Dimmer - 4 channels" text |
+| RS485 board (isolated) | TTL: Vin, TXD, RXD, GND · bus: A+, B+, ⏚ | Vin beside the "power" LED; A+ beside the mounting hole |
+| DS3231 (Pi type) | +, −, D, C, NC | + on the square pad |
+| DFR0251 relay | D, +, − · COM, NO, NC | |
+| ESP32-C3 SuperMini (watcher) | 5V, G, 3.3, 4, 3, 2, 1, 0 / 5, 6, 7, 8, 9, 10, 20, 21 | Labels on the underside; 5V and 5 at the USB-C end |
+| IRM-20-5 | AC/L, AC/N (mains) · +V, −V (5 V) | Marked on the case |
+| XY-MD02 probe | +, −, A+, B− | |
+
+The RS485 board is **isolated**: its bus-side ⏚ is not connected to its TTL-side GND. Wire ⏚
+to the GND rail so the bus shares a reference with the probes (they take their 5 V and GND from
+the controller). Keep its Vin on 3V3, so its TXD (into the LOLIN and the watcher) is 3.3 V. Its
+"B+" is the B line (B− on most boards).
 
 Mains: supply live → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → dimmer AC-IN live. If your dimmer board has more than one AC-IN terminal, feed them all from the SCRAM relay's NO. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
 

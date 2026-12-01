@@ -15,8 +15,8 @@
 #   ${pin_rx}       <- RS485 board TXD (the same wire as the main board's GPIO18)
 #   ${pin_relay}    -> watcher relay (DFR0251) D. Its contacts sit between the
 #                      supply live and the SCRAM relay's COM.
-#   ${pin_ok}       -> main board GPIO39 (J4-9): high = the watcher allows heating
-#   ${pin_test}     <- main board GPIO42 (J4-6): the daily proof test asks it to open
+#   ${pin_ok}       -> main board pin printed "39": high = the watcher allows heating
+#   ${pin_test}     <- main board pin printed "42": the daily proof test asks it to open
 # Then turn on "Independent watcher fitted" on the main controller.
 #
 # Import it like packages/viv-controller.yaml (see the top of that file), or run it with the

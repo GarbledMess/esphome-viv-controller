@@ -65,7 +65,7 @@ Set them up on the `/schedule` page, in the **Jobs** card: pick what triggers th
 
 ## Buzzer (optional)
 
-A TDK PS1240 piezo (The Pi Hut, about £1.30) between GPIO3 (J3-12) and GND, with a small hole in the enclosure in front of it. It's off until you set **"Buzzer"**:
+A TDK PS1240 piezo (The Pi Hut, about £1.30) between the LOLIN pin printed 3 and GND, with a small hole in the enclosure in front of it. It's off until you set **"Buzzer"**:
 
 | Buzzer setting | Sounds |
 |---|---|
