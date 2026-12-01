@@ -2,6 +2,10 @@
 
 LOLIN S3 PRO pin map, verified against sch_s3_pro_v1.0.0 and the board itself. The board labels
 each pin with its GPIO number on the underside, so "pin 4" below means the pin printed **4**.
+Everything that switches mains (the dimmer and all five relays) is on the 3V3…VIN header and the
+low-voltage parts (DS3231, RS485 board, watcher) on the other, to keep the wiring apart. Pins 9 and
+10 are printed "SDA" and "SCL" but that is only a label: here they drive Aux 3 and Aux 4,
+and the DS3231 is on 1 and 2.
 Every pin is a substitution in `packages/hardware/lolin-s3-pro.yaml`; set any of them in your
 device config to change it.
 
@@ -9,14 +13,14 @@ device config to change it.
 |---|---|---|
 | Dimmer zero-cross | 4 | Dimmer **Z-C** |
 | Dimmer channels (heaters 1–4) | 5, 6, 7, 15 | Dimmer **D1**, **D2**, **D3**, **D4** |
-| RS485 TX / RX | 17 / 18 | RS485 board **RXD** / **TXD** |
-| RS485 DE/RE | 16 | Unused with the auto-direction board; only for a board with DE/RE |
-| I²C SDA / SCL (DS3231) | 9 (SDA) / 10 (SCL) | DS3231 **D** / **C** |
-| SCRAM relay (on the dimmer's live feed) | 1 | DFR0251 #1 **D** |
-| Aux 1–4 | 2, 8, 40, 41 | DFR0251 #2–#5 **D** |
+| SCRAM relay (on the dimmer's live feed) | 16 | DFR0251 #1 **D** |
+| Aux 1–4 | 17, 8, SDA 9, SCL 10 | DFR0251 #2–#5 **D** |
+| (leave empty) | 18 | Glitches high at power-up, so it drives nothing |
+| RS485 TX / RX | 40 / 41 | RS485 board **RXD** / **TXD** |
+| I²C SDA / SCL (DS3231) | 1 / 2 | DS3231 **D** / **C** |
 | Watcher "allows heating" (optional) | 39 (input) | C3 SuperMini **6** |
 | Watcher proof-test request (optional) | 42 | C3 SuperMini **7** |
-| Piezo buzzer (optional) | 3 | PS1240, other leg to GND |
+| Piezo buzzer (optional) | 3 | PS1240, other leg to GND (3 is a strapping pin, so nothing with a pull resistor goes on it) |
 | 5 V in | VIN | IRM-20-5 **+V** |
 | 3.3 V out | 3V3 | Dimmer **VCC**, DS3231 **+**, RS485 board **Vin** |
 
