@@ -409,222 +409,226 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 3</b> · Low-voltage wiring · 5 V and 3.3 V</span><span>No mains on this sheet</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 1180" role="img" aria-label="Low-voltage wiring, with the LOLIN S3 PRO drawn from its underside so the pin labels read as printed on the board. The IRM-20-5 supplies 5 V to the pin printed VIN, to all six relay modules and, through a 200 mA resettable fuse each, to four GX16 probe ports. The pin printed 3V3 powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer Z-C to pin 4, dimmer D1 to D4 to pins 5, 6, 7 and 15; DS3231 D and C to pins 9 and 10; RS485 board RXD and TXD to pins 17 and 18; relays to pins 1, 2, 8, 40 and 41; optional piezo on pin 3; optional watcher on pins 39 and 42. The RS485 A and B lines run to all four ports in parallel. Outside the box, port 1 feeds a star hub with three probes and port 2 a single probe; ports 3 and 4 are spare.">
+<svg viewBox="0 0 1120 1180" role="img" aria-label="Low-voltage wiring, with the LOLIN S3 PRO and the C3 drawn from above as they sit in the enclosure, pins named as printed on the boards. The IRM-20-5 supplies 5 V to the pin printed VIN, to all six relay modules and, through a 200 mA resettable fuse each, to four GX16 probe ports. The pin printed 3V3 powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer Z-C to pin 4, dimmer D1 to D4 to pins 5, 6, 7 and 15; DS3231 D and C to pins 9 and 10; RS485 board RXD and TXD to pins 17 and 18; relays to pins 1, 2, 8, 40 and 41; optional piezo on pin 3; optional watcher on pins 39 and 42. The RS485 A and B lines run to all four ports in parallel. Outside the box, port 1 feeds a star hub with three probes and port 2 a single probe; ports 3 and 4 are spare.">
   <!-- IRM-20-5 and rails -->
-  <rect class="bx" x="40" y="16" width="160" height="56"/>
-  <text class="t-b" x="52" y="38">IRM-20-5</text><text class="t-s" x="52" y="56">5 V · 4 A</text>
-  <text class="t-ms" x="194" y="40" text-anchor="end">+V</text><text class="t-ms" x="194" y="62" text-anchor="end">−V</text>
-  <path class="w w-5" d="M200 36 H1070 V780 H440"/>
-  <path class="w w-g" d="M200 58 H1090 V792 H470"/>
-  <line class="w w-5" x1="250" y1="36" x2="250" y2="334"/><circle class="d-5" cx="250" cy="36" r="3.5"/>
-  <line class="w w-g" x1="270" y1="58" x2="270" y2="334"/><circle class="d-g" cx="270" cy="58" r="3.5"/>
-  <text class="t-ms" x="600" y="30">5 V rail</text><text class="t-ms" x="600" y="52">GND</text>
-  <line class="w w-3" x1="685" y1="100" x2="720" y2="100"/>
-  <line class="w w-3" x1="720" y1="100" x2="720" y2="576"/>
-  <line class="w w-g" x1="740" y1="58" x2="740" y2="670"/><circle class="d-g" cx="740" cy="58" r="3.5"/>
-  <text class="t-ms" x="724" y="90">3V3</text>
-  <line class="w w-5" x1="685" y1="700" x2="1070" y2="700"/><circle class="d-5" cx="1070" cy="700" r="3.5"/>
-  <text class="t-ms" x="760" y="694">5 V in</text>
+  <rect class="bx" x="920" y="16" width="160" height="56"/>
+  <text text-anchor="end" class="t-b" x="1068" y="38">IRM-20-5</text><text text-anchor="end" class="t-s" x="1068" y="56">5 V · 4 A</text>
+  <text class="t-ms" x="926" y="40" text-anchor="start">+V</text><text class="t-ms" x="926" y="62" text-anchor="start">−V</text>
+  <path class="w w-5" d="M920 36 H50 V780"/>
+  <path class="w w-g" d="M920 58 H30 V792"/>
+  <line class="w w-5" x1="870" y1="36" x2="870" y2="334"/><circle class="d-5" cx="870" cy="36" r="3.5"/>
+  <line class="w w-g" x1="850" y1="58" x2="850" y2="334"/><circle class="d-g" cx="850" cy="58" r="3.5"/>
+  <text text-anchor="end" class="t-ms" x="520" y="30">5 V rail</text><text text-anchor="end" class="t-ms" x="520" y="52">GND</text>
+  <line class="w w-3" x1="435" y1="100" x2="400" y2="100"/>
+  <line class="w w-3" x1="400" y1="100" x2="400" y2="576"/>
+  <line class="w w-g" x1="380" y1="58" x2="380" y2="670"/><circle class="d-g" cx="380" cy="58" r="3.5"/>
+  <text text-anchor="end" class="t-ms" x="396" y="90">3V3</text>
+  <line class="w w-5" x1="435" y1="700" x2="50" y2="700"/><circle class="d-5" cx="50" cy="700" r="3.5"/>
+  <text text-anchor="end" class="t-ms" x="360" y="694">5 V in</text>
   <!-- LOLIN S3 PRO, underside view: labels as printed -->
-  <rect class="bx-acc" x="440" y="72" width="260" height="664"/>
-  <circle class="d-pin" cx="455" cy="100" r="4"/>
-  <text class="t-m" x="467" y="104">GND</text>
-  <circle class="d-pin" cx="455" cy="140" r="4"/>
-  <text class="t-m" x="467" y="144">1</text>
-  <circle class="d-pin" cx="455" cy="180" r="4"/>
-  <text class="t-m" x="467" y="184">2</text>
-  <circle class="d-pin-off" cx="455" cy="220" r="4"/>
-  <text class="t-ms" x="467" y="224">TXD0 43</text>
-  <circle class="d-pin-off" cx="455" cy="260" r="4"/>
-  <text class="t-ms" x="467" y="264">RXD0 44</text>
-  <circle class="d-pin" cx="455" cy="300" r="4"/>
-  <text class="t-m" x="467" y="304">42</text>
-  <circle class="d-pin" cx="455" cy="340" r="4"/>
-  <text class="t-m" x="467" y="344">41</text>
-  <circle class="d-pin" cx="455" cy="380" r="4"/>
-  <text class="t-m" x="467" y="384">40</text>
-  <circle class="d-pin" cx="455" cy="420" r="4"/>
-  <text class="t-m" x="467" y="424">39</text>
-  <circle class="d-pin-off" cx="455" cy="460" r="4"/>
-  <text class="t-ms" x="467" y="464">38 RGB</text>
-  <circle class="d-pin-off" cx="455" cy="500" r="4"/>
-  <text class="t-ms" x="467" y="504">0</text>
-  <circle class="d-pin-off" cx="455" cy="540" r="4"/>
-  <text class="t-ms" x="467" y="544">13 MISO</text>
-  <circle class="d-pin-off" cx="455" cy="580" r="4"/>
-  <text class="t-ms" x="467" y="584">12 SCK</text>
-  <circle class="d-pin-off" cx="455" cy="620" r="4"/>
-  <text class="t-ms" x="467" y="624">11 MOSI</text>
-  <circle class="d-pin" cx="455" cy="660" r="4"/>
-  <text class="t-m" x="467" y="664">GND</text>
-  <circle class="d-pin" cx="455" cy="700" r="4"/>
-  <text class="t-m" x="467" y="704">GND</text>
-  <circle class="d-pin" cx="685" cy="100" r="4"/>
-  <text class="t-m" x="673" y="104" text-anchor="end">3V3</text>
-  <circle class="d-pin-off" cx="685" cy="140" r="4"/>
-  <text class="t-ms" x="673" y="144" text-anchor="end">EN</text>
-  <circle class="d-pin" cx="685" cy="180" r="4"/>
-  <text class="t-m" x="673" y="184" text-anchor="end">4</text>
-  <circle class="d-pin" cx="685" cy="220" r="4"/>
-  <text class="t-m" x="673" y="224" text-anchor="end">5</text>
-  <circle class="d-pin" cx="685" cy="260" r="4"/>
-  <text class="t-m" x="673" y="264" text-anchor="end">6</text>
-  <circle class="d-pin" cx="685" cy="300" r="4"/>
-  <text class="t-m" x="673" y="304" text-anchor="end">7</text>
-  <circle class="d-pin" cx="685" cy="340" r="4"/>
-  <text class="t-m" x="673" y="344" text-anchor="end">15</text>
-  <circle class="d-pin-off" cx="685" cy="380" r="4"/>
-  <text class="t-ms" x="673" y="384" text-anchor="end">16</text>
-  <circle class="d-pin" cx="685" cy="420" r="4"/>
-  <text class="t-m" x="673" y="424" text-anchor="end">17</text>
-  <circle class="d-pin" cx="685" cy="460" r="4"/>
-  <text class="t-m" x="673" y="464" text-anchor="end">18</text>
-  <circle class="d-pin" cx="685" cy="500" r="4"/>
-  <text class="t-m" x="673" y="504" text-anchor="end">8</text>
-  <circle class="d-pin" cx="685" cy="540" r="4"/>
-  <text class="t-m" x="673" y="544" text-anchor="end">3</text>
-  <circle class="d-pin" cx="685" cy="580" r="4"/>
-  <text class="t-m" x="673" y="584" text-anchor="end">SDA 9</text>
-  <circle class="d-pin" cx="685" cy="620" r="4"/>
-  <text class="t-m" x="673" y="624" text-anchor="end">SCL 10</text>
-  <circle class="d-pin" cx="685" cy="660" r="4"/>
-  <text class="t-m" x="673" y="664" text-anchor="end">3V3</text>
-  <circle class="d-pin" cx="685" cy="700" r="4"/>
-  <text class="t-m" x="673" y="704" text-anchor="end">VIN</text>
-  <text class="t-b big" x="570" y="372" text-anchor="middle">LOLIN</text>
-  <text class="t-b big" x="570" y="394" text-anchor="middle">S3 PRO</text>
-  <text class="t-s" x="570" y="414" text-anchor="middle">seen from underneath:</text>
-  <text class="t-s" x="570" y="430" text-anchor="middle">labels as printed</text>
-  <circle class="d-hole" cx="452" cy="80" r="4"/><circle class="d-hole" cx="688" cy="80" r="4"/>
-  <text class="t-ms" x="570" y="88" text-anchor="middle">LOLIN logo end · 2 mounting holes</text>
-  <text class="t-ms" x="570" y="685" text-anchor="middle">VBAT · LED jumpers · DISPLAY list</text>
-  <rect class="bx-feat" x="545" y="728" width="50" height="16"/><text class="t-ms" x="570" y="740" text-anchor="middle">USB-C</text>
+  <rect class="bx-acc" x="420" y="72" width="260" height="664"/>
+  <circle class="d-pin" cx="665" cy="100" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="104">GND</text>
+  <circle class="d-pin" cx="665" cy="140" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="144">1</text>
+  <circle class="d-pin" cx="665" cy="180" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="184">2</text>
+  <circle class="d-pin-off" cx="665" cy="220" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="224">TXD0 43</text>
+  <circle class="d-pin-off" cx="665" cy="260" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="264">RXD0 44</text>
+  <circle class="d-pin" cx="665" cy="300" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="304">42</text>
+  <circle class="d-pin" cx="665" cy="340" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="344">41</text>
+  <circle class="d-pin" cx="665" cy="380" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="384">40</text>
+  <circle class="d-pin" cx="665" cy="420" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="424">39</text>
+  <circle class="d-pin-off" cx="665" cy="460" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="464">38 RGB</text>
+  <circle class="d-pin-off" cx="665" cy="500" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="504">0</text>
+  <circle class="d-pin-off" cx="665" cy="540" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="544">13 MISO</text>
+  <circle class="d-pin-off" cx="665" cy="580" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="584">12 SCK</text>
+  <circle class="d-pin-off" cx="665" cy="620" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="624">11 MOSI</text>
+  <circle class="d-pin" cx="665" cy="660" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="664">GND</text>
+  <circle class="d-pin" cx="665" cy="700" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="704">GND</text>
+  <circle class="d-pin" cx="435" cy="100" r="4"/>
+  <text class="t-m" x="447" y="104" text-anchor="start">3V3</text>
+  <circle class="d-pin-off" cx="435" cy="140" r="4"/>
+  <text class="t-ms" x="447" y="144" text-anchor="start">EN</text>
+  <circle class="d-pin" cx="435" cy="180" r="4"/>
+  <text class="t-m" x="447" y="184" text-anchor="start">4</text>
+  <circle class="d-pin" cx="435" cy="220" r="4"/>
+  <text class="t-m" x="447" y="224" text-anchor="start">5</text>
+  <circle class="d-pin" cx="435" cy="260" r="4"/>
+  <text class="t-m" x="447" y="264" text-anchor="start">6</text>
+  <circle class="d-pin" cx="435" cy="300" r="4"/>
+  <text class="t-m" x="447" y="304" text-anchor="start">7</text>
+  <circle class="d-pin" cx="435" cy="340" r="4"/>
+  <text class="t-m" x="447" y="344" text-anchor="start">15</text>
+  <circle class="d-pin-off" cx="435" cy="380" r="4"/>
+  <text class="t-ms" x="447" y="384" text-anchor="start">16</text>
+  <circle class="d-pin" cx="435" cy="420" r="4"/>
+  <text class="t-m" x="447" y="424" text-anchor="start">17</text>
+  <circle class="d-pin" cx="435" cy="460" r="4"/>
+  <text class="t-m" x="447" y="464" text-anchor="start">18</text>
+  <circle class="d-pin" cx="435" cy="500" r="4"/>
+  <text class="t-m" x="447" y="504" text-anchor="start">8</text>
+  <circle class="d-pin" cx="435" cy="540" r="4"/>
+  <text class="t-m" x="447" y="544" text-anchor="start">3</text>
+  <circle class="d-pin" cx="435" cy="580" r="4"/>
+  <text class="t-m" x="447" y="584" text-anchor="start">SDA 9</text>
+  <circle class="d-pin" cx="435" cy="620" r="4"/>
+  <text class="t-m" x="447" y="624" text-anchor="start">SCL 10</text>
+  <circle class="d-pin" cx="435" cy="660" r="4"/>
+  <text class="t-m" x="447" y="664" text-anchor="start">3V3</text>
+  <circle class="d-pin" cx="435" cy="700" r="4"/>
+  <text class="t-m" x="447" y="704" text-anchor="start">VIN</text>
+  <text class="t-b big" x="550" y="372" text-anchor="middle">LOLIN</text>
+  <text class="t-b big" x="550" y="394" text-anchor="middle">S3 PRO</text>
+  <text class="t-s" x="550" y="414" text-anchor="middle">seen from above,</text>
+  <text class="t-s" x="550" y="430" text-anchor="middle">as it sits in the box</text>
+  <circle class="d-hole" cx="668" cy="80" r="4"/><circle class="d-hole" cx="432" cy="80" r="4"/>
+  <text class="t-ms" x="550" y="88" text-anchor="middle">logo end (underneath) · 2 holes</text>
+  <text class="t-ms" x="550" y="685" text-anchor="middle">(labels printed underneath)</text>
+  <rect class="bx-feat" x="525" y="728" width="50" height="16"/><text class="t-ms" x="550" y="740" text-anchor="middle">USB-C</text>
   <!-- left: SCRAM, aux relays, watcher -->
-  <rect class="bx-crit" x="40" y="104" width="190" height="52"/>
-  <text class="t-b" x="52" y="124">SCRAM</text><text class="t-s" x="52" y="142">DFR0251 · mains: sheet 2</text>
-  <text class="t-ms" x="222" y="124" text-anchor="end">D</text>
-  <text class="t-ms" x="222" y="138" text-anchor="end">+</text>
-  <text class="t-ms" x="222" y="151" text-anchor="end">−</text>
-  <line class="w w-5" x1="230" y1="134" x2="250" y2="134"/><circle class="d-5" cx="250" cy="134" r="3"/>
-  <line class="w w-g" x1="230" y1="147" x2="270" y2="147"/><circle class="d-g" cx="270" cy="147" r="3"/>
-  <path class="w w-s" d="M230 120 H300 V140 H455"/>
-  <rect class="bx" x="40" y="164" width="190" height="52"/>
-  <text class="t-b" x="52" y="184">Aux 1</text><text class="t-s" x="52" y="202">DFR0251</text>
-  <text class="t-ms" x="222" y="184" text-anchor="end">D</text>
-  <text class="t-ms" x="222" y="198" text-anchor="end">+</text>
-  <text class="t-ms" x="222" y="211" text-anchor="end">−</text>
-  <line class="w w-5" x1="230" y1="194" x2="250" y2="194"/><circle class="d-5" cx="250" cy="194" r="3"/>
-  <line class="w w-g" x1="230" y1="207" x2="270" y2="207"/><circle class="d-g" cx="270" cy="207" r="3"/>
-  <path class="w w-s" d="M230 180 H310 V180 H455"/>
-  <rect class="bx" x="40" y="222" width="190" height="52"/>
-  <text class="t-b" x="52" y="242">Aux 4</text><text class="t-s" x="52" y="260">DFR0251</text>
-  <text class="t-ms" x="222" y="242" text-anchor="end">D</text>
-  <text class="t-ms" x="222" y="256" text-anchor="end">+</text>
-  <text class="t-ms" x="222" y="269" text-anchor="end">−</text>
-  <line class="w w-5" x1="230" y1="252" x2="250" y2="252"/><circle class="d-5" cx="250" cy="252" r="3"/>
-  <line class="w w-g" x1="230" y1="265" x2="270" y2="265"/><circle class="d-g" cx="270" cy="265" r="3"/>
-  <path class="w w-s" d="M230 238 H340 V340 H455"/>
-  <rect class="bx" x="40" y="280" width="190" height="52"/>
-  <text class="t-b" x="52" y="300">Aux 3</text><text class="t-s" x="52" y="318">DFR0251</text>
-  <text class="t-ms" x="222" y="300" text-anchor="end">D</text>
-  <text class="t-ms" x="222" y="314" text-anchor="end">+</text>
-  <text class="t-ms" x="222" y="327" text-anchor="end">−</text>
-  <line class="w w-5" x1="230" y1="310" x2="250" y2="310"/><circle class="d-5" cx="250" cy="310" r="3"/>
-  <line class="w w-g" x1="230" y1="323" x2="270" y2="323"/><circle class="d-g" cx="270" cy="323" r="3"/>
-  <path class="w w-s" d="M230 296 H350 V380 H455"/>
-  <text class="t-b" x="46" y="352">Watcher (optional)</text><text class="t-ms" x="46" y="366">C3 SuperMini · underneath</text>
-  <rect class="bx-soft dash" x="46" y="380" width="190" height="194"/>
-  <rect class="bx-feat" x="121" y="372" width="40" height="12"/><text class="t-ms" x="141" y="398" text-anchor="middle">USB-C end</text>
-  <circle class="d-pin" cx="60" cy="398" r="3.5"/>
-  <text class="t-m" x="70" y="402" text-anchor="start">5V</text>
-  <circle class="d-pin" cx="222" cy="398" r="3.5"/>
-  <text class="t-m" x="212" y="402" text-anchor="end">5</text>
-  <circle class="d-pin" cx="60" cy="420" r="3.5"/>
-  <text class="t-m" x="70" y="424" text-anchor="start">G</text>
-  <circle class="d-pin" cx="222" cy="420" r="3.5"/>
-  <text class="t-m" x="212" y="424" text-anchor="end">6</text>
-  <circle class="d-pin-off" cx="60" cy="442" r="3.5"/>
-  <text class="t-ms" x="70" y="446" text-anchor="start">3.3</text>
-  <circle class="d-pin" cx="222" cy="442" r="3.5"/>
-  <text class="t-m" x="212" y="446" text-anchor="end">7</text>
-  <circle class="d-pin-off" cx="60" cy="464" r="3.5"/>
-  <text class="t-ms" x="70" y="468" text-anchor="start">4</text>
-  <circle class="d-pin-off" cx="222" cy="464" r="3.5"/>
-  <text class="t-ms" x="212" y="468" text-anchor="end">8</text>
-  <circle class="d-pin-off" cx="60" cy="486" r="3.5"/>
-  <text class="t-ms" x="70" y="490" text-anchor="start">3</text>
-  <circle class="d-pin-off" cx="222" cy="486" r="3.5"/>
-  <text class="t-ms" x="212" y="490" text-anchor="end">9</text>
-  <circle class="d-pin-off" cx="60" cy="508" r="3.5"/>
-  <text class="t-ms" x="70" y="512" text-anchor="start">2</text>
-  <circle class="d-pin-off" cx="222" cy="508" r="3.5"/>
-  <text class="t-ms" x="212" y="512" text-anchor="end">10</text>
-  <circle class="d-pin-off" cx="60" cy="530" r="3.5"/>
-  <text class="t-ms" x="70" y="534" text-anchor="start">1</text>
-  <circle class="d-pin" cx="222" cy="530" r="3.5"/>
-  <text class="t-m" x="212" y="534" text-anchor="end">20</text>
-  <circle class="d-pin-off" cx="60" cy="552" r="3.5"/>
-  <text class="t-ms" x="70" y="556" text-anchor="start">0</text>
-  <circle class="d-pin-off" cx="222" cy="552" r="3.5"/>
-  <text class="t-ms" x="212" y="556" text-anchor="end">21</text>
-  <path class="w w-s dash-short" d="M222 420 H455"/>
-  <path class="w w-s dash-short" d="M222 442 H362 V300 H455"/>
-  <text class="t-ms" x="40" y="592">5 → its own DFR0251 D (sheet 2)</text>
-  <text class="t-ms" x="40" y="606">20 ← RS485 board TXD (same wire as pin 18)</text>
-  <text class="t-ms" x="40" y="620">5V → 5 V rail · G → GND</text>
+  <rect class="bx-crit" x="890" y="104" width="190" height="52"/>
+  <text text-anchor="end" class="t-b" x="1068" y="124">SCRAM</text><text text-anchor="end" class="t-s" x="1068" y="142">DFR0251 · mains: sheet 2</text>
+  <text class="t-ms" x="898" y="124" text-anchor="start">D</text>
+  <text class="t-ms" x="898" y="138" text-anchor="start">+</text>
+  <text class="t-ms" x="898" y="151" text-anchor="start">−</text>
+  <line class="w w-5" x1="890" y1="134" x2="870" y2="134"/><circle class="d-5" cx="870" cy="134" r="3"/>
+  <line class="w w-g" x1="890" y1="147" x2="850" y2="147"/><circle class="d-g" cx="850" cy="147" r="3"/>
+  <path class="w w-s" d="M890 120 H820 V140 H665"/>
+  <rect class="bx" x="890" y="164" width="190" height="52"/>
+  <text text-anchor="end" class="t-b" x="1068" y="184">Aux 1</text><text text-anchor="end" class="t-s" x="1068" y="202">DFR0251</text>
+  <text class="t-ms" x="898" y="184" text-anchor="start">D</text>
+  <text class="t-ms" x="898" y="198" text-anchor="start">+</text>
+  <text class="t-ms" x="898" y="211" text-anchor="start">−</text>
+  <line class="w w-5" x1="890" y1="194" x2="870" y2="194"/><circle class="d-5" cx="870" cy="194" r="3"/>
+  <line class="w w-g" x1="890" y1="207" x2="850" y2="207"/><circle class="d-g" cx="850" cy="207" r="3"/>
+  <path class="w w-s" d="M890 180 H810 V180 H665"/>
+  <rect class="bx" x="890" y="222" width="190" height="52"/>
+  <text text-anchor="end" class="t-b" x="1068" y="242">Aux 4</text><text text-anchor="end" class="t-s" x="1068" y="260">DFR0251</text>
+  <text class="t-ms" x="898" y="242" text-anchor="start">D</text>
+  <text class="t-ms" x="898" y="256" text-anchor="start">+</text>
+  <text class="t-ms" x="898" y="269" text-anchor="start">−</text>
+  <line class="w w-5" x1="890" y1="252" x2="870" y2="252"/><circle class="d-5" cx="870" cy="252" r="3"/>
+  <line class="w w-g" x1="890" y1="265" x2="850" y2="265"/><circle class="d-g" cx="850" cy="265" r="3"/>
+  <path class="w w-s" d="M890 238 H780 V340 H665"/>
+  <rect class="bx" x="890" y="280" width="190" height="52"/>
+  <text text-anchor="end" class="t-b" x="1068" y="300">Aux 3</text><text text-anchor="end" class="t-s" x="1068" y="318">DFR0251</text>
+  <text class="t-ms" x="898" y="300" text-anchor="start">D</text>
+  <text class="t-ms" x="898" y="314" text-anchor="start">+</text>
+  <text class="t-ms" x="898" y="327" text-anchor="start">−</text>
+  <line class="w w-5" x1="890" y1="310" x2="870" y2="310"/><circle class="d-5" cx="870" cy="310" r="3"/>
+  <line class="w w-g" x1="890" y1="323" x2="850" y2="323"/><circle class="d-g" cx="850" cy="323" r="3"/>
+  <path class="w w-s" d="M890 296 H770 V380 H665"/>
+  <text text-anchor="end" class="t-b" x="1074" y="352">Watcher (optional)</text><text text-anchor="end" class="t-ms" x="1074" y="366">C3 SuperMini · from above</text>
+  <rect class="bx-soft dash" x="884" y="380" width="190" height="194"/>
+  <rect class="bx-feat" x="959" y="372" width="40" height="12"/><text class="t-ms" x="979" y="398" text-anchor="middle">USB-C end</text>
+  <circle class="d-pin" cx="1060" cy="398" r="3.5"/>
+  <text class="t-m" x="1050" y="402" text-anchor="end">5V</text>
+  <circle class="d-pin" cx="898" cy="398" r="3.5"/>
+  <text class="t-m" x="908" y="402" text-anchor="start">5</text>
+  <circle class="d-pin" cx="1060" cy="420" r="3.5"/>
+  <text class="t-m" x="1050" y="424" text-anchor="end">G</text>
+  <circle class="d-pin" cx="898" cy="420" r="3.5"/>
+  <text class="t-m" x="908" y="424" text-anchor="start">6</text>
+  <circle class="d-pin-off" cx="1060" cy="442" r="3.5"/>
+  <text class="t-ms" x="1050" y="446" text-anchor="end">3.3</text>
+  <circle class="d-pin" cx="898" cy="442" r="3.5"/>
+  <text class="t-m" x="908" y="446" text-anchor="start">7</text>
+  <circle class="d-pin-off" cx="1060" cy="464" r="3.5"/>
+  <text class="t-ms" x="1050" y="468" text-anchor="end">4</text>
+  <circle class="d-pin-off" cx="898" cy="464" r="3.5"/>
+  <text class="t-ms" x="908" y="468" text-anchor="start">8</text>
+  <circle class="d-pin-off" cx="1060" cy="486" r="3.5"/>
+  <text class="t-ms" x="1050" y="490" text-anchor="end">3</text>
+  <circle class="d-pin-off" cx="898" cy="486" r="3.5"/>
+  <text class="t-ms" x="908" y="490" text-anchor="start">9</text>
+  <circle class="d-pin-off" cx="1060" cy="508" r="3.5"/>
+  <text class="t-ms" x="1050" y="512" text-anchor="end">2</text>
+  <circle class="d-pin-off" cx="898" cy="508" r="3.5"/>
+  <text class="t-ms" x="908" y="512" text-anchor="start">10</text>
+  <circle class="d-pin-off" cx="1060" cy="530" r="3.5"/>
+  <text class="t-ms" x="1050" y="534" text-anchor="end">1</text>
+  <circle class="d-pin" cx="898" cy="530" r="3.5"/>
+  <text class="t-m" x="908" y="534" text-anchor="start">20</text>
+  <circle class="d-pin-off" cx="1060" cy="552" r="3.5"/>
+  <text class="t-ms" x="1050" y="556" text-anchor="end">0</text>
+  <circle class="d-pin-off" cx="898" cy="552" r="3.5"/>
+  <text class="t-ms" x="908" y="556" text-anchor="start">21</text>
+  <path class="w w-s dash-short" d="M898 420 H665"/>
+  <path class="w w-s dash-short" d="M898 442 H758 V300 H665"/>
+  <text text-anchor="end" class="t-ms" x="1080" y="592">5 → its own DFR0251 D (sheet 2)</text>
+  <text text-anchor="end" class="t-ms" x="1080" y="606">20 ← RS485 board TXD (same wire as pin 18)</text>
+  <text text-anchor="end" class="t-ms" x="1080" y="620">5V → 5 V rail · G → GND</text>
   <!-- right: dimmer, RS485 board, aux 2, piezo, DS3231 -->
-  <rect class="bx" x="780" y="106" width="200" height="250"/>
-  <text class="t-b" x="880" y="210" text-anchor="middle">Dimmer</text><text class="t-s" x="880" y="228" text-anchor="middle">RobotDyn 4-ch</text><text class="t-s" x="880" y="244" text-anchor="middle">logic header</text><text class="t-ms" x="972" y="304" text-anchor="end">VCC end: by the</text><text class="t-ms" x="972" y="318" text-anchor="end">“AC Dimmer” text</text>
-  <text class="t-ms" x="788" y="124">VCC</text>
-  <line class="w w-3" x1="720" y1="120" x2="780" y2="120"/><circle class="d-3" cx="720" cy="120" r="3"/>
-  <text class="t-ms" x="788" y="164">GND</text>
-  <line class="w w-g" x1="740" y1="160" x2="780" y2="160"/><circle class="d-g" cx="740" cy="160" r="3"/>
-  <text class="t-ms" x="788" y="184">Z-C</text>
-  <line class="w w-s" x1="685" y1="180" x2="780" y2="180"/>
-  <text class="t-ms" x="788" y="224">D1</text>
-  <line class="w w-s" x1="685" y1="220" x2="780" y2="220"/>
-  <text class="t-ms" x="788" y="264">D2</text>
-  <line class="w w-s" x1="685" y1="260" x2="780" y2="260"/>
-  <text class="t-ms" x="788" y="304">D3</text>
-  <line class="w w-s" x1="685" y1="300" x2="780" y2="300"/>
-  <text class="t-ms" x="788" y="344">D4</text>
-  <line class="w w-s" x1="685" y1="340" x2="780" y2="340"/>
-  <rect class="bx" x="780" y="383" width="200" height="104"/>
-  <text class="t-b" x="880" y="408" text-anchor="middle">RS485 board</text><text class="t-s" x="880" y="424" text-anchor="middle">isolated · auto-direction</text>
-  <text class="t-ms" x="788" y="402">GND</text>
-  <line class="w w-g" x1="740" y1="398" x2="780" y2="398"/><circle class="d-g" cx="740" cy="398" r="3"/>
-  <text class="t-ms" x="788" y="424">RXD</text>
-  <line class="w w-s" x1="685" y1="420" x2="780" y2="420"/>
-  <text class="t-ms" x="788" y="464">TXD</text>
-  <line class="w w-s" x1="685" y1="460" x2="780" y2="460"/>
-  <text class="t-ms" x="788" y="484">Vin</text>
-  <line class="w w-3" x1="720" y1="480" x2="780" y2="480"/><circle class="d-3" cx="720" cy="480" r="3"/>
-  <text class="t-ms" x="972" y="409" text-anchor="end">⏚</text><text class="t-ms" x="972" y="429" text-anchor="end">B+</text><text class="t-ms" x="972" y="449" text-anchor="end">A+</text>
-  <line class="w w-g" x1="980" y1="405" x2="1090" y2="405"/><circle class="d-g" cx="1090" cy="405" r="3"/>
-  <path class="w w-busb" d="M980 425 H1045 V820 H530"/>
-  <path class="w w-bus" d="M980 445 H1030 V808 H500"/>
-  <text class="t-ms" x="880" y="446" text-anchor="middle">Vin: by “power” LED</text><text class="t-ms" x="880" y="476" text-anchor="middle">A+: by the hole</text>
-  <rect class="bx" x="780" y="490" width="200" height="40"/>
-  <text class="t-b" x="880" y="516" text-anchor="middle">Aux 2 · DFR0251</text>
-  <text class="t-ms" x="788" y="504">D</text>
-  <line class="w w-s" x1="685" y1="500" x2="780" y2="500"/>
-  <text class="t-ms" x="972" y="504" text-anchor="end">+</text><text class="t-ms" x="972" y="524" text-anchor="end">−</text>
-  <line class="w w-5" x1="980" y1="500" x2="1070" y2="500"/><circle class="d-5" cx="1070" cy="500" r="3"/>
-  <line class="w w-g" x1="980" y1="520" x2="1090" y2="520"/><circle class="d-g" cx="1090" cy="520" r="3"/>
-  <rect class="bx-soft dash" x="780" y="533" width="200" height="20"/>
-  <text class="t-ms" x="880" y="547" text-anchor="middle">piezo · optional · other leg GND</text>
-  <line class="w w-s dash-short" x1="685" y1="540" x2="780" y2="540"/>
-  <rect class="bx" x="780" y="560" width="200" height="104"/>
-  <text class="t-b" x="910" y="604" text-anchor="middle">DS3231</text><text class="t-s" x="910" y="620" text-anchor="middle">keep on 3V3</text><text class="t-ms" x="910" y="640" text-anchor="middle">+ is the square pad</text>
-  <text class="t-ms" x="788" y="576">+</text>
-  <line class="w w-3" x1="720" y1="572" x2="780" y2="572"/><circle class="d-3" cx="720" cy="572" r="3"/>
-  <text class="t-ms" x="788" y="596">−</text>
-  <line class="w w-g" x1="740" y1="592" x2="780" y2="592"/><circle class="d-g" cx="740" cy="592" r="3"/>
-  <path class="w w-s" d="M685 580 H762 V612 H780"/>
-  <path class="w w-s" d="M685 620 H768 V632 H780"/>
-  <text class="t-ms" x="788" y="616">D</text>
-  <text class="t-ms" x="788" y="636">C</text>
-  <text class="t-ms" x="788" y="656">NC</text>
+  <rect class="bx" x="140" y="106" width="200" height="250"/>
+  <text class="t-b" x="240" y="210" text-anchor="middle">Dimmer</text><text class="t-s" x="240" y="228" text-anchor="middle">RobotDyn 4-ch</text><text class="t-s" x="240" y="244" text-anchor="middle">logic header</text><text class="t-ms" x="148" y="304" text-anchor="start">VCC end: by the</text><text class="t-ms" x="148" y="318" text-anchor="start">“AC Dimmer” text</text>
+  <text text-anchor="end" class="t-ms" x="332" y="124">VCC</text>
+  <line class="w w-3" x1="400" y1="120" x2="340" y2="120"/><circle class="d-3" cx="400" cy="120" r="3"/>
+  <text text-anchor="end" class="t-ms" x="332" y="164">GND</text>
+  <line class="w w-g" x1="380" y1="160" x2="340" y2="160"/><circle class="d-g" cx="380" cy="160" r="3"/>
+  <text text-anchor="end" class="t-ms" x="332" y="184">Z-C</text>
+  <line class="w w-s" x1="435" y1="180" x2="340" y2="180"/>
+  <text text-anchor="end" class="t-ms" x="332" y="224">D1</text>
+  <line class="w w-s" x1="435" y1="220" x2="340" y2="220"/>
+  <text text-anchor="end" class="t-ms" x="332" y="264">D2</text>
+  <line class="w w-s" x1="435" y1="260" x2="340" y2="260"/>
+  <text text-anchor="end" class="t-ms" x="332" y="304">D3</text>
+  <line class="w w-s" x1="435" y1="300" x2="340" y2="300"/>
+  <text text-anchor="end" class="t-ms" x="332" y="344">D4</text>
+  <line class="w w-s" x1="435" y1="340" x2="340" y2="340"/>
+  <rect class="bx" x="140" y="383" width="200" height="104"/>
+  <text class="t-b" x="240" y="408" text-anchor="middle">RS485 board</text><text class="t-s" x="240" y="424" text-anchor="middle">isolated · auto-direction</text>
+  <text text-anchor="end" class="t-ms" x="332" y="402">GND</text>
+  <line class="w w-g" x1="380" y1="398" x2="340" y2="398"/><circle class="d-g" cx="380" cy="398" r="3"/>
+  <text text-anchor="end" class="t-ms" x="332" y="424">RXD</text>
+  <line class="w w-s" x1="435" y1="420" x2="340" y2="420"/>
+  <text text-anchor="end" class="t-ms" x="332" y="464">TXD</text>
+  <line class="w w-s" x1="435" y1="460" x2="340" y2="460"/>
+  <text text-anchor="end" class="t-ms" x="332" y="484">Vin</text>
+  <line class="w w-3" x1="400" y1="480" x2="340" y2="480"/><circle class="d-3" cx="400" cy="480" r="3"/>
+  <text class="t-ms" x="148" y="409" text-anchor="start">⏚</text><text class="t-ms" x="148" y="429" text-anchor="start">B+</text><text class="t-ms" x="148" y="449" text-anchor="start">A+</text>
+  <line class="w w-g" x1="140" y1="405" x2="30" y2="405"/><circle class="d-g" cx="30" cy="405" r="3"/>
+  <path class="w w-busb" d="M140 425 H75 V820"/>
+  <path class="w w-bus" d="M140 445 H90 V808"/>
+  <text class="t-ms" x="240" y="446" text-anchor="middle">Vin: by “power” LED</text><text class="t-ms" x="240" y="476" text-anchor="middle">A+: by the hole</text>
+  <rect class="bx" x="140" y="490" width="200" height="40"/>
+  <text class="t-b" x="240" y="516" text-anchor="middle">Aux 2 · DFR0251</text>
+  <text text-anchor="end" class="t-ms" x="332" y="504">D</text>
+  <line class="w w-s" x1="435" y1="500" x2="340" y2="500"/>
+  <text class="t-ms" x="148" y="504" text-anchor="start">+</text><text class="t-ms" x="148" y="524" text-anchor="start">−</text>
+  <line class="w w-5" x1="140" y1="500" x2="50" y2="500"/><circle class="d-5" cx="50" cy="500" r="3"/>
+  <line class="w w-g" x1="140" y1="520" x2="30" y2="520"/><circle class="d-g" cx="30" cy="520" r="3"/>
+  <rect class="bx-soft dash" x="140" y="533" width="200" height="20"/>
+  <text class="t-ms" x="240" y="547" text-anchor="middle">piezo · optional · other leg GND</text>
+  <line class="w w-s dash-short" x1="435" y1="540" x2="340" y2="540"/>
+  <rect class="bx" x="140" y="560" width="200" height="104"/>
+  <text class="t-b" x="210" y="604" text-anchor="middle">DS3231</text><text class="t-s" x="210" y="620" text-anchor="middle">keep on 3V3</text><text class="t-ms" x="210" y="640" text-anchor="middle">+ is the square pad</text>
+  <text text-anchor="end" class="t-ms" x="332" y="576">+</text>
+  <line class="w w-3" x1="400" y1="572" x2="340" y2="572"/><circle class="d-3" cx="400" cy="572" r="3"/>
+  <text text-anchor="end" class="t-ms" x="332" y="596">−</text>
+  <line class="w w-g" x1="380" y1="592" x2="340" y2="592"/><circle class="d-g" cx="380" cy="592" r="3"/>
+  <path class="w w-s" d="M435 580 H358 V612 H340"/>
+  <path class="w w-s" d="M435 620 H352 V632 H340"/>
+  <text text-anchor="end" class="t-ms" x="332" y="616">D</text>
+  <text text-anchor="end" class="t-ms" x="332" y="636">C</text>
+  <text text-anchor="end" class="t-ms" x="332" y="656">NC</text>
+  <path class="w w-5" d="M50 780 H920"/>
+  <path class="w w-g" d="M30 792 H950"/>
+  <path class="w w-bus" d="M90 808 H980"/>
+  <path class="w w-busb" d="M75 820 H1010"/>
   <text class="t-ms" x="40" y="860">All four ports are the same bus:</text>
   <text class="t-ms" x="40" y="874">any port takes a probe or a star.</text>
   <!-- probe ports: GX16-4, pins on the box; a 200 mA PTC in each port's 5 V -->
@@ -679,7 +683,7 @@
 </svg>
     </div>
     <div class="key"><span><i class="sw v5"></i>5 V</span><span><i class="sw v3"></i>3.3 V</span><span><i class="sw ink"></i>GND</span><span><i class="sw sig"></i>Signal</span><span><i class="sw sig dashed"></i>Optional (watcher, piezo)</span><span>● used pin · ○ unused pin</span><span><i class="sw bus"></i>RS485 A</span><span><i class="sw bus dotted"></i>RS485 B</span><span><i class="sw ink heavy"></i>4-core probe cable</span><span><i class="sw crit"></i>PTC, 200 mA</span></div>
-    <figcaption><strong>Labels as printed:</strong> every module shows all its pins, in their real order, with the names printed on it; unused pins are hollow. The LOLIN and the C3 are drawn from underneath, where their labels are, with USB-C marked for orientation. <strong>RS485 board:</strong> it is isolated, so its bus-side ⏚ is not joined to its TTL-side GND: wire ⏚ to the GND rail so the bus shares the probes' ground. Keep Vin on 3V3 so its TXD is 3.3 V. Its "B+" is the B line. <strong>Watcher (dashed, optional):</strong> 5V and G from the rails; pin 20 on the same wire as the LOLIN's pin 18 (the RS485 board's TXD), so it hears every probe without ever transmitting; pin 5 drives its own DFR0251 for the relay on sheet 2. <strong>Probe ports:</strong> four GX16-4 panel connectors (pins on the box, sockets on the cables), all wired in parallel to one RS485 bus. Pin 1 = 5 V, 2 = GND, 3 = A, 4 = B, the same on every port and every cable. Each port's 5 V goes through its own 200 mA resettable fuse (PTC, e.g. Multicomp MC36187, CPC FF02654, or any RXEF020), so a shorted cable only loses that port's probes; the rest of the box stays up. Switch off before plugging or unplugging: GX16 pins can touch 5 V to GND as they mate. <strong>Stars:</strong> a port can feed one probe or a hub at the vivarium joining several, as long as every probe on every port has its own address (8 at most in all) and the cable adds up to under about 50 m in total. No termination: a star has no ends to put it on, and at 9600 baud it isn't needed. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another for 5 V and GND. Check 5 V at the furthest probe when commissioning: each PTC drops 0.1–0.2 V with 2–3 probes behind it, so spread big stars across ports. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
+    <figcaption><strong>Labels as printed:</strong> every module shows all its pins, in their real order, with the names printed on it; unused pins are hollow. The LOLIN and the C3 are drawn from above, as they sit in the enclosure (their labels are printed underneath), with USB-C marked for orientation: on the LOLIN, with USB-C towards you, the 3V3…VIN header is on the left. <strong>RS485 board:</strong> it is isolated, so its bus-side ⏚ is not joined to its TTL-side GND: wire ⏚ to the GND rail so the bus shares the probes' ground. Keep Vin on 3V3 so its TXD is 3.3 V. Its "B+" is the B line. <strong>Watcher (dashed, optional):</strong> 5V and G from the rails; pin 20 on the same wire as the LOLIN's pin 18 (the RS485 board's TXD), so it hears every probe without ever transmitting; pin 5 drives its own DFR0251 for the relay on sheet 2. <strong>Probe ports:</strong> four GX16-4 panel connectors (pins on the box, sockets on the cables), all wired in parallel to one RS485 bus. Pin 1 = 5 V, 2 = GND, 3 = A, 4 = B, the same on every port and every cable. Each port's 5 V goes through its own 200 mA resettable fuse (PTC, e.g. Multicomp MC36187, CPC FF02654, or any RXEF020), so a shorted cable only loses that port's probes; the rest of the box stays up. Switch off before plugging or unplugging: GX16 pins can touch 5 V to GND as they mate. <strong>Stars:</strong> a port can feed one probe or a hub at the vivarium joining several, as long as every probe on every port has its own address (8 at most in all) and the cable adds up to under about 50 m in total. No termination: a star has no ends to put it on, and at 9600 baud it isn't needed. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another for 5 V and GND. Check 5 V at the furthest probe when commissioning: each PTC drops 0.1–0.2 V with 2–3 probes behind it, so spread big stars across ports. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
   </figure>
 
   <h3>5 V power budget</h3>

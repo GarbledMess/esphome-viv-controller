@@ -24,12 +24,12 @@ Module pin order, as printed:
 
 | Module | Pins, end to end | Orientation |
 |---|---|---|
-| LOLIN S3 PRO | GND, 1, 2, TXD0 43, RXD0 44, 42, 41, 40, 39, 38 RGB, 0, 13 MISO, 12 SCK, 11 MOSI, GND, GND / 3V3, EN, 4, 5, 6, 7, 15, 16, 17, 18, 8, 3, SDA 9, SCL 10, 3V3, VIN | Labels on the underside; GND and 3V3 at the LOLIN logo end, USB-C at the other |
+| LOLIN S3 PRO | GND, 1, 2, TXD0 43, RXD0 44, 42, 41, 40, 39, 38 RGB, 0, 13 MISO, 12 SCK, 11 MOSI, GND, GND / 3V3, EN, 4, 5, 6, 7, 15, 16, 17, 18, 8, 3, SDA 9, SCL 10, 3V3, VIN | Labels on the underside; GND and 3V3 at the LOLIN logo end, USB-C at the other. From above with USB-C towards you, the 3V3…VIN header is on the left |
 | RobotDyn 4-ch dimmer (logic) | VCC, GND, Z-C, D1, D2, D3, D4 | VCC at the end beside the "AC Dimmer - 4 channels" text |
 | RS485 board (isolated) | TTL: Vin, TXD, RXD, GND · bus: A+, B+, ⏚ | Vin beside the "power" LED; A+ beside the mounting hole |
 | DS3231 (Pi type) | +, −, D, C, NC | + on the square pad |
 | DFR0251 relay | D, +, − · COM, NO, NC | |
-| ESP32-C3 SuperMini (watcher) | 5V, G, 3.3, 4, 3, 2, 1, 0 / 5, 6, 7, 8, 9, 10, 20, 21 | Labels on the underside; 5V and 5 at the USB-C end |
+| ESP32-C3 SuperMini (watcher) | 5V, G, 3.3, 4, 3, 2, 1, 0 / 5, 6, 7, 8, 9, 10, 20, 21 | Labels on the underside; 5V and 5 at the USB-C end. From above with USB-C away from you, the 5V, G … 0 row is on the right |
 | IRM-20-5 | AC/L, AC/N (mains) · +V, −V (5 V) | Marked on the case |
 | XY-MD02 probe | +, −, A+, B− | |
 
