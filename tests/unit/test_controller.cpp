@@ -286,11 +286,25 @@ TEST_CASE("job sounds wait for SCRAM beeps, and need a fitted buzzer") {
   CHECK(v.ctl->play_if_allowed("chime", BuzzerMode::JOBS));
 }
 
-TEST_CASE("aux relays: Off, On, or switched by jobs") {
+namespace {
+/// A vivarium with every heater off, so only the aux relays need SCRAM.
+void heaters_off(Vivarium &v) {
+  for (auto &h : v.in.heaters)
+    h.mode = HeaterMode::OFF;
+}
+}  // namespace
+
+TEST_CASE("aux relays: Off, On, or switched by jobs, once SCRAM has closed and settled") {
   Vivarium v;
+  heaters_off(v);
   v.in.aux_modes = {AuxMode::OFF, AuxMode::ON, AuxMode::JOBS, AuxMode::JOBS};
   v.in.aux_job_demand = {true, false, true, false};
-  v.run(2);
+  v.run(10);  // before the boot delay: SCRAM still open, so no aux relay closes
+  CHECK_FALSE(v.relay);
+  CHECK_FALSE(v.aux[1]);
+  v.run(10);  // SCRAM closes for the aux relays alone (no heater active)...
+  CHECK(v.relay);
+  v.run(3);  // ...and they close once it has settled
   CHECK_FALSE(v.aux[0]);
   CHECK(v.aux[1]);
   CHECK(v.aux[2]);
@@ -298,6 +312,42 @@ TEST_CASE("aux relays: Off, On, or switched by jobs") {
   v.in.aux_job_demand[2] = false;
   v.run(2);
   CHECK_FALSE(v.aux[2]);
+}
+
+TEST_CASE("aux relays: open before SCRAM, on a trip and when none is wanted") {
+  Vivarium v;
+  heaters_off(v);
+  v.in.aux_modes = {AuxMode::ON, AuxMode::OFF, AuxMode::OFF, AuxMode::OFF};
+  v.run(25);
+  REQUIRE(v.aux[0]);
+  v.ctl->trip("test");
+  CHECK_FALSE(v.aux[0]);
+  CHECK_FALSE(v.relay);
+  v.run(30);
+  CHECK_FALSE(v.aux[0]);  // latched: stays off until reset
+  v.ctl->reset_scram();
+  v.run(5);
+  CHECK(v.aux[0]);
+  v.in.aux_modes[0] = AuxMode::OFF;
+  v.run(1.0f);
+  CHECK_FALSE(v.aux[0]);
+  CHECK(v.relay);  // the aux relay drops first...
+  v.run(1.0f);
+  CHECK_FALSE(v.relay);  // ...then SCRAM, with nothing left behind it
+}
+
+TEST_CASE("aux relays: off for the proof test, back after it") {
+  Vivarium v;
+  heaters_off(v);
+  v.in.aux_modes = {AuxMode::ON, AuxMode::OFF, AuxMode::OFF, AuxMode::OFF};
+  v.run(25);
+  REQUIRE(v.aux[0]);
+  v.ctl->request_self_test();
+  v.run(1.5f);
+  CHECK_FALSE(v.aux[0]);
+  v.run(60);
+  CHECK(v.aux[0]);
+  CHECK(v.ctl->self_test_summary() == "All OK");
 }
 
 TEST_CASE("clock battery: a clock that lost time while off is reported once network time arrives") {

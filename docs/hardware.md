@@ -46,7 +46,7 @@ to the GND rail so the bus shares a reference with the probes (they take their 5
 the controller). Keep its Vin on 3V3, so its TXD (into the LOLIN and the watcher) is 3.3 V. Its
 "B+" is the B line (B− on most boards).
 
-Mains: supply live → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → dimmer AC-IN live. If your dimmer board has more than one AC-IN terminal, feed them all from the SCRAM relay's NO. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
+Mains: supply live → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → **switched live**. The switched live feeds the dimmer's AC-IN live and every aux relay's COM, so a SCRAM trip or a watcher cut removes power from the heaters and all four aux outputs: any aux can run a heat source. If your dimmer board has more than one AC-IN terminal, feed them all from the switched live. Only the IRM-20-5 (through F1) and the watcher relay take the unswitched live. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
 
 Probe ports: four GX16-4 panel connectors (pins on the box), all on the one RS485 bus.
 

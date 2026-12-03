@@ -15,7 +15,7 @@
   - **Within 1 °C of a zone's max**, every heater linked to that zone throttles down to 0.
   - **Below a zone's min**, its linked Auto heaters go to full output until the zone is 0.5 °C above min. The max limit still wins.
   - **Targets** are always kept between min and max − 1 °C.
-- **SCRAM** cuts all heater power when any zone reaches **max + SCRAM margin** (10 °C by default, adjustable 2–20 °C). The trip point never goes above **58 °C**, inside the probes' rated range (−40 to +60 °C); zone max is limited to 55 °C.
+- **SCRAM** cuts all heater and aux power when any zone reaches **max + SCRAM margin** (10 °C by default, adjustable 2–20 °C). The trip point never goes above **58 °C**, inside the probes' rated range (−40 to +60 °C); zone max is limited to 55 °C.
 - **Soft start:** heater output rises at most 25 % a second (0 to full in 4 s), so cold lamps warm up gradually with no inrush. Output falls instantly.
 
 ## PID tuning: automatic, nothing to do

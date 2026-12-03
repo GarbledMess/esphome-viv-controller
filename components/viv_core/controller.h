@@ -6,6 +6,8 @@
 //   A heater in Auto regulates on the average / coolest / hottest of its linked zones.
 //   Max limit: linked heaters throttle to 0 over the last 1 C below max.
 //   Min limit: linked heaters in Auto go to full output until min + 0.5 C.
+//   Aux relays are fed through SCRAM too, so they can switch heat: each closes only once SCRAM
+//   has closed and settled, and opens before it does.
 //   SCRAM: any zone reaching max + margin, a runaway or the watcher cuts all heater power and
 //   latches until reset. So does a probe lost (or stuck) for 5 min on a zone an active heater
 //   uses, unless "lost probe" is set to hold only that zone's heaters off (Stepped: only while
@@ -107,6 +109,10 @@ class Controller {
   void step_outputs(const Inputs &in);     ///< every 500 ms
   void step_supervisor(const Inputs &in);  ///< every 1 s
   void step_aux(const Inputs &in);         ///< every 1 s
+  /// Aux relay `a` is wanted on (mode On, or Jobs with a job asking for it).
+  static bool aux_wanted(const Inputs &in, int a);
+  /// Any aux relay is wanted on.
+  static bool aux_wanted(const Inputs &in);
 
   // --- Commands ---
   /// Cut all heater power at once and latch until reset.
@@ -164,6 +170,8 @@ class Controller {
   void check_stuck_probes_(const Inputs &in);
   void release_peers_(const char *why);
   void set_relay_(bool on);
+  void set_aux_(int a, bool on);
+  bool any_aux_closed_() const;
   void close_scram_if_safe_(const Inputs &in);
   void run_proof_test_(const Inputs &in);
   void update_alarms_(const Inputs &in);

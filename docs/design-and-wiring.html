@@ -149,7 +149,7 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 1</b> · System overview</span><span>Default links shown: heater n ↔ zone n</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 630" role="img" aria-label="System overview. The LOLIN S3 PRO controller receives 5 V from the IRM-20-5 supply, drives the SCRAM relay, the dimmer and four aux relays, reads three probes over an RS485 bus, and talks to Home Assistant over Wi-Fi. An optional ESP32-C3 watcher listens to the same bus and drives its own relay in series ahead of the SCRAM relay. Mains live feeds the supply, the watcher relay and SCRAM relay into the dimmer, and the aux relays. Dimmer outputs feed lamps in the vivariums.">
+<svg viewBox="0 0 1120 630" role="img" aria-label="System overview. The LOLIN S3 PRO controller receives 5 V from the IRM-20-5 supply, drives the SCRAM relay, the dimmer and four aux relays, reads three probes over an RS485 bus, and talks to Home Assistant over Wi-Fi. An optional ESP32-C3 watcher listens to the same bus and drives its own relay in series ahead of the SCRAM relay. Mains live feeds the supply and, through the watcher relay and the SCRAM relay, both the dimmer and the aux relays, so a trip cuts every output. Dimmer outputs feed lamps in the vivariums.">
   <defs>
     <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
   </defs>
@@ -189,7 +189,7 @@
   <rect class="bx" x="420" y="30" width="260" height="50"/>
   <text class="t-b" x="432" y="52">Mains in · 230 V</text>
   <text class="t-s" x="432" y="69">13 A plug · RCD at consumer unit</text>
-  <path class="w w-l" d="M420 55 H400 V446"/>
+  <path class="w w-l" d="M420 55 H400 V172"/>
   <rect class="bx" x="420" y="96" width="260" height="44"/>
   <text class="t-b" x="432" y="115">PSU · Mean Well IRM-20-5</text>
   <text class="t-s" x="432" y="131">5 V 4 A · T1A fuse ahead of it</text>
@@ -213,9 +213,9 @@
   <text class="t-s" x="432" y="358">opto-isolated inputs</text>
   <rect class="bx" x="420" y="420" width="260" height="52"/>
   <text class="t-b" x="432" y="442">Aux relays ×4 · 16 A</text>
-  <text class="t-s" x="432" y="459">jobs: schedules or conditions</text>
-  <line class="w w-l" x1="400" y1="446" x2="420" y2="446"/>
-  <circle class="d-l" cx="400" cy="446" r="3.5"/>
+  <text class="t-s" x="432" y="459">fed through SCRAM · any load</text>
+  <path class="w w-l" d="M620 282 H400 V446 H420"/>
+  <circle class="d-l" cx="620" cy="282" r="3.5"/>
   <!-- control lines -->
   <line class="w w-c" x1="330" y1="220" x2="420" y2="220"/>
   <text class="t-ms t-sig" x="336" y="213">coils</text>
@@ -243,7 +243,7 @@
   <rect class="bx" x="980" y="366" width="60" height="28"/><text class="t-m" x="1010" y="384" text-anchor="middle">Z3</text>
   <text class="t-s" x="980" y="414">probe, addr 3</text>
   <rect class="bx-soft" x="760" y="460" width="300" height="44"/>
-  <text x="772" y="487">Aux outlets 1–4 · lights, fans, misting</text>
+  <text x="772" y="487">Aux outlets 1–4 · lights, misting, heat</text>
   <rect class="bx-soft" x="760" y="520" width="300" height="40"/>
   <text x="772" y="545">Heater outlet 4 · spare, link to any zone</text>
   <!-- dimmer outputs -->
@@ -272,7 +272,7 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 2</b> · Mains wiring · 230 V AC</span><span>Isolate before working · RCD at the consumer unit</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 790" role="img" aria-label="Mains wiring. Supply live, neutral and earth go to distribution buses. Live goes through fuse F1 to the IRM-20-5 supply; through the optional watcher relay (or a link) and then the SCRAM relay to the dimmer input; and to each of four aux relays. Dimmer outputs 1 to 4 go, through optional fast fuses, to heater outlets 1 to 4. Aux relay outputs go to aux outlets 1 to 4. Every outlet takes neutral and earth from the buses.">
+<svg viewBox="0 0 1120 790" role="img" aria-label="Mains wiring. Supply live, neutral and earth go to distribution buses. Live goes through fuse F1 to the IRM-20-5 supply, and through the optional watcher relay (or a link) and then the SCRAM relay to a switched live, which feeds the dimmer input and each of four aux relays, so a trip or a watcher cut removes power from every output. Dimmer outputs 1 to 4 go, through optional fast fuses, to heater outlets 1 to 4. Aux relay outputs go to aux outlets 1 to 4. Every outlet takes neutral and earth from the buses.">
   <rect class="encl" x="20" y="20" width="980" height="760"/>
   <text class="t-ms" x="34" y="40">ENCLOSURE · mains section · keep low-voltage wiring behind a barrier</text>
   <!-- supply -->
@@ -282,7 +282,7 @@
   <text class="t-s" x="40" y="190">13 A plug · 1.5 mm² flex</text>
   <!-- L bus -->
   <line class="w w-l" x1="160" y1="96" x2="220" y2="96"/>
-  <line class="w w-l" x1="220" y1="96" x2="220" y2="747"/>
+  <line class="w w-l" x1="220" y1="96" x2="220" y2="314"/>
   <circle class="d-l" cx="220" cy="96" r="3.5"/>
   <!-- N -->
   <line class="w w-n" x1="160" y1="124" x2="940" y2="124"/>
@@ -293,7 +293,7 @@
   <line class="w w-e1" x1="160" y1="152" x2="955" y2="152"/><line class="w w-e2" x1="160" y1="152" x2="955" y2="152"/>
   <line class="w w-e1" x1="955" y1="152" x2="955" y2="775"/><line class="w w-e2" x1="955" y1="152" x2="955" y2="775"/>
   <circle class="d-e" cx="955" cy="152" r="3.5"/>
-  <text class="t-ms" x="226" y="770">L bus</text><text class="t-ms" x="256" y="370">N bus</text>
+  <text class="t-ms" x="226" y="300">L bus</text><text class="t-ms" x="256" y="370">N bus</text>
   <!-- PSU branch -->
   <line class="w w-l" x1="220" y1="220" x2="330" y2="220"/><circle class="d-l" cx="220" cy="220" r="3.5"/>
   <rect class="fuse" x="330" y="212" width="50" height="16"/><line class="w w-flow" x1="330" y1="220" x2="380" y2="220"/>
@@ -309,7 +309,7 @@
   <text class="t-s" x="708" y="238">to 5 V rail, sheet 3</text>
   <text class="t-ms" x="390" y="244">0.75 mm²</text>
   <!-- SCRAM -->
-  <text class="t-s t-live" x="500" y="280">Cuts all four heaters · self-tested</text>
+  <text class="t-s t-live" x="500" y="280">Cuts heaters and aux · self-tested</text>
   <line class="w w-l" x1="220" y1="314" x2="290" y2="314"/><circle class="d-l" cx="220" cy="314" r="3.5"/>
   <rect class="bx dash" x="290" y="290" width="150" height="50"/>
   <text class="t-b" x="300" y="307">Watcher relay</text><text class="t-s" x="300" y="321">DFR0251 · optional</text><text class="t-ms t-sig" x="300" y="335">coil ← watcher C3</text>
@@ -320,6 +320,9 @@
   <text class="t-b" x="512" y="308">SCRAM</text><text class="t-s" x="512" y="322">DFR0251 · 16 A</text><text class="t-ms t-sig" x="512" y="335">D ← LOLIN pin 16</text>
   <text class="t-ms" x="496" y="306" text-anchor="end">COM</text><text class="t-ms" x="634" y="306">NO</text>
   <line class="w w-l" x1="630" y1="314" x2="720" y2="314"/>
+  <!-- switched live: after the SCRAM relay, to the dimmer and every aux relay -->
+  <path class="w w-l" d="M680 314 V584 H500 V747"/><circle class="d-l" cx="680" cy="314" r="3.5"/>
+  <text class="t-ms" x="674" y="450" text-anchor="end">switched live</text>
   <line class="w w-n" x1="250" y1="352" x2="720" y2="352"/><circle class="d-n" cx="250" cy="352" r="3.5"/>
   <!-- dimmer -->
   <rect class="bx" x="720" y="290" width="160" height="256"/>
@@ -359,30 +362,30 @@
     <rect class="bx" x="980" y="492" width="110" height="52"/><text class="t-b" x="992" y="514">Heater 4</text><text class="t-s" x="992" y="532">L · N · E</text>
   </g>
   <!-- aux -->
-  <text class="t-s" x="240" y="568">Aux relays: 16 A each. Keep heaters + aux under the 13 A plug fuse.</text>
+  <text class="t-s" x="240" y="568">Aux relays: 16 A each, fed after SCRAM.</text>
   <g>
-    <line class="w w-l" x1="220" y1="603" x2="540" y2="603"/><circle class="d-l" cx="220" cy="603" r="3.5"/>
+    <line class="w w-l" x1="500" y1="603" x2="540" y2="603"/><circle class="d-l" cx="500" cy="603" r="3.5"/>
     <rect class="bx" x="540" y="586" width="130" height="34"/><text class="t-b" x="552" y="601">Aux 1</text><text class="t-ms t-sig" x="552" y="614">D ← LOLIN pin 17</text>
     <line class="w w-l" x1="670" y1="603" x2="980" y2="603"/>
     <line class="w w-n" x1="940" y1="617" x2="980" y2="617"/><circle class="d-n" cx="940" cy="617" r="3"/>
     <line class="w w-e1" x1="955" y1="631" x2="980" y2="631"/><circle class="d-e" cx="955" cy="631" r="3"/>
     <rect class="bx" x="980" y="589" width="110" height="44"/><text class="t-b" x="992" y="609">Aux outlet 1</text>
 
-    <line class="w w-l" x1="220" y1="651" x2="540" y2="651"/><circle class="d-l" cx="220" cy="651" r="3.5"/>
+    <line class="w w-l" x1="500" y1="651" x2="540" y2="651"/><circle class="d-l" cx="500" cy="651" r="3.5"/>
     <rect class="bx" x="540" y="634" width="130" height="34"/><text class="t-b" x="552" y="649">Aux 2</text><text class="t-ms t-sig" x="552" y="662">D ← LOLIN pin 8</text>
     <line class="w w-l" x1="670" y1="651" x2="980" y2="651"/>
     <line class="w w-n" x1="940" y1="665" x2="980" y2="665"/><circle class="d-n" cx="940" cy="665" r="3"/>
     <line class="w w-e1" x1="955" y1="679" x2="980" y2="679"/><circle class="d-e" cx="955" cy="679" r="3"/>
     <rect class="bx" x="980" y="637" width="110" height="44"/><text class="t-b" x="992" y="657">Aux outlet 2</text>
 
-    <line class="w w-l" x1="220" y1="699" x2="540" y2="699"/><circle class="d-l" cx="220" cy="699" r="3.5"/>
+    <line class="w w-l" x1="500" y1="699" x2="540" y2="699"/><circle class="d-l" cx="500" cy="699" r="3.5"/>
     <rect class="bx" x="540" y="682" width="130" height="34"/><text class="t-b" x="552" y="697">Aux 3</text><text class="t-ms t-sig" x="552" y="710">D ← LOLIN pin 9</text>
     <line class="w w-l" x1="670" y1="699" x2="980" y2="699"/>
     <line class="w w-n" x1="940" y1="713" x2="980" y2="713"/><circle class="d-n" cx="940" cy="713" r="3"/>
     <line class="w w-e1" x1="955" y1="727" x2="980" y2="727"/><circle class="d-e" cx="955" cy="727" r="3"/>
     <rect class="bx" x="980" y="685" width="110" height="44"/><text class="t-b" x="992" y="705">Aux outlet 3</text>
 
-    <line class="w w-l" x1="220" y1="747" x2="540" y2="747"/><circle class="d-l" cx="220" cy="747" r="3.5"/>
+    <line class="w w-l" x1="500" y1="747" x2="540" y2="747"/>
     <rect class="bx" x="540" y="730" width="130" height="34"/><text class="t-b" x="552" y="745">Aux 4</text><text class="t-ms t-sig" x="552" y="758">D ← LOLIN pin 10</text>
     <line class="w w-l" x1="670" y1="747" x2="980" y2="747"/>
     <line class="w w-n" x1="940" y1="761" x2="980" y2="761"/><circle class="d-n" cx="940" cy="761" r="3"/>
@@ -398,7 +401,7 @@
 </svg>
     </div>
     <div class="key"><span><i class="sw live"></i>Live (brown)</span><span><i class="sw neu"></i>Neutral (blue)</span><span><i class="sw earth"></i>Earth (green/yellow)</span><span><i class="sw crit heavy"></i>SCRAM relay</span><span>● joined · lines that cross without a dot are not joined</span></div>
-    <figcaption><strong>The watcher's relay (optional), then the SCRAM relay, on the dimmer's live feed.</strong> Either relay alone cuts every heater. Without a watcher, link its two terminals instead. If your dimmer board has more than one AC-IN terminal, feed every one from the relay's NO; never bypass it. Outlets are panel sockets on the enclosure wall. Wire every outlet's earth even though the lamp fittings have none: anything earthed plugged in later is then protected. Each lamp plug keeps its own fuse (3 A suits a 400 W lamp).</figcaption>
+    <figcaption><strong>The watcher's relay (optional), then the SCRAM relay, feeding a switched live to the dimmer and every aux relay.</strong> Either relay alone cuts every heater and every aux output, so any aux can run a heat source. Without a watcher, link its two terminals instead. If your dimmer board has more than one AC-IN terminal, feed every one from the switched live; never bypass it. In use, an aux relay closes 2 s after SCRAM and opens before it, so SCRAM never makes or breaks an aux load except on a trip. Outlets are panel sockets on the enclosure wall. Wire every outlet's earth even though the lamp fittings have none: anything earthed plugged in later is then protected. Each lamp plug keeps its own fuse (3 A suits a 400 W lamp).</figcaption>
   </figure>
 </section>
 
@@ -864,7 +867,7 @@
   <div class="cols">
     <div class="card"><h3>Seeing</h3><p class="note">Each zone's temperature, humidity and <b>current target</b> as sensors, so HA's history graph shows target against actual with no setup. Also heater outputs, PID error, SCRAM state and reason, every alarm (and an "Alarms" list), job status, SD card status and free space, and firmware version.</p></div>
     <div class="card"><h3>Changing</h3><p class="note">Heater modes, regulate-on choices, the 12 link switches, zone min/max, SCRAM margin, manual outputs, PID gains, aux modes, every job (as a text entity, with enable switch and run-now button), and SCRAM reset, test and self-test buttons. Each is a normal entity you can use on dashboards and in automations.</p></div>
-    <div class="card"><h3>Controller ↔ Home Assistant</h3><p class="note">Eight <b>jobs</b> switch an aux relay or ask HA to perform any action with any data: lights on a window, watering at set times, rain every two hours, a fogger when humidity drops, a phone alert listing the alarms. A job can send a <b>level</b> that follows a reading or the time of day (a fan's speed rising as a zone runs hot, a UVB light's sunrise), and can <b>read HA entities</b> (a room sensor, a thermostat's state, a house mode). For on/off actions it checks the device really switched and reports one that didn't. Announcements are jobs too: <code>tts.speak</code> on a smart speaker or a phone notification, with <code>{alarms}</code> saying what's wrong. An optional piezo buzzer (pin 3) beeps for SCRAM and alarms, works with HA down, and HA can play tunes on it. HA jobs need one tick in HA: the device's <b>Configure → Allow the device to perform Home Assistant actions</b>. Anything that mustn't be left running, or matters for safety, goes on an aux relay: it works with HA down.</p></div>
+    <div class="card"><h3>Controller ↔ Home Assistant</h3><p class="note">Eight <b>jobs</b> switch an aux relay or ask HA to perform any action with any data: lights on a window, watering at set times, rain every two hours, a fogger when humidity drops, a phone alert listing the alarms. A job can send a <b>level</b> that follows a reading or the time of day (a fan's speed rising as a zone runs hot, a UVB light's sunrise), and can <b>read HA entities</b> (a room sensor, a thermostat's state, a house mode). For on/off actions it checks the device really switched and reports one that didn't. Announcements are jobs too: <code>tts.speak</code> on a smart speaker or a phone notification, with <code>{alarms}</code> saying what's wrong. An optional piezo buzzer (pin 3) beeps for SCRAM and alarms, works with HA down, and HA can play tunes on it. HA jobs need one tick in HA: the device's <b>Configure → Allow the device to perform Home Assistant actions</b>. Anything that mustn't be left running goes on an aux relay: it works with HA down. Aux outputs are fed through SCRAM, so they can switch heat, and they go off on a trip and briefly in the daily proof test.</p></div>
     <div class="card"><h3>Actions</h3><p class="note"><code>esphome.viv_controller_set_zone_schedule</code> takes <code>zone</code> and a schedule string such as <code>07:30=34/ease-in/90;19:30=24/smooth/90</code>. <code>esphome.viv_controller_set_heater_links</code> takes <code>heater</code> and a list of <code>zones</code>. An invalid schedule is rejected and the old one kept.</p></div>
   </div>
 </section>

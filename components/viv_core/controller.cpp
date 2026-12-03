@@ -273,8 +273,10 @@ void Controller::step_supervisor(const Inputs &in) {
   this->guard_zones_(in);
   this->check_lamps_(in);
   this->close_scram_if_safe_(in);
-  // No heater active: open SCRAM (not a trip, not latched).
-  if (this->scram_closed_ && !any_active) {
+  // No heater active and no aux relay wanted or still closed: open SCRAM (not a trip, not
+  // latched). The aux relays are fed through SCRAM too, so it waits for the last one to drop
+  // rather than breaking its load itself.
+  if (this->scram_closed_ && !any_active && !aux_wanted(in) && !this->any_aux_closed_()) {
     this->set_relay_(false);
     this->scram_closed_ = false;
   }
@@ -422,12 +424,13 @@ bool Controller::links_reporting_(const Inputs &in, int h) const {
 }
 
 void Controller::close_scram_if_safe_(const Inputs &in) {
-  // Close when safe: not latched, booted a while, every active heater linked to at least one
-  // zone, all those zones reporting, outputs at 0, and the watcher (if fitted) allowing it.
-  if (this->persist_.scram_latched || this->scram_closed_ ||
+  // Close when safe, for an active heater or a wanted aux relay (both are fed through SCRAM):
+  // not latched, booted a while, every active heater linked to at least one zone, all those
+  // zones reporting, outputs at 0, aux relays open, and the watcher (if fitted) allowing it.
+  if (this->persist_.scram_latched || this->scram_closed_ || this->any_aux_closed_() ||
       !elapsed(in.now, this->boot_ms_, this->t_.boot_close_delay))
     return;
-  bool any_active = false;
+  bool any_active = aux_wanted(in);
   for (int h = 0; h < this->nh_; h++) {
     if (this->out_[h].applied() > 0.0f)
       return;
@@ -549,16 +552,39 @@ std::string Controller::self_test_summary() const {
 // ---------------------------------------------------------------------------
 // Auxiliary relays: Off, On, or switched by jobs
 // ---------------------------------------------------------------------------
-void Controller::step_aux(const Inputs &in) {
-  for (int a = 0; a < this->naux_; a++) {
-    const AuxMode mode = a < static_cast<int>(in.aux_modes.size()) ? in.aux_modes[a] : AuxMode::JOBS;
-    const bool demand = a < static_cast<int>(in.aux_job_demand.size()) && in.aux_job_demand[a];
-    const bool want = mode == AuxMode::ON || (mode == AuxMode::JOBS && demand);
-    if (this->aux_state_[a] != static_cast<int8_t>(want)) {
-      this->aux_state_[a] = static_cast<int8_t>(want);
-      this->io_.set_aux(a, want);
-    }
+bool Controller::aux_wanted(const Inputs &in, int a) {
+  const AuxMode mode = a < static_cast<int>(in.aux_modes.size()) ? in.aux_modes[a] : AuxMode::JOBS;
+  const bool demand = a < static_cast<int>(in.aux_job_demand.size()) && in.aux_job_demand[a];
+  return mode == AuxMode::ON || (mode == AuxMode::JOBS && demand);
+}
+
+bool Controller::aux_wanted(const Inputs &in) {
+  const int n = static_cast<int>(in.aux_modes.size());
+  for (int a = 0; a < n; a++) {
+    if (aux_wanted(in, a))
+      return true;
   }
+  return false;
+}
+
+bool Controller::any_aux_closed_() const {
+  return std::any_of(this->aux_state_.begin(), this->aux_state_.end(), [](int8_t s) { return s == 1; });
+}
+
+void Controller::set_aux_(int a, bool on) {
+  if (this->aux_state_[a] != static_cast<int8_t>(on)) {
+    this->aux_state_[a] = static_cast<int8_t>(on);
+    this->io_.set_aux(a, on);
+  }
+}
+
+// The aux relays are fed through SCRAM (and the watcher), so they can switch any load, heat
+// included. Each one closes only once SCRAM has closed and settled, so SCRAM never makes onto an
+// aux load, and opens before SCRAM does: on a trip, for the proof test, and when it isn't wanted.
+void Controller::step_aux(const Inputs &in) {
+  const bool powered = this->heater_power_ok_(in.now);
+  for (int a = 0; a < this->naux_; a++)
+    this->set_aux_(a, powered && aux_wanted(in, a));
 }
 
 // ---------------------------------------------------------------------------
@@ -699,11 +725,13 @@ void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, con
 // Commands
 // ---------------------------------------------------------------------------
 void Controller::trip(const std::string &reason) {
-  // Outputs to zero first, then open the relay.
+  // Outputs and aux relays off first, then open the relay.
   for (int h = 0; h < this->nh_; h++) {
     this->out_[h].cut();
     this->io_.set_dimmer(h, 0.0f);
   }
+  for (int a = 0; a < this->naux_; a++)
+    this->set_aux_(a, false);
   this->set_relay_(false);
   const bool first = !this->persist_.scram_latched;
   this->scram_closed_ = false;
