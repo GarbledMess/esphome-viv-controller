@@ -6,6 +6,7 @@
 | Probe lost (or stuck) 5 min on a zone linked to an active heater | Depends on **Lost probe response** (below). Default: SCRAM trip |
 | Every heater linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one heater serves the zone) |
 | Independent watcher (if fitted) cuts power | SCRAM trip here too |
+| Controller box at or above "Box SCRAM at" (box sensor fitted) | SCRAM trip. Box fans run from "Box fans on at" and whenever the box sensor isn't reading ([hardware.md](hardware.md#controller-box-fans-and-sensor-optional)) |
 | A linked probe not reporting | That heater's output forced to 0 immediately |
 | Zone within 1 °C of max | Linked heaters throttle to 0 |
 | Auto heater at 80 %+ for 20 min, 1 °C under target and not warming | It's switched off for 5 min to check its lamp: "gives no heat" or "can't reach target" alarm |

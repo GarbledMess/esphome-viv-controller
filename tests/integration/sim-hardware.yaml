@@ -33,6 +33,11 @@ sensor:
     id: z3_humidity
     name: "Zone 3 humidity"
     update_interval: never
+  # Controller box sensor (packages/hardware/box-fans.yaml has an AHT20 here)
+  - platform: template
+    id: box_temperature
+    name: "Controller box temperature"
+    update_interval: never
 
 output:
   - platform: viv_sim
@@ -50,6 +55,12 @@ output:
   - platform: viv_sim
     id: dim4
     channel: 3
+  # Box fan (a GPIO on the real board); "Box fans running" shows its state
+  - platform: template
+    id: box_fan_1
+    type: binary
+    write_action:
+      - logger.log: "Box fan output written"
 
 switch:
   - platform: template
@@ -70,6 +81,10 @@ switch:
   - platform: template
     id: watcher_test
     optimistic: true
+  - platform: template
+    id: box_fans_always_on
+    name: "Box fans always on"
+    optimistic: true
 
 binary_sensor:
   - platform: template
@@ -89,3 +104,34 @@ viv_sim:
   scram_relay: scram_relay
   watcher_test: watcher_test
   watcher_ok: watcher_ok
+  box_temperature: box_temperature
+
+# The box fans and box SCRAM, as in packages/hardware/box-fans.yaml
+number:
+  - platform: template
+    id: box_fans_on_at
+    name: "Box fans on at"
+    min_value: 25
+    max_value: 60
+    step: 0.5
+    initial_value: 40
+    optimistic: true
+  - platform: template
+    id: box_scram_at
+    name: "Box SCRAM at"
+    min_value: 40
+    max_value: 70
+    step: 0.5
+    initial_value: 60
+    optimistic: true
+
+viv_box:
+  temperature: box_temperature
+  fans: [box_fan_1]
+  on_at: box_fans_on_at
+  always_on: box_fans_always_on
+  scram_at: box_scram_at
+  running:
+    name: "Box fans running"
+  state:
+    name: "Box fans"

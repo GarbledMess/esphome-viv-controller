@@ -180,6 +180,11 @@ class VivControl : public Component,
   }
 
   Controller &controller() { return *this->ctl_; }
+  /// SCRAM from another component (e.g. the controller box over-temperature in viv_box).
+  void trip(const std::string &reason) {
+    if (this->ctl_ != nullptr)
+      this->ctl_->trip(reason);
+  }
   void press(VivButton::Kind kind, int index);
 
   // --- ControllerIo ---

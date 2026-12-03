@@ -1,7 +1,8 @@
 #pragma once
 // Test-only: a simulated vivarium for the host build (tests/integration). Lamps heat zones,
 // probes report, the relays and the watcher behave like the real ones, and Home Assistant
-// (the test) can break things through the "fake" action.
+// (the test) can break things through the "fake" action. fake("box", <°C>, true) sets the
+// controller box temperature.
 
 #include <array>
 #include <string>
@@ -45,6 +46,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
     this->watcher_test_ = watcher_test;
     this->watcher_ok_ = watcher_ok;
   }
+  void set_box(sensor::Sensor *temp) { this->box_sensor_ = temp; }
   void setup() override;
   void loop() override;
   float get_setup_priority() const override { return setup_priority::DATA; }
@@ -65,6 +67,8 @@ class VivSim : public Component, public api::CustomAPIDevice {
   std::array<bool, 8> blown_{};
   std::array<bool, 8> shorted_{};
   bool watcher_trip_{false};
+  sensor::Sensor *box_sensor_{nullptr};
+  float box_temp_{25.0f};
   uint32_t last_step_{0};
   uint32_t last_report_{0};
 };

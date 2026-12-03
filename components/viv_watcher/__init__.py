@@ -25,6 +25,7 @@ CONF_TRIPPED = "tripped"
 CONF_RESET = "reset"
 CONF_PROBE_SILENT = "probe_silent"
 CONF_BUS_QUIET = "bus_quiet"
+CONF_BOX = "box"
 
 ns = cg.esphome_ns.namespace("viv_watcher")
 VivWatcher = ns.class_("VivWatcher", cg.Component, uart.UARTDevice)
@@ -46,11 +47,21 @@ ZONE_SCHEMA = cv.Schema(
     }
 )
 
+# The controller box's own sensor (packages/watcher-box-sensor.yaml), watched like a zone.
+BOX_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_TEMPERATURE): cv.use_id(sensor.Sensor),
+        cv.Required(CONF_CUT_OFF): cv.use_id(number.Number),
+        cv.Optional(CONF_WATCHED): cv.use_id(switch.Switch),
+    }
+)
+
 CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(VivWatcher),
             cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1)),
+            cv.Optional(CONF_BOX): BOX_SCHEMA,
             cv.Required(CONF_RELAY): cv.use_id(switch.Switch),
             cv.Required(CONF_OK_LINE): cv.use_id(switch.Switch),
             cv.Required(CONF_TEST_LINE): cv.use_id(binary_sensor.BinarySensor),
@@ -88,6 +99,15 @@ async def to_code(config):
                     ("cut_off", await cg.get_variable(z[CONF_CUT_OFF])),
                     ("watched", watched),
                 )
+            )
+        )
+    if CONF_BOX in config:
+        box = config[CONF_BOX]
+        cg.add(
+            var.set_box(
+                await cg.get_variable(box[CONF_TEMPERATURE]),
+                await cg.get_variable(box[CONF_CUT_OFF]),
+                await cg.get_variable(box[CONF_WATCHED]) if CONF_WATCHED in box else cg.nullptr,
             )
         )
     cg.add(

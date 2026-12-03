@@ -61,3 +61,26 @@ TEST_CASE("watcher: unwatched zones are ignored") {
   z[2].age_ms = 1000;
   CHECK(w.update(z, 500, false, nullptr).allow);
 }
+
+TEST_CASE("watcher: the controller box sensor is watched like a named zone") {
+  auto with_box = [](float t, uint32_t age) {
+    auto z = zones(30.0f);
+    WatchedZone box{true, age, t, 60.0f};
+    box.name = "Controller box";
+    z.push_back(box);
+    return z;
+  };
+  WatchLogic w;
+  CHECK(w.update(with_box(NAN, NEVER), 500, false, nullptr).status == "Waiting for controller box sensor");
+  CHECK(w.update(with_box(35.0f, 1000), 500, false, nullptr).allow);
+  std::string cut;
+  w.update(with_box(60.0f, 1000), 500, false, &cut);
+  CHECK(cut == "Controller box at 60.0 C (watcher cut-off 60.0 C)");
+  WatchLogic s;
+  s.update(with_box(35.0f, T.probe_silent + 1), 500, false, &cut);
+  CHECK(cut == "Controller box sensor silent for 10 minutes");
+  WatchLogic off;  // not watched: ignored even when hot
+  auto z = with_box(80.0f, 1000);
+  z.back().watched = false;
+  CHECK(off.update(z, 500, false, nullptr).allow);
+}

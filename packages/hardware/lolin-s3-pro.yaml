@@ -4,6 +4,7 @@
 #   - DFRobot DFR0251 relays (active-high): 1 SCRAM, 4 auxiliary
 #   - a DS3231 clock (ESPHome's ds1307 platform, register-compatible)
 #   - the optional piezo buzzer and the optional watcher's two lines
+#   - optionally, box fans and a box sensor: packages/hardware/box-fans.yaml
 # Pins and probe addresses are substitutions: override any of them in your device config.
 
 substitutions:
@@ -16,7 +17,7 @@ substitutions:
   # Everything that switches mains (dimmer and relays) is on the 3V3…VIN header; the
   # low-voltage parts are on the GND…GND header. Relays are active high, so they sit on pins
   # whose only power-up glitch is low (ESP32-S3 datasheet, table "Power-Up Glitches on Pins").
-  # GPIO18 glitches high at power-up, so it drives nothing.
+  # GPIO18 glitches high at power-up, so it drives no relay (only, optionally, box fan 3).
   pin_scram: GPIO16          # pin printed "16"  SCRAM relay, on the live feed to the dimmer (self-tested)
   pin_aux1: GPIO17           # pin printed "17"
   pin_aux2: GPIO8            # pin printed "8"
@@ -24,7 +25,7 @@ substitutions:
   pin_aux4: GPIO10           # pin printed "SCL 10" (just a label)
   pin_rs485_tx: GPIO40       # pin printed "40"  -> RS485 board RXD
   pin_rs485_rx: GPIO41       # pin printed "41"  <- RS485 board TXD (no power-up glitch)
-  pin_rs485_de: GPIO18       # pin printed "18"  only for an RS485 board with DE/RE (unused)
+  pin_rs485_de: GPIO18       # pin printed "18"  only for an RS485 board with DE/RE (unused; box fan 3 in box-fans.yaml)
   pin_i2c_sda: GPIO1         # pin printed "1"   DS3231 D
   pin_i2c_scl: GPIO2         # pin printed "2"   DS3231 C
   # Optional independent watcher: only used with "Independent watcher fitted" on

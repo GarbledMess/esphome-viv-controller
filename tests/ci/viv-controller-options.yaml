@@ -1,0 +1,18 @@
+# CI only: the controller with every optional package, so they're validated and compiled too.
+substitutions:
+  name: viv-controller-options
+  friendly_name: Viv Controller CI
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+external_components:
+  - source:
+      type: local
+      path: ../../components
+
+packages:
+  controller: !include ../../packages/viv-controller.yaml
+  box_fans: !include ../../packages/hardware/box-fans.yaml
+  network: !include {file: ../../packages/standalone/network.yaml, vars: {api_key: !secret api_encryption_key}}

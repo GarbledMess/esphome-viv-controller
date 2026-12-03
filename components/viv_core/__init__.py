@@ -7,6 +7,7 @@ a PC under the unit tests (tests/unit) exactly as it does on the device.
   jobs                                   -> esphome::viv_core::jobs     (used by viv_schedule)
   rlog                                   -> esphome::viv_core::rlog     (used by viv_schedule)
   watch_logic, modbus_sniff              -> esphome::viv_core::watch    (used by viv_watcher)
+  box_cooling                            -> esphome::viv_core::box      (used by viv_box)
 
 Not configured from YAML: the other components load it. It also holds the code-generation helpers
 they share: entity(), ref(), ref_id() and web_section(), which lays out the device's own web page.
@@ -20,7 +21,16 @@ CODEOWNERS = ["@GarbledMess"]
 
 # Sections of the device's web page (web_server version 3), in page order. "Zone" and "Heater"
 # get one section per zone or heater, numbered.
-SECTION_ORDER = ["Status", "Zone", "Heater", "Aux relays", "Jobs", "Settings", "Self-tests and logging"]
+SECTION_ORDER = [
+    "Status",
+    "Zone",
+    "Heater",
+    "Aux relays",
+    "Jobs",
+    "Controller box",
+    "Settings",
+    "Self-tests and logging",
+]
 
 
 async def web_section(entity, section, number=None):

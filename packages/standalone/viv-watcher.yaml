@@ -17,4 +17,6 @@ external_components:
 
 packages:
   watcher: !include ../viv-watcher.yaml
+  # Optional controller box sensor (docs/hardware.md):
+  # box_sensor: !include ../watcher-box-sensor.yaml
   network: !include {file: network.yaml, vars: {api_key: !secret watcher_api_encryption_key}}
