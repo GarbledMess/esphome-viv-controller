@@ -228,4 +228,4 @@ legend { font-size: 12px; font-weight: 600; color: var(--mute); padding: 0 4px; 
 label.raw { margin-top: 10px; }
 #jraw { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; }
 .days { display: flex; gap: 10px; flex-wrap: wrap; }
-.days label { display: flex; gap: 4px; align-items: center; color: var(--ink); font-size: 13px; }
+.jg .days label { display: flex; flex-direction: row; gap: 4px; align-items: center; color: var(--ink); font-size: 13px; }
