@@ -469,3 +469,45 @@ TEST_CASE("self-test schedule: bad text raises an alarm and keeps the last good 
   v.run(2);
   CHECK(v.ctl->alarms().find("Self-test schedule") == std::string::npos);
 }
+
+TEST_CASE("tests settings: the lamp check can be turned off, which drops its findings") {
+  Vivarium v(quick());
+  v.blown[0] = true;
+  REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(0) == LampFault::NO_HEAT; }, 600));
+  v.in.tests.lamp_check = false;
+  v.run(2);
+  CHECK(v.ctl->lamp_fault(0) == LampFault::NONE);
+  v.run(600);
+  CHECK(v.ctl->lamp_fault(0) == LampFault::NONE);  // and stays off
+}
+
+TEST_CASE("tests settings: a welded SCRAM relay set to stop holds heaters at 0 and opens the aux relays") {
+  Vivarium v;
+  v.in.aux_modes = {AuxMode::ON, AuxMode::OFF, AuxMode::OFF, AuxMode::OFF};
+  v.in.tests.weld = WeldPolicy::STOP;
+  v.run(300);
+  REQUIRE(v.aux[0]);
+  v.relay_welded = true;
+  v.ctl->request_self_test();
+  REQUIRE(v.run_until([&] { return v.ctl->relay_fault() == RelayFault::STUCK_CLOSED; }, 60));
+  v.run(5);
+  for (int h = 0; h < 4; h++)
+    CHECK(v.ctl->applied(h) == 0.0f);
+  CHECK_FALSE(v.aux[0]);
+  CHECK(v.ctl->alarms().find("heating and aux stopped until it's replaced") != std::string::npos);
+}
+
+TEST_CASE("tests settings: times and limits apply, clamped to their ranges, NAN keeps the default") {
+  Vivarium v;
+  v.in.tests.lamp_watch_min = 30;
+  v.in.tests.runaway_rise = 9;       // above the 5 °C ceiling
+  v.in.tests.probe_lost_min = 0.1f;  // below the 1 min floor
+  v.run(2);
+  CHECK(v.ctl->timing().lamp_watch == 30 * MINUTE_MS);
+  CHECK(v.ctl->timing().runaway_rise == 5.0f);
+  CHECK(v.ctl->timing().probe_lost_trip == MINUTE_MS);
+  CHECK(v.ctl->timing().lamp_off == Timing().lamp_off);
+  v.in.tests.lamp_watch_min = NAN;
+  v.run(2);
+  CHECK(v.ctl->timing().lamp_watch == Timing().lamp_watch);
+}

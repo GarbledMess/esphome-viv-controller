@@ -17,7 +17,7 @@ import time
 import urllib.parse
 
 WEB = Path(__file__).resolve().parents[2] / "components" / "viv_schedule" / "web"
-CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
 
 NOW = int(time.time())
 TODAY = NOW // 86400
@@ -89,11 +89,73 @@ def initial_jobs() -> list[dict]:
     ] + [{"def": "", "en": False, "on": False, "status": "Unused"} for _ in range(4)]
 
 
+def num(value: float, lo: float, hi: float, step: float, uom: str) -> dict:
+    return {"value": value, "min_value": lo, "max_value": hi, "step": step, "uom": uom}
+
+
+def initial_entities() -> dict[tuple[str, str], dict]:
+    """The device's own entities the page reads through ESPHome's web server (/<domain>/<name>)."""
+    return {
+        ("binary_sensor", "SCRAM tripped"): {"value": False},
+        ("text_sensor", "SCRAM reason"): {"value": "Normal"},
+        ("text_sensor", "Alarms"): {"value": ""},
+        ("text_sensor", "Self-test"): {"value": "All OK"},
+        ("binary_sensor", "SCRAM relay fault"): {"value": False},
+        ("binary_sensor", "Clock battery fault"): {"value": False},
+        ("select", "Welded SCRAM relay"): {
+            "value": "Keep heating, raise an alarm",
+            "option": ["Keep heating, raise an alarm", "Stop heating and aux, raise an alarm"],
+        },
+        ("switch", "Lamp check"): {"value": True},
+        ("number", "Lamp check: full power for"): num(20, 5, 120, 1, "min"),
+        ("number", "Lamp check: under target by"): num(1, 0.5, 3, 0.5, "°C"),
+        ("number", "Lamp check: off for"): num(5, 2, 15, 1, "min"),
+        ("number", "Lamp check: at most every"): num(2, 1, 24, 1, "h"),
+        ("number", "Stuck-on check: heaters off for"): num(5, 2, 30, 1, "min"),
+        ("number", "Stuck-on check: rise of"): num(2, 1, 5, 0.5, "°C"),
+        ("number", "Stuck probe check: unchanged for"): num(60, 15, 240, 5, "min"),
+        ("number", "Lost probe: respond after"): num(5, 1, 30, 1, "min"),
+        ("select", "Lost probe response"): {
+            "value": "SCRAM (all heaters off)",
+            "option": [
+                "SCRAM (all heaters off)",
+                "Stepped (its heaters off, SCRAM if unconfirmed)",
+                "Only its own heaters off",
+            ],
+        },
+        ("switch", "Independent watcher fitted"): {"value": False},
+        ("button", "Run self-test"): {},
+        ("button", "SCRAM reset"): {},
+    }
+
+
+def set_entity(device: Device, domain: str, name: str, action: str, q: dict) -> int:
+    """POST /<domain>/<name>/<action>, as ESPHome's web server takes them; returns the status."""
+    e = device.entities.get((domain, name))
+    if e is None:
+        return 404
+    if domain == "number" and action == "set":
+        v = float(q.get("value", "nan"))
+        if not e["min_value"] <= v <= e["max_value"]:
+            return 400
+        e["value"] = v
+    elif domain == "select" and action == "set":
+        if q.get("option") not in e["option"]:
+            return 400
+        e["value"] = q["option"]
+    elif domain == "switch" and action in ("turn_on", "turn_off"):
+        e["value"] = action == "turn_on"
+    elif not (domain == "button" and action == "press"):
+        return 404
+    return 200
+
+
 class Device:
     """What the mock device holds; tests read `posts` to see what the page sent."""
 
     def __init__(self) -> None:
         self.jobs = initial_jobs()
+        self.entities = initial_entities()
         self.posts: list[tuple[str, dict]] = []
         self.state = {
             "valid": True,
@@ -227,8 +289,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/logsummary": lambda: log_summary(q),
         }.get(url.path)
         if route is None:
-            return self.send({"error": "not found"}, code=404)
+            return self.get_entity(url.path)
         return self.send(route())
+
+    def get_entity(self, path: str):
+        parts = [urllib.parse.unquote(p) for p in path.split("/")[1:]]
+        e = self.device.entities.get(tuple(parts)) if len(parts) == 2 else None
+        if e is None:
+            return self.send({"error": "not found"}, code=404)
+        return self.send(e)
 
     def serve_file(self, path: str):
         name = "index.html" if path == "/schedule" else path.removeprefix("/schedule/")
@@ -250,6 +319,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send({"ok": True})
         if url.path == "/api/selftest":
             return self.send(*post_self_test(self.device, q))
+        parts = [urllib.parse.unquote(p) for p in url.path.split("/")[1:]]
+        if len(parts) == 3:
+            query = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
+            self.device.posts.append((url.path, query))
+            code = set_entity(self.device, *parts, query)
+            return self.send(b"", "text/plain", code)
         return self.send({"error": "not found"}, code=404)
 
 

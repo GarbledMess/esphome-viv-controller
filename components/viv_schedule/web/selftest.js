@@ -89,6 +89,7 @@ async function save() {
   $('#tmsg').textContent = 'Saving…';
   const { ok, data } = await postForm('/api/selftest', { s: cron });
   $('#tmsg').textContent = ok ? 'Saved' : `Not saved: ${data.error || 'refused'}`;
+  $('#tmsg').className = ok ? 'msg ok' : 'msg err';
   if (ok) {
     dirty = false;
     shown = cron;
@@ -107,11 +108,12 @@ export function renderSelfTest() {
 export function initSelfTest() {
   fill(
     $('#tdays'),
-    DAYS.map(([d, name]) => h('label', {}, h('input', { type: 'checkbox', id: `tday${d}` }), name)),
+    DAYS.map(([d, name]) => h('label', {}, h('input', { type: 'checkbox', id: `tday${d}` }), h('span', {}, name))),
   );
   const changed = () => {
     dirty = true;
     $('#tmsg').textContent = '';
+    $('#tmsg').className = 'msg';
     const f = readForm();
     const before = $('#tmode').dataset.mode || f.mode;
     if (f.mode === 'custom' && before !== 'custom') {

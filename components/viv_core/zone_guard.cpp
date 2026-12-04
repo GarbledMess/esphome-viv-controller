@@ -87,7 +87,7 @@ void ZoneGuard::check_runaway_(const ZoneState &s, uint32_t now, const Timing &t
     this->off_temp_ = s.temp;
     return;
   }
-  const bool rose = s.temp - this->off_temp_ > RUNAWAY_RISE && !std::isnan(s.target) && s.temp > s.target;
+  const bool rose = s.temp - this->off_temp_ > t.runaway_rise && !std::isnan(s.target) && s.temp > s.target;
   if (!elapsed(now, this->off_since_, t.runaway) || !rose)
     return;
   const int n = this->zone_ + 1;

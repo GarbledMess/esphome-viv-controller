@@ -1,8 +1,9 @@
-// Zone tabs, figures, the schedule editor and the day / 24-hour charts.
+// Zone tiles (which also pick the zone shown), lamp outputs, the schedule editor and the day /
+// 24-hour charts.
 
 import { postForm } from './api.js';
 import { bounds, clearChart, drawChart, hourTicks } from './chart.js';
-import { $, cssVar, fill, h, hm, kpi, legendItem } from './dom.js';
+import { $, cssVar, fill, h, hm, legendItem } from './dom.js';
 import { clampTarget, scheduleAt, scheduleText, sortedPoints } from './schedule-math.js';
 import { app, seriesClass, seriesVar } from './state.js';
 
@@ -24,34 +25,60 @@ function confirmDiscard() {
   return !app.dirty || window.confirm('Discard unsaved changes?');
 }
 
-export function renderTabs() {
-  fill(
-    $('#tabs'),
-    app.state.zones.map((z, i) =>
-      h('button', {
-        class: i === app.zone ? 'on' : '',
-        onclick: () => {
-          if (!confirmDiscard()) return;
-          app.zone = i;
-          app.edit = null;
-          app.dirty = false;
-          app.dayView = false;
-          hooks.render();
-        },
-      }, z.name)),
-  );
+/** Where `v` sits between `lo` and `hi`, as a percentage (clamped). */
+const pct = (v, lo, hi) => (hi > lo ? Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100)) : 0);
+const isNum = (v) => typeof v === 'number' && !Number.isNaN(v);
+
+function zoneTile(z, i) {
+  const fill = h('span', { class: 'fill' });
+  const mark = h('span', { class: 'mark', title: 'Target' });
+  // Only the data goes in: the positions are worked out in style.css from these.
+  if (isNum(z.temp)) fill.style.setProperty('--at', `${pct(z.temp, z.min, z.max)}%`);
+  if (isNum(z.target)) mark.style.setProperty('--at', `${pct(z.target, z.min, z.max)}%`);
+  else mark.hidden = true;
+  const temp = isNum(z.temp) ? [z.temp.toFixed(1), h('small', {}, ' °C')] : h('span', { class: 'bad' }, 'No reading');
+  const extra = isNum(z.humidity) ? ` · ${z.humidity.toFixed(0)} % RH` : '';
+  return h('button', {
+    class: 'zone-tile',
+    'aria-pressed': i === app.zone ? 'true' : 'false',
+    onclick: () => {
+      if (i === app.zone || !confirmDiscard()) return;
+      app.zone = i;
+      app.edit = null;
+      app.dirty = false;
+      app.dayView = false;
+      hooks.render();
+    },
+  },
+  h('span', { class: 'name' }, z.name),
+  h('span', { class: 'temp' }, temp),
+  h('span', { class: 'sub' }, `Target ${fmtTemp(z.target)}${extra}`),
+  h('span', { class: 'range', 'aria-hidden': 'true' }, fill, mark),
+  h('span', { class: 'range-ends', 'aria-hidden': 'true' }, h('span', {}, fmtTemp(z.min)), h('span', {}, fmtTemp(z.max))));
 }
+
+export function renderTabs() {
+  fill($('#tabs'), app.state.zones.map(zoneTile));
+  $('#dayhead').textContent = `${app.state.zones[app.zone].name} today`;
+}
+
+function lampRow(ht, i) {
+  const out = isNum(ht.output) ? ht.output : null;
+  const bar = h('span', { class: 'bar-fill' });
+  bar.classList.add(`bg-${seriesClass(i)}`);
+  bar.style.setProperty('--at', `${out ?? 0}%`);
+  return h('div', { class: 'lamp-row' },
+    h('span', {}, ht.name),
+    h('span', { class: 'pct' }, out === null ? '–' : `${out.toFixed(0)} %`),
+    h('span', { class: 'bar-track', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': out ?? 0, 'aria-label': `${ht.name} output` }, bar));
+}
+
+const figure = (value, label) => h('div', { class: 'figure' }, h('b', {}, value), h('span', {}, label));
 
 export function renderKpis() {
   const z = app.state.zones[app.zone];
-  fill(
-    $('#kpis'),
-    kpi(fmtTemp(z.temp), 'Temperature'),
-    kpi(fmtTemp(z.target), 'Current target'),
-    kpi(fmtTemp(z.min), 'Min'),
-    kpi(fmtTemp(z.max), 'Max'),
-    app.state.heaters.map((ht) => kpi(ht.output === null ? '–' : `${ht.output.toFixed(0)} %`, ht.name)),
-  );
+  fill($('#kpis'), app.state.heaters.map(lampRow));
+  fill($('#figures'), figure(fmtTemp(z.min), 'Zone min'), figure(fmtTemp(z.max), 'Zone max'));
 }
 
 function changed() {
@@ -92,7 +119,9 @@ function pointRow(p, i) {
       renderRows();
     },
   }, '✕');
-  return h('tr', {}, [time, temp, style, ramp, remove].map((c) => h('td', {}, c)));
+  const labels = ['From', 'Move to (°C)', 'Ramp style', 'Ramp (min)', ''];
+  return h('tr', {}, [time, temp, style, ramp, remove].map((c, k) =>
+    h('td', labels[k] ? { dataset: { label: labels[k] } } : { class: 'actions' }, c)));
 }
 
 export function renderRows() {
@@ -135,8 +164,8 @@ export function drawDay() {
     hlines: [{ y: z.min, c: cssVar('--cool') }, { y: z.max, c: cssVar('--cool') }],
     series: [
       { pts: recorded, c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
-      { pts: today, c: cssVar('--warn'), w: 2 },
-      { pts: plan, c: cssVar('--acc'), w: 2.5 },
+      { pts: plan, c: cssVar('--ink'), w: 2 },
+      { pts: today, c: cssVar('--heat'), w: 2.5 },
     ],
     vline: app.state.valid ? app.state.now : null,
   });
@@ -160,7 +189,7 @@ export function drawLast24h() {
     xmin: x0, xmax: x1, ymin: lo, ymax: hi, unit: '°', xticks: ticks,
     series: [
       { pts: target, c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
-      { pts: temp, c: cssVar('--warn'), w: 2 },
+      { pts: temp, c: cssVar('--heat'), w: 2 },
     ],
   });
   const firstOutput = app.state.zones.length * 2;

@@ -13,8 +13,6 @@ namespace esphome::viv_core {
 /// Absolute ceiling for the over-temperature trip, inside the XY-MD0x probes' rated range
 /// (-40..+60 C), whatever the max and margin settings add up to.
 static constexpr float TRIP_CEILING = 58.0f;
-/// A runaway needs the zone to rise this much with its heaters off, and to be above target.
-static constexpr float RUNAWAY_RISE = 2.0f;
 /// A stuck probe: its heaters' combined output swung by more than this while it didn't change.
 static constexpr float STUCK_POWER_SWING = 0.3f;
 

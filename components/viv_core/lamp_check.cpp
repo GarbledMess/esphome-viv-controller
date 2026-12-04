@@ -33,7 +33,7 @@ void LampCheck::update(const Input &in, uint32_t now, const Timing &t, const Log
 
   switch (this->phase_) {
     case Phase::WATCHING:
-      if (in.applied >= LAMP_CHECK_POWER && in.temp < in.target - LAMP_CHECK_SHORTFALL && reached(now, this->next_)) {
+      if (in.applied >= LAMP_CHECK_POWER && in.temp < in.target - t.lamp_shortfall && reached(now, this->next_)) {
         this->phase_ = Phase::FULL_NOT_WARMING;
         this->since_ = now;
         this->temp_ = in.temp;
@@ -52,7 +52,7 @@ void LampCheck::update(const Input &in, uint32_t now, const Timing &t, const Log
 /// At full power: back to watching if it's no longer needed, restart if warming, or switch the
 /// lamp off for a check if it hasn't warmed for the whole watch time.
 void LampCheck::watch_full_(const Input &in, uint32_t now, const Timing &t, const Log &log) {
-  if (in.applied < LAMP_CHECK_RELEASE || in.temp >= in.target - LAMP_CHECK_SHORTFALL) {
+  if (in.applied < LAMP_CHECK_RELEASE || in.temp >= in.target - t.lamp_shortfall) {
     this->phase_ = Phase::WATCHING;
   } else if (in.temp > this->temp_ + LAMP_WARMING) {
     // Warming: fine, keep watching from here.

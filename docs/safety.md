@@ -40,7 +40,7 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 
 | Check | When | On failure |
 |---|---|---|
-| SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no heater is active and no aux relay is on, after every trip, and a proof test on the **Self-test schedule** (12:00 daily by default) | "SCRAM relay fault" alarm. Heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced |
+| SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no heater is active and no aux relay is on, after every trip, and a proof test on the **Self-test schedule** (12:00 daily by default) | "SCRAM relay fault" alarm. By default heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced; the **Welded SCRAM relay** setting can stop heating and aux instead |
 | Watcher relay stuck closed or bypassed (if fitted): the watcher has opened, but mains still reaches the dimmer | Daily proof test, and whenever the watcher is open | "SCRAM relay fault" alarm, "Watcher relay stuck closed" |
 | No mains at the dimmer with the relay on: relay not closing, blown fuse, loose wire | Continuously while the relay is on | "SCRAM relay fault" alarm |
 | Stuck probe: reading unchanged by even 0.1 °C for an hour while its lamps' output swung by 30 points or more | Continuously | Treated as a failed probe: its heaters go to 0 (then SCRAM after 5 min if they stay active) |
@@ -62,3 +62,24 @@ day-of-month, month, day-of-week (0 or 7 is Sunday); `30 3 * * 0` is 03:30 on Su
 most once an hour. Text the controller can't read is refused on the page; set from Home Assistant,
 it raises an alarm saying why, and the last good schedule stays in use. **Run self-test** still runs
 it at once. Each test takes the lamps and aux outputs off for 10–25 s, so pick a quiet time.
+
+## The Tests settings
+
+On the **Tests** view of `/schedule` (and as config entities in Home Assistant, from
+`packages/controller/tests.yaml`). The ranges are limited on purpose: nothing here can turn off a
+check that trips SCRAM.
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| Welded SCRAM relay | Keep heating, raise an alarm | or: Stop heating and aux, raise an alarm | What a welded SCRAM relay does. "Stop" holds every heater at 0 and opens every aux relay until the relay is replaced |
+| Lamp check | on | on / off | Off stops the lamp check and clears what it found (a stuck-on channel from the stuck-on check stays) |
+| Lamp check: full power for | 20 min | 5–120 | How long a lamp at full power may go without warming its zone before it's checked |
+| Lamp check: under target by | 1 °C | 0.5–3 | Only checked while the zone is at least this far under target |
+| Lamp check: off for | 5 min | 2–15 | How long the lamp is switched off for the check |
+| Lamp check: at most every | 2 h | 1–24 | At most one off-check per heater this often |
+| Stuck-on check: heaters off for | 5 min | 2–30 | Every heater on a zone at 0 this long … |
+| Stuck-on check: rise of | 2 °C | 1–5 | … while the zone rises this much above where it was: SCRAM |
+| Stuck probe check: unchanged for | 60 min | 15–240 | A probe that doesn't change this long while its lamps' output swings is treated as failed |
+| Lost probe: respond after | 5 min | 1–30 | How long a used probe can be lost before the **Lost probe response** applies |
+
+The relay self-test's own setting, **Self-test schedule**, is above.

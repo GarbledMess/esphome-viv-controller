@@ -43,7 +43,7 @@ const char *relay_fault_text(RelayFault f) {
 }  // namespace
 
 Controller::Controller(int zones, int heaters, int aux, ControllerIo &io, const Timing &timing)
-    : nz_(zones), nh_(heaters), naux_(aux), io_(io), t_(timing) {
+    : nz_(zones), nh_(heaters), naux_(aux), io_(io), base_(timing), t_(timing) {
   this->last_ok_.assign(this->nz_, 0);
   this->stuck_.assign(this->nz_, StuckProbe());
   for (int z = 0; z < this->nz_; z++)
@@ -156,7 +156,33 @@ std::vector<HeaterMode> Controller::modes_(const Inputs &in) const {
 }
 
 bool Controller::heater_power_ok_(uint32_t now) const {
+  if (this->weld_ == WeldPolicy::STOP && this->relay_.fault() == RelayFault::STUCK_CLOSED)
+    return false;  // "Welded SCRAM relay: stop heating": nothing on until it's replaced
   return this->scram_closed_ && !this->proof_.running() && elapsed(now, this->scram_close_ms_, this->t_.relay_settle);
+}
+
+namespace {
+/// `minutes` (or hours, with `unit`) as milliseconds, clamped to lo..hi; `fallback` if NAN.
+uint32_t setting_ms(float value, float lo, float hi, uint32_t unit, uint32_t fallback) {
+  if (std::isnan(value))
+    return fallback;
+  return static_cast<uint32_t>(std::clamp(value, lo, hi) * static_cast<float>(unit));
+}
+float setting(float value, float lo, float hi, float fallback) {
+  return std::isnan(value) ? fallback : std::clamp(value, lo, hi);
+}
+}  // namespace
+
+void Controller::apply_test_settings_(const TestSettings &s) {
+  this->weld_ = s.weld;
+  this->t_.lamp_watch = setting_ms(s.lamp_watch_min, 5, 120, MINUTE_MS, this->base_.lamp_watch);
+  this->t_.lamp_off = setting_ms(s.lamp_off_min, 2, 15, MINUTE_MS, this->base_.lamp_off);
+  this->t_.lamp_retry = setting_ms(s.lamp_retry_h, 1, 24, HOUR_MS, this->base_.lamp_retry);
+  this->t_.lamp_shortfall = setting(s.lamp_shortfall, 0.5f, 3.0f, this->base_.lamp_shortfall);
+  this->t_.runaway = setting_ms(s.runaway_min, 2, 30, MINUTE_MS, this->base_.runaway);
+  this->t_.runaway_rise = setting(s.runaway_rise, 1.0f, 5.0f, this->base_.runaway_rise);
+  this->t_.probe_stuck = setting_ms(s.probe_stuck_min, 15, 240, MINUTE_MS, this->base_.probe_stuck);
+  this->t_.probe_lost_trip = setting_ms(s.probe_lost_min, 1, 30, MINUTE_MS, this->base_.probe_lost_trip);
 }
 
 void Controller::set_relay_(bool on) {
@@ -270,6 +296,7 @@ void Controller::step_supervisor(const Inputs &in) {
     any_active |= in.heaters[h].mode != HeaterMode::OFF;
   }
 
+  this->apply_test_settings_(in.tests);
   this->guard_zones_(in);
   this->check_lamps_(in);
   this->close_scram_if_safe_(in);
@@ -351,6 +378,11 @@ void Controller::guard_zones_(const Inputs &in) {
 
 /// Lamp and dimmer checks, from the heat.
 void Controller::check_lamps_(const Inputs &in) {
+  if (!in.tests.lamp_check) {
+    for (auto &lamp : this->lamp_)
+      lamp.disable();
+    return;
+  }
   const bool heat_settled =
       this->scram_closed_ && !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.lamp_settle);
   for (int h = 0; h < this->nh_; h++) {
@@ -500,8 +532,10 @@ void Controller::update_alarms_(const Inputs &in) {
       items.push_back(format("Heater %d %s", h + 1, lamp));
   }
   const char *relay = relay_fault_text(this->relay_.fault());
-  if (relay != nullptr)
-    items.emplace_back(relay);
+  if (relay != nullptr) {
+    const bool stopped = this->weld_ == WeldPolicy::STOP && this->relay_.fault() == RelayFault::STUCK_CLOSED;
+    items.push_back(std::string(relay) + (stopped ? ": heating and aux stopped until it's replaced" : ""));
+  }
   if (in.watcher_fitted && !in.watcher_ok && !this->watcher_test_)
     items.emplace_back("Watcher not allowing heating");
   if (!in.job_faults.empty())

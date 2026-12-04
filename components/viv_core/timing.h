@@ -1,6 +1,7 @@
 #pragma once
-// Every delay the controller uses, in milliseconds. The defaults are the real values; the
-// YAML "timing:" block can shorten them for tests (see tests/integration).
+// Every delay the controller uses, in milliseconds, and the two temperature limits its checks
+// use. The defaults are the real values; the YAML "timing:" block can shorten them for tests (see
+// tests/integration), and the Tests settings (TestSettings in controller.h) change some at run time.
 
 #include <cstdint>
 
@@ -24,21 +25,23 @@ struct Timing {
   uint32_t relay_boot_judge = 6 * SECOND_MS;   ///< and this long after boot
   uint32_t watcher_grace = 3 * SECOND_MS;      ///< after closing, before a watcher trip counts
 
-  // Daily proof test of the relays
+  // Proof test of the relays (run on the Self-test schedule)
   uint32_t proof_outputs_off = 1500;
   uint32_t proof_relay_open = 5 * SECOND_MS;
   uint32_t proof_relay_closed = 5 * SECOND_MS;
   uint32_t proof_watcher_open = 5 * SECOND_MS;
   uint32_t proof_watcher_back = 15 * SECOND_MS;
 
-  // Runaway (a channel stuck on)
+  // Runaway (a channel stuck on): every heater on a zone at 0 this long while it rose this far
   uint32_t runaway = 5 * MINUTE_MS;
+  float runaway_rise = 2.0f;  ///< °C
 
   // Lamp check
   uint32_t lamp_settle = MINUTE_MS;      ///< heater power on this long before checks start
   uint32_t lamp_watch = 20 * MINUTE_MS;  ///< full power without warming this long: check it
   uint32_t lamp_off = 5 * MINUTE_MS;     ///< switched off this long to see the zone cool
   uint32_t lamp_retry = 2 * HOUR_MS;     ///< at most one off-check per heater this often
+  float lamp_shortfall = 1.0f;           ///< °C under target before a lamp at full power is watched
 
   // Self-tuning
   uint32_t tune_hold = 20 * MINUTE_MS;  ///< target held this long before an automatic tune

@@ -199,7 +199,9 @@ async def to_code(config):
 
 
 WEB_DIR = Path(__file__).parent / "web"
-CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+# Served from web/. The font is Atkinson Hyperlegible Next (SIL Open Font License, the licence
+# text is web/OFL-atkinson-hyperlegible-next.txt).
+CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
 
 
 def _add_web_assets(var):

@@ -63,6 +63,21 @@ struct HeaterInput {
   float ki{NAN};
 };
 
+/// The Tests settings. A NAN number keeps the built-in (or YAML timing:) value; values outside
+/// the ranges below are clamped to them.
+struct TestSettings {
+  bool lamp_check{true};
+  WeldPolicy weld{WeldPolicy::KEEP_HEATING};
+  float lamp_watch_min{NAN};   ///< 5–120
+  float lamp_off_min{NAN};     ///< 2–15
+  float lamp_retry_h{NAN};     ///< 1–24
+  float lamp_shortfall{NAN};   ///< 0.5–3 °C
+  float runaway_min{NAN};      ///< 2–30
+  float runaway_rise{NAN};     ///< 1–5 °C
+  float probe_stuck_min{NAN};  ///< 15–240
+  float probe_lost_min{NAN};   ///< 1–30
+};
+
 struct Inputs {
   uint32_t now{0};
   std::vector<ZoneInput> zones;
@@ -79,6 +94,7 @@ struct Inputs {
   int hour{-1};
   int day_of_year{-1};
   CalendarTime when;  ///< local time, for the self-test schedule
+  TestSettings tests;
   /// Scheduled target of zone z at a (fractional) minute of the day.
   std::function<float(int, float)> scheduled_at;
   // Hardware feedback
@@ -190,7 +206,10 @@ class Controller {
   const int nh_;
   const int naux_;
   ControllerIo &io_;
-  const Timing t_;
+  const Timing base_;  ///< built-in or YAML timing:
+  Timing t_;           ///< base_ with the Tests settings applied (each supervisor step)
+  WeldPolicy weld_{WeldPolicy::KEEP_HEATING};
+  void apply_test_settings_(const TestSettings &s);
   Persistent persist_;
 
   uint32_t boot_ms_{0};

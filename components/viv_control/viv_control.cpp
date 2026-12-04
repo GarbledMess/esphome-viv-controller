@@ -192,11 +192,27 @@ void VivControl::read_inputs_(uint32_t now) {
                         : DEFAULT_SCRAM_MARGIN;
   in.lost_probe = selected(this->lost_probe_, LostProbeAction::SCRAM);
   in.auto_tune = this->auto_tune_ == nullptr || this->auto_tune_->state;
+  this->read_tests_(in.tests);
   this->read_time_(in);
   in.watcher_fitted = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
   in.watcher_ok = this->watcher_ok_ != nullptr && this->watcher_ok_->state;
   in.mains_hz = this->mains_source_ ? this->mains_source_() : this->zc_.hz();
   in.buzzer = this->buzzer_mode_now_();
+}
+
+/// The Tests settings; a missing entity keeps the built-in value.
+void VivControl::read_tests_(TestSettings &t) const {
+  const TestEntities &e = this->tests_;
+  t.lamp_check = e.lamp_check == nullptr || e.lamp_check->state;
+  t.weld = selected(e.weld, WeldPolicy::KEEP_HEATING);
+  t.lamp_watch_min = state_or_nan(e.lamp_watch);
+  t.lamp_off_min = state_or_nan(e.lamp_off);
+  t.lamp_retry_h = state_or_nan(e.lamp_retry);
+  t.lamp_shortfall = state_or_nan(e.lamp_shortfall);
+  t.runaway_min = state_or_nan(e.runaway_time);
+  t.runaway_rise = state_or_nan(e.runaway_rise);
+  t.probe_stuck_min = state_or_nan(e.probe_stuck);
+  t.probe_lost_min = state_or_nan(e.probe_lost);
 }
 
 /// The clock and schedule inputs: time, day, the schedule lookup and the jobs' faults.

@@ -87,7 +87,7 @@ function frame(canvas, o) {
 
 function drawAxes(f, o) {
   const { g, X, Y, left, top, w, h, W, H, lo, hi } = f;
-  g.font = '11px system-ui';
+  g.font = '12px "Atkinson Hyperlegible Next", system-ui, sans-serif';
   g.fillStyle = cssVar('--mute');
   g.strokeStyle = cssVar('--line');
   g.lineWidth = 1;
@@ -96,10 +96,15 @@ function drawAxes(f, o) {
     f.line(left, Y(y), left + w, Y(y));
     g.fillText(`${Math.round(y * 10) / 10}${o.unit || ''}`, 4, Y(y) + 4);
   }
+  // Tick labels that would run into the one before are left out (narrow screens).
+  let lastRight = -Infinity;
   for (const [x, label] of o.xticks) {
     const tw = g.measureText(label).width;
-    g.fillText(label, Math.min(Math.max(X(x) - tw / 2, left - 8), W - tw - 2), H - 6);
+    const at = Math.min(Math.max(X(x) - tw / 2, left - 8), W - tw - 2);
     f.line(X(x), top + h, X(x), top + h + 4);
+    if (at < lastRight + 8) continue;
+    g.fillText(label, at, H - 6);
+    lastRight = at + tw;
   }
 }
 
