@@ -36,7 +36,7 @@ struct WatchDecision {
 class WatchLogic {
  public:
   explicit WatchLogic(const WatchTiming &t = WatchTiming()) : t_(t) {}
-  /// `test`: the main controller asks for the relay to open (daily proof test).
+  /// `test`: the main controller asks for the relay to open (scheduled proof test).
   /// Returns the decision; `cut` receives the reason when a new cut happens.
   WatchDecision update(const std::vector<WatchedZone> &zones, uint32_t bus_age_ms, bool test, std::string *cut);
 

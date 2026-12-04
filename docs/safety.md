@@ -40,7 +40,7 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 
 | Check | When | On failure |
 |---|---|---|
-| SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no heater is active and no aux relay is on, after every trip, and a daily proof test at 12:00 | "SCRAM relay fault" alarm. Heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced |
+| SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no heater is active and no aux relay is on, after every trip, and a proof test on the **Self-test schedule** (12:00 daily by default) | "SCRAM relay fault" alarm. Heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced |
 | Watcher relay stuck closed or bypassed (if fitted): the watcher has opened, but mains still reaches the dimmer | Daily proof test, and whenever the watcher is open | "SCRAM relay fault" alarm, "Watcher relay stuck closed" |
 | No mains at the dimmer with the relay on: relay not closing, blown fuse, loose wire | Continuously while the relay is on | "SCRAM relay fault" alarm |
 | Stuck probe: reading unchanged by even 0.1 °C for an hour while its lamps' output swung by 30 points or more | Continuously | Treated as a failed probe: its heaters go to 0 (then SCRAM after 5 min if they stay active) |
@@ -48,6 +48,17 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 | Lamp or dimmer channel gives no heat: an Auto heater at 80 %+ for 20 min, 1 °C or more under target, and its zone not warming | Whenever that happens (at most every 2 h per heater) | The heater is switched off for 5 min. If its zone cools faster than it already was, the lamp works but can't keep up: "Heater N can't reach target". If nothing changes, the lamp gives no heat: "Heater N lamp or dimmer fault" (blown or unplugged lamp, or dead channel). Clears once the zone warms 1 °C with the heater on |
 | Dimmer channel stuck on: every heater on a zone at 0 for 5 min, yet the zone rose 2 °C and is above target | Continuously | SCRAM trip, naming the heater when it's the only one on that zone |
 
-- **Daily proof test:** lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 10–25 s with heat and the aux outputs interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
+- **Proof test** (on the [Self-test schedule](#self-test-schedule), 12:00 daily by default): lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 10–25 s with heat and the aux outputs interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
 - **Lamp checks use the heat itself**, so they need nothing extra but take time: a blown lamp shows up within about 25 minutes of its zone falling below target, a stuck channel within about 5 minutes of its zone overshooting.
 - **Results:** every result goes to the event log. "Self-test" in HA shows "All OK" or lists the faults, and every fault counts as an alarm ("Alarms", "Any alarm", and the jobs' "any alarm" trigger).
+
+## Self-test schedule
+
+The relay proof test runs on **Self-test schedule**, a cron schedule: 12:00 every day by default.
+Set it on /schedule under **Relay self-test** (every day, chosen days at a time, or custom cron), or
+as the "Self-test schedule" text entity in Home Assistant. The fields are minute, hour,
+day-of-month, month, day-of-week (0 or 7 is Sunday); `30 3 * * 0` is 03:30 on Sundays and
+`0 12 1 * *` is noon on the 1st of each month. The minute must be a single number, so it runs at
+most once an hour. Text the controller can't read is refused on the page; set from Home Assistant,
+it raises an alarm saying why, and the last good schedule stays in use. **Run self-test** still runs
+it at once. Each test takes the lamps and aux outputs off for 10–25 s, so pick a quiet time.

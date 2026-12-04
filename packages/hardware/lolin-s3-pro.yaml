@@ -30,7 +30,7 @@ substitutions:
   pin_i2c_scl: GPIO2         # pin printed "2"   DS3231 C
   # Optional independent watcher: only used with "Independent watcher fitted" on
   pin_watcher_ok: GPIO39     # pin printed "39"  input: high = the watcher allows heating
-  pin_watcher_test: GPIO42   # pin printed "42"  output: asks the watcher to open its relay (daily proof test)
+  pin_watcher_test: GPIO42   # pin printed "42"  output: asks the watcher to open its relay (scheduled proof test)
   # Optional piezo buzzer (TDK PS1240): this pin and GND; set "Buzzer" once it's fitted
   pin_buzzer: GPIO3          # pin printed "3"  strapping pin: a bare piezo adds no pull resistor
   # --- Probe Modbus addresses (set with probe-readdress) ---
@@ -177,7 +177,7 @@ switch:
     pin: ${pin_aux4}
     restore_mode: ALWAYS_OFF
     internal: true
-  # Asks the watcher to open its relay, for the daily proof test (only driven when it's fitted)
+  # Asks the watcher to open its relay, for the scheduled proof test (only driven when it's fitted)
   - platform: gpio
     id: watcher_test
     pin: ${pin_watcher_test}

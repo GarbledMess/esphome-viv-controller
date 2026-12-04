@@ -115,6 +115,12 @@ void VivControl::setup() {
     this->ctl_->set_clock_ok_at_boot(this->clock_->now().is_valid());
   if (this->network_time_ != nullptr)
     this->network_time_->add_on_time_sync_callback([this]() { this->ctl_->network_time_synced(); });
+  if (this->test_schedule_ != nullptr) {
+    this->test_schedule_->add_on_state_callback(
+        [this](const std::string &cron) { this->ctl_->set_test_schedule(cron); });
+    if (this->test_schedule_->has_state())
+      this->ctl_->set_test_schedule(this->test_schedule_->state);
+  }
 
   for (int z = 0; z < static_cast<int>(this->zones_.size()); z++)
     this->zones_[z].temperature->add_on_state_callback(
@@ -207,11 +213,18 @@ void VivControl::read_time_(Inputs &in) {
   }
   in.hour = -1;
   in.day_of_year = -1;
+  in.when = CalendarTime{};
   if (this->clock_ != nullptr) {
     const ESPTime t = this->clock_->now();
     if (t.is_valid()) {
       in.hour = t.hour;
       in.day_of_year = t.day_of_year;
+      in.when.minute = t.minute;
+      in.when.hour = t.hour;
+      in.when.day_of_month = t.day_of_month;
+      in.when.month = t.month;
+      in.when.day_of_week = t.day_of_week - 1;  // ESPTime: 1 = Sunday
+      in.when.day_of_year = t.day_of_year;
     }
   }
 }

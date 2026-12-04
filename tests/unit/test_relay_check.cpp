@@ -64,12 +64,26 @@ TEST_CASE("relay monitor: nothing judged without a reading, or straight after bo
 }
 
 namespace {
+const Cron NOON;  // the default, "0 12 * * *"
+
+/// Thursday 10 April, at hh:mm.
+CalendarTime at(int hour, int minute = 0) {
+  CalendarTime t;
+  t.minute = minute;
+  t.hour = hour;
+  t.day_of_month = 10;
+  t.month = 4;
+  t.day_of_week = 4;
+  t.day_of_year = 100;
+  return t;
+}
+
 ProofTest::Input closed(RelayFault f = RelayFault::NONE) {
   ProofTest::Input in{};
   in.scram_closed = true;
   in.clock_valid = true;
-  in.hour = 9;
-  in.day_of_year = 100;
+  in.when = at(9);
+  in.schedule = &NOON;
   in.relay_fault = f;
   in.mains_hz = 100.0f;
   in.watcher_ok = true;
@@ -139,11 +153,11 @@ TEST_CASE("proof test: failures are reported") {
   CHECK(log.lines.back() == "Relay self-test: watcher didn't allow heating again within 15 s");
 }
 
-TEST_CASE("proof test: daily at noon, once a day; waits for a self-tune; stops if SCRAM opens") {
+TEST_CASE("proof test: on schedule (default noon), once per due minute; waits for a self-tune; stops if SCRAM opens") {
   ProofTest p;
   Log log;
   auto in = closed();
-  in.hour = 12;
+  in.when = at(12);
   p.update(in, 0, T, log.fn());
   CHECK(p.running());
   in.scram_closed = false;
@@ -152,7 +166,10 @@ TEST_CASE("proof test: daily at noon, once a day; waits for a self-tune; stops i
   CHECK(log.lines.back() == "Relay self-test stopped: SCRAM opened");
   in.scram_closed = true;
   p.update(in, 2, T, log.fn());
-  CHECK_FALSE(p.running());  // already done today
+  CHECK_FALSE(p.running());  // already done this minute
+  in.when = at(12, 1);
+  p.update(in, 3, T, log.fn());
+  CHECK_FALSE(p.running());  // the schedule says 12:00 only
 
   ProofTest q;
   auto tuning = closed();
@@ -170,4 +187,19 @@ TEST_CASE("proof test: daily at noon, once a day; waits for a self-tune; stops i
   open.request();
   open.update(relay_open, 0, T, log.fn());
   CHECK(log.lines.back() == "Relay self-test: relay open, no mains at dimmer: OK");
+}
+
+TEST_CASE("proof test: follows a weekly schedule") {
+  Cron sundays;
+  REQUIRE(sundays.parse("30 3 * * 0"));
+  ProofTest p;
+  Log log;
+  auto in = closed();
+  in.schedule = &sundays;
+  in.when = at(3, 30);  // a Thursday
+  p.update(in, 0, T, log.fn());
+  CHECK_FALSE(p.running());
+  in.when.day_of_week = 0;
+  p.update(in, 1, T, log.fn());
+  CHECK(p.running());
 }

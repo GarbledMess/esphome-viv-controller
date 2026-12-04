@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "buzzer_policy.h"
+#include "cron.h"
 #include "lamp_check.h"
 #include "output_stage.h"
 #include "ports.h"
@@ -77,6 +78,7 @@ struct Inputs {
   float minute_of_day{NAN};
   int hour{-1};
   int day_of_year{-1};
+  CalendarTime when;  ///< local time, for the self-test schedule
   /// Scheduled target of zone z at a (fractional) minute of the day.
   std::function<float(int, float)> scheduled_at;
   // Hardware feedback
@@ -119,6 +121,10 @@ class Controller {
   void trip(const std::string &reason);
   void reset_scram();
   void request_self_test() { this->proof_.request(); }
+  /// "Self-test schedule" (cron, e.g. "0 12 * * *"). If it can't be parsed the last good one stays
+  /// in use and an alarm says why. Returns whether it was accepted.
+  bool set_test_schedule(const std::string &cron) { return this->test_schedule_.parse(cron); }
+  const Cron &test_schedule() const { return this->test_schedule_; }
   void request_retune(int heater);
   void silence_buzzer();
   /// Plays a tune if the buzzer's fitted and SCRAM isn't sounding. Returns false if not.
@@ -247,6 +253,7 @@ class Controller {
   // Clock, alarms, buzzer
   bool clock_ok_at_boot_{true};
   bool clock_battery_fault_{false};
+  Cron test_schedule_;
   std::string alarms_;
   bool alarm_logged_{false};
   BuzzerPolicy buzzer_;

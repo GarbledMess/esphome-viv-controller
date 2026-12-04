@@ -5,7 +5,8 @@
 //  * RelayMonitor runs all the time: relay off but pulses present = stuck closed (welded);
 //    relay on but no pulses = not closing, or a fuse or wire to the dimmer is open; with the
 //    watcher fitted, its relay is in series, so pulses with it open = it's stuck closed.
-//  * ProofTest runs daily at 12:00 (or on request) while heating: outputs to 0, open the SCRAM
+//  * ProofTest runs on its cron schedule (12:00 daily by default) or on request, while powered: outputs to 0, open the
+//  SCRAM
 //    relay (pulses must stop), close it (pulses must return); with a watcher fitted, then ask it
 //    to open its relay (pulses must stop) and close it again. 10-25 s without heat.
 
@@ -13,6 +14,7 @@
 #include <functional>
 #include <string>
 
+#include "cron.h"
 #include "timing.h"
 #include "types.h"
 
@@ -46,8 +48,8 @@ class ProofTest {
     bool scram_latched;
     bool tuning;  ///< a self-tune is running: wait for it
     bool clock_valid;
-    int hour;
-    int day_of_year;
+    CalendarTime when;     ///< local time now
+    const Cron *schedule;  ///< when to test ("Self-test schedule")
     RelayFault relay_fault;
     bool watcher_fitted;
     bool watcher_ok;  ///< the watcher allows heating
@@ -63,14 +65,13 @@ class ProofTest {
 
  protected:
   enum class Phase : uint8_t { IDLE, OUTPUTS_OFF, RELAY_OPEN, RELAY_CLOSED, WATCHER_OPEN, WATCHER_BACK };
-  static constexpr int DAILY_HOUR = 12;
   void start_if_due_(const Input &in, uint32_t now, const Log &log);
   /// Moves to `next` once `wait` has passed in this phase (at once for 0), returning `command`.
   Command advance_after_(uint32_t now, uint32_t wait, Phase next, Command command);
   Command watcher_back_(const Input &in, uint32_t now, const Timing &t, const Log &log);
   Phase phase_{Phase::IDLE};
   uint32_t phase_ms_{0};
-  int last_day_{-1};
+  int last_slot_{-1};  ///< the minute of the year the last scheduled test was due
   bool requested_{false};
 };
 

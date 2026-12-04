@@ -5,6 +5,7 @@ import { $, fill, h, hm } from './dom.js';
 import { initHistory, invalidateLongTerm, loadLongTerm } from './history.js';
 import { initJobs } from './jobs.js';
 import { loadFiles, renderLog } from './logs.js';
+import { initSelfTest, renderSelfTest } from './selftest.js';
 import { app } from './state.js';
 import { initTheme } from './theme.js';
 import { drawDay, drawLast24h, initScheduleEditor, renderKpis, renderRows, renderTabs } from './zones.js';
@@ -31,6 +32,7 @@ function drawCharts() {
 function render() {
   setTimeout(loadLongTerm, 0);
   renderLog();
+  renderSelfTest();
   renderTabs();
   renderKpis();
   if (!app.edit) {
@@ -75,6 +77,7 @@ initTheme(redraw);
 initScheduleEditor({ render, reload: loadState });
 initHistory();
 initJobs();
+initSelfTest();
 window.addEventListener('resize', redraw);
 
 loadState();

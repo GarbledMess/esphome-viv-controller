@@ -455,8 +455,8 @@ void Controller::run_proof_test_(const Inputs &in) {
   pi.scram_latched = this->persist_.scram_latched;
   pi.tuning = std::any_of(this->tuning_.begin(), this->tuning_.end(), [](bool b) { return b; });
   pi.clock_valid = in.time_valid;
-  pi.hour = in.hour;
-  pi.day_of_year = in.day_of_year;
+  pi.when = in.when;
+  pi.schedule = &this->test_schedule_;
   pi.relay_fault = this->relay_.fault();
   pi.watcher_fitted = in.watcher_fitted;
   pi.watcher_ok = in.watcher_ok;
@@ -508,6 +508,9 @@ void Controller::update_alarms_(const Inputs &in) {
     items.push_back(in.job_faults);
   if (this->clock_battery_fault_)
     items.emplace_back("Clock battery");
+  if (!this->test_schedule_.error().empty())
+    items.push_back("Self-test schedule not understood (" + this->test_schedule_.error() + "), still using \"" +
+                    this->test_schedule_.text() + "\"");
 
   this->alarms_ = join(items);
   const bool any = !this->alarms_.empty();

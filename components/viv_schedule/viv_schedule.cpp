@@ -451,6 +451,11 @@ std::string VivSchedule::state_json() const {
     set_number(o["hours"], this->relay_on_hours(i), 1);
   }
 
+  if (this->test_schedule_ != nullptr)
+    doc["self_test"] = this->test_schedule_->state;
+  else
+    doc["self_test"] = nullptr;
+
   JsonObject sd = doc["sd"].to<JsonObject>();
 #ifdef VIV_SD
   sd["present"] = this->sd_.present();
@@ -575,7 +580,7 @@ bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
   if (request->method() == HTTP_GET)
     return this->parent_->find_web_asset(url.c_str(), url.size()) != nullptr || is_api_get(u);
   if (request->method() == HTTP_POST)
-    return u == "/api/schedule" || u == "/api/jobs";
+    return u == "/api/schedule" || u == "/api/jobs" || u == "/api/selftest";
   return false;
 }
 
@@ -586,6 +591,8 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
   if (request->method() == HTTP_POST) {
     if (u == "/api/jobs")
       this->post_job_(request);
+    else if (u == "/api/selftest")
+      this->post_self_test_(request);
     else
       this->post_schedule_(request);
     return;
@@ -646,6 +653,26 @@ void ScheduleWebHandler::post_job_(AsyncWebServerRequest *request) {
     send_ok(request);
   else
     send_error(request, err);
+}
+
+// POST /api/selftest: s=cron text for "Self-test schedule"
+void ScheduleWebHandler::post_self_test_(AsyncWebServerRequest *request) {
+  const std::string s = request->hasArg("s") ? std::string(request->arg("s")) : std::string();
+  const std::string err = this->parent_->queue_test_schedule(s);
+  if (err.empty())
+    send_ok(request);
+  else
+    send_error(request, err);
+}
+
+std::string VivSchedule::queue_test_schedule(const std::string &cron) {
+  if (this->test_schedule_ == nullptr)
+    return "no self-test schedule in this build";
+  viv_core::Cron check;
+  if (!check.parse(cron))
+    return check.error();
+  this->defer([this, cron]() { this->test_schedule_->make_call().set_value(cron).perform(); });
+  return "";
 }
 
 // POST /api/schedule: zone=N (1-based) & s=schedule text

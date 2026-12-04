@@ -32,7 +32,7 @@ class ControllerIo {
   /// Dimmer channel setting 0..1 (already corrected for the phase-angle power curve).
   virtual void set_dimmer(int heater, float setting) = 0;
   virtual void set_scram_relay(bool on) = 0;
-  /// Asks the optional watcher to open its relay (daily proof test).
+  /// Asks the optional watcher to open its relay (scheduled proof test).
   virtual void set_watcher_test(bool on) = 0;
   virtual void set_aux(int aux, bool on) = 0;
   virtual void play(const std::string &tune) = 0;

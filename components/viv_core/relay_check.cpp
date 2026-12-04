@@ -105,11 +105,12 @@ ProofTest::Command ProofTest::update(const Input &in, uint32_t now, const Timing
 }
 
 void ProofTest::start_if_due_(const Input &in, uint32_t now, const Log &log) {
-  const bool test_hour = in.clock_valid && in.hour == DAILY_HOUR;
-  const bool daily = test_hour && in.day_of_year != this->last_day_;
-  if (test_hour)
-    this->last_day_ = in.day_of_year;
-  if (!this->requested_ && !daily)
+  const bool due_now = in.clock_valid && in.schedule != nullptr && in.schedule->matches(in.when);
+  const int slot = (in.when.day_of_year * 24 + in.when.hour) * 60 + in.when.minute;
+  const bool scheduled = due_now && slot != this->last_slot_;
+  if (due_now)
+    this->last_slot_ = slot;
+  if (!this->requested_ && !scheduled)
     return;
   this->requested_ = false;
   if (!in.scram_closed || in.scram_latched) {

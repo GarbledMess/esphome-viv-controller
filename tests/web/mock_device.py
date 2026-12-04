@@ -10,6 +10,7 @@ import http.server
 import json
 import math
 from pathlib import Path
+import re
 import sys
 import threading
 import time
@@ -117,6 +118,7 @@ class Device:
             "relays": [{"name": r, "on": r == "SCRAM", "count": 3, "hours": 120.5} for r in RELAYS],
             "sd": {"present": True, "free_mb": 29800, "total_mb": 30436, "dropped": 0},
             "events": ["2026-11-18 08:00:00,Controller started"],
+            "self_test": "0 12 * * *",
         }
 
 
@@ -166,6 +168,18 @@ def log_summary(q: dict) -> dict:
             entry.update(names=NAMES + RELAYS, nv=NV)
         out.append(entry)
     return {"days": out}
+
+
+SELF_TEST_CRON = re.compile(r"^\d{1,2} \S+ \S+ \S+ \S+$")
+
+
+def post_self_test(device: Device, q: dict) -> tuple[dict, str, int]:
+    """POST /api/selftest: the controller refuses text it can't parse (here, roughly: 5 fields,
+    a plain minute)."""
+    if not SELF_TEST_CRON.match(q.get("s", "")):
+        return {"error": "the minute must be a single number (at most one test an hour)"}, "application/json", 400
+    device.state["self_test"] = q["s"]
+    return {"ok": True}, "application/json", 200
 
 
 def post_job(device: Device, q: dict) -> tuple[dict, int]:
@@ -234,6 +248,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(reply, code=code)
         if url.path == "/api/schedule":
             return self.send({"ok": True})
+        if url.path == "/api/selftest":
+            return self.send(*post_self_test(self.device, q))
         return self.send({"error": "not found"}, code=404)
 
 

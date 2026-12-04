@@ -456,3 +456,16 @@ TEST_CASE("controller: as many zones and heaters as configured (well past 8)") {
   CHECK(v.ctl->scram_latched());
   CHECK(v.ctl->scram_reason().find("Zone 12") != std::string::npos);
 }
+
+TEST_CASE("self-test schedule: bad text raises an alarm and keeps the last good schedule") {
+  Vivarium v;
+  CHECK(v.ctl->set_test_schedule("30 3 * * 0"));
+  CHECK_FALSE(v.ctl->set_test_schedule("every sunday"));
+  v.run(2);
+  CHECK(v.ctl->alarms().find("Self-test schedule not understood") != std::string::npos);
+  CHECK(v.ctl->alarms().find("still using \"30 3 * * 0\"") != std::string::npos);
+  CHECK(v.ctl->test_schedule().text() == "30 3 * * 0");
+  CHECK(v.ctl->set_test_schedule("0 12 * * *"));
+  v.run(2);
+  CHECK(v.ctl->alarms().find("Self-test schedule") == std::string::npos);
+}

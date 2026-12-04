@@ -180,6 +180,32 @@
       </div>
     </section>
 
+    <section aria-labelledby="testhead" id="selftest" hidden>
+      <h2 class="section" id="testhead"><span class="tip" tabindex="0" data-tip="The relay self-test sets the lamps to 0, opens the SCRAM relay (and the watcher's), checks mains really goes from the dimmer, then closes them again: 10–25 s with heat and the aux outputs off. Pick a quiet time.">Relay self-test</span></h2>
+      <div class="card">
+        <div class="jg">
+          <label>How often
+            <select id="tmode">
+              <option value="daily">Every day</option>
+              <option value="weekly">On chosen days</option>
+              <option value="custom">Custom (cron)</option>
+            </select>
+          </label>
+          <label id="ltime">At<input type="time" id="ttime" step="60"></label>
+          <div class="field" id="ldays"><span>On</span>
+            <span class="days" id="tdays"></span>
+          </div>
+          <label id="lcron"><span class="tip" tabindex="0" data-tip="minute hour day-of-month month day-of-week, e.g. 30 3 * * 0 for 03:30 on Sundays, or 0 12 1 * * for noon on the 1st of each month. The minute must be a single number.">Cron</span><input type="text" id="tcron" maxlength="64" placeholder="0 12 * * *"></label>
+        </div>
+        <div class="btns">
+          <span class="msg" id="tdesc"></span>
+          <span class="sp"></span>
+          <span class="msg" id="tmsg"></span>
+          <button class="btn pri" id="tsave">Save schedule</button>
+        </div>
+      </div>
+    </section>
+
     <section aria-labelledby="loghead">
       <h2 class="section" id="loghead">Logging, relays and events</h2>
       <div class="card">

@@ -16,6 +16,7 @@
 #include "esphome/components/viv_schedule/viv_schedule.h"
 #include "esphome/components/rtttl/rtttl.h"
 #include "esphome/components/select/select.h"
+#include "esphome/components/text/text.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
@@ -147,6 +148,8 @@ class VivControl : public Component,
   void set_scram_relay(switch_::Switch *s) { this->scram_relay_ = s; }
   void set_scram_margin(number::Number *n) { this->scram_margin_ = n; }
   void set_lost_probe(select::Select *s) { this->lost_probe_ = s; }
+  /// "Self-test schedule" (cron text).
+  void set_test_schedule(text::Text *t) { this->test_schedule_ = t; }
   void set_auto_tune(switch_::Switch *s) { this->auto_tune_ = s; }
   void set_watcher(switch_::Switch *fitted, binary_sensor::BinarySensor *ok, switch_::Switch *test) {
     this->watcher_fitted_ = fitted;
@@ -237,6 +240,7 @@ class VivControl : public Component,
   switch_::Switch *scram_relay_{nullptr};
   number::Number *scram_margin_{nullptr};
   select::Select *lost_probe_{nullptr};
+  text::Text *test_schedule_{nullptr};
   switch_::Switch *auto_tune_{nullptr};
   switch_::Switch *watcher_fitted_{nullptr};
   binary_sensor::BinarySensor *watcher_ok_{nullptr};

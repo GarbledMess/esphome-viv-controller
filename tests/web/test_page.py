@@ -185,3 +185,36 @@ def test_copy_to_all_zones_checks_the_schedule_first(page, mock):
     page.click("#copy")
     page.wait_for_function("document.querySelector('#msg').textContent.includes('same time')")
     assert len(device.posts) == posts  # nothing sent
+
+
+def test_self_test_schedule_picker(page, mock):
+    _, device = mock
+    page.wait_for_selector("#selftest:not([hidden])")
+    assert page.input_value("#tmode") == "daily"
+    assert page.input_value("#ttime") == "12:00"
+    assert page.inner_text("#tdesc") == "Runs at 12:00 every day · cron 0 12 * * *"
+    page.select_option("#tmode", "weekly")
+    page.fill("#ttime", "03:30")
+    page.check("#tday0")
+    page.check("#tday3")
+    assert page.inner_text("#tdesc") == "Runs at 03:30 on Wednesday, Sunday · cron 30 3 * * 0,3"
+    page.click("#tsave")
+    page.wait_for_function("document.querySelector('#tmsg').textContent === 'Saved'")
+    assert device.posts[-1] == ("/api/selftest", {"s": "30 3 * * 0,3"})
+    page.select_option("#tmode", "custom")
+    assert page.input_value("#tcron") == "30 3 * * 0,3"
+    page.fill("#tcron", "* 3 * * *")
+    page.click("#tsave")
+    page.wait_for_function("document.querySelector('#tmsg').textContent.startsWith('Not saved')")
+    assert "single number" in page.inner_text("#tmsg")
+    device.state["self_test"] = "0 12 * * *"
+
+
+def test_self_test_schedule_reads_custom_text(page, mock):
+    _, device = mock
+    device.state["self_test"] = "0 12 1 * *"
+    page.reload()
+    page.wait_for_selector("#selftest:not([hidden])")
+    assert page.input_value("#tmode") == "custom"
+    assert page.input_value("#tcron") == "0 12 1 * *"
+    device.state["self_test"] = "0 12 * * *"

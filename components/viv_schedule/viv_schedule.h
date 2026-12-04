@@ -23,6 +23,7 @@
 #endif
 #include "esphome/components/viv_core/rlog.h"
 #include "esphome/components/viv_core/schedule.h"
+#include "esphome/components/viv_core/cron.h"
 #include "esphome/components/viv_core/jobs.h"
 #include <map>
 #include <mutex>
@@ -96,6 +97,7 @@ class ScheduleWebHandler : public AsyncWebHandler {
  protected:
   void get_api_(AsyncWebServerRequest *request, const std::string &u);
   void post_job_(AsyncWebServerRequest *request);
+  void post_self_test_(AsyncWebServerRequest *request);
   void post_schedule_(AsyncWebServerRequest *request);
 #ifdef VIV_SD
   void serve_file_(AsyncWebServerRequest *request, const std::string &name, bool csv);
@@ -279,6 +281,11 @@ class VivSchedule : public PollingComponent
   /// Replace a zone's schedule from text: "HH:MM=temp/style/ramp;HH:MM=...".
   /// Returns false (and changes nothing) if the text is invalid.
   bool set_schedule_string(int zone, const std::string &text);
+  /// "Self-test schedule" (cron text), for the page's picker.
+  void set_test_schedule(text::Text *t) { this->test_schedule_ = t; }
+  /// Thread-safe: checks `cron` and, if it's good, sets "Self-test schedule" on the main loop.
+  /// Returns "" or why it was refused.
+  std::string queue_test_schedule(const std::string &cron);
   /// Thread-safe: apply a (pre-validated) schedule on the main loop.
   void queue_schedule(int zone, const std::string &text) {
     this->defer([this, zone, text]() { this->set_schedule_string(zone, text); });
@@ -339,6 +346,7 @@ class VivSchedule : public PollingComponent
   bool resync_pending_{false};
   int ha_unanswered_{0};
   std::mutex jobs_json_mutex_;
+  text::Text *test_schedule_{nullptr};
   std::string jobs_json_cache_;
   bool api_connected_{false};
   void setup_relay_stats_();
