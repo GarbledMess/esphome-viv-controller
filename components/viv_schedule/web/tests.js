@@ -63,7 +63,7 @@ export const TESTS = [
     id: 'lost',
     title: 'Lost probe',
     what: 'A probe that stops answering has its heaters set to 0 at once. If it\'s still gone after the delay, the response below applies. A probe no heater uses only raises an alarm.',
-    fault: /probe lost/,
+    fault: /probe not reporting/,
     settings: [
       number('Lost probe: respond after', 'Respond after'),
       select('Lost probe response', 'Then'),

@@ -336,11 +336,12 @@ def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
 
 def test_tests_view_shows_what_a_check_has_found(page, mock):
     _, device = mock
-    device.entities[("text_sensor", "Alarms")]["value"] = "Heater 2 gives no heat"
+    device.entities[("text_sensor", "Alarms")]["value"] = "Heater 2 gives no heat; Zone 3 probe not reporting"
     device.entities[("binary_sensor", "Clock battery fault")]["value"] = True
     go(page, "tests")
     page.wait_for_function("document.querySelector('#test-lamp .chip').textContent === 'Found a fault'")
     page.wait_for_function("document.querySelector('#test-clock .chip').textContent === 'Found a fault'")
+    page.wait_for_function("document.querySelector('#test-lost .chip').textContent === 'Found a fault'")
     assert page.inner_text("#test-runaway .chip") == "OK"
     device.entities[("text_sensor", "Alarms")]["value"] = ""
     device.entities[("binary_sensor", "Clock battery fault")]["value"] = False

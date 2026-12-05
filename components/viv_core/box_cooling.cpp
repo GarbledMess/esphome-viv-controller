@@ -7,7 +7,7 @@ namespace esphome::viv_core::box {
 
 CoolingDecision BoxCooling::update(float temp, uint32_t age_ms, float on_at, bool always_on, float scram_at) {
   CoolingDecision d = this->fans_(temp, age_ms, on_at, always_on);
-  const bool fresh = age_ms != NEVER && age_ms <= STALE_MS && !std::isnan(temp);
+  const bool fresh = age_ms <= STALE_MS && !std::isnan(temp);  // NEVER is past STALE_MS too
   if (fresh && !std::isnan(scram_at) && temp >= scram_at) {
     char b[64];
     snprintf(b, sizeof(b), "Controller box at %.1f C (box SCRAM at %.1f C)", temp, scram_at);
@@ -21,7 +21,7 @@ CoolingDecision BoxCooling::fans_(float temp, uint32_t age_ms, float on_at, bool
     this->on_ = true;
     return {true, "On (always on)", ""};
   }
-  if (age_ms == NEVER || age_ms > STALE_MS || std::isnan(temp)) {
+  if (age_ms > STALE_MS || std::isnan(temp)) {  // NEVER (no reading yet) is past STALE_MS too
     this->on_ = true;
     return {true, "On (no reading from the box sensor)", ""};
   }

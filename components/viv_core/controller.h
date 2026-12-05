@@ -197,6 +197,7 @@ class Controller {
   void close_scram_if_safe_(const Inputs &in);
   void run_proof_test_(const Inputs &in);
   void update_alarms_(const Inputs &in);
+  void device_alarms_(const Inputs &in, std::vector<std::string> &items) const;
   std::string zone_alarm_(const Inputs &in, int z) const;
   bool lost_zone_witnessed_(const Inputs &in, int zone) const;
   bool zone_heaters_off_(const Inputs &in, int z) const;

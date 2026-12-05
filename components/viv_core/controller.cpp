@@ -531,6 +531,17 @@ void Controller::update_alarms_(const Inputs &in) {
     if (lamp != nullptr)
       items.push_back(format("Heater %d %s", h + 1, lamp));
   }
+  this->device_alarms_(in, items);
+
+  this->alarms_ = join(items);
+  const bool any = !this->alarms_.empty();
+  if (any != this->alarm_logged_)
+    this->log_(any ? "Alarm raised: " + this->alarms_ : std::string("All alarms cleared"));
+  this->alarm_logged_ = any;
+}
+
+/// The alarms that aren't about a zone or heater: relays, watcher, jobs, clock, schedule.
+void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &items) const {
   const char *relay = relay_fault_text(this->relay_.fault());
   if (relay != nullptr) {
     const bool stopped = this->weld_ == WeldPolicy::STOP && this->relay_.fault() == RelayFault::STUCK_CLOSED;
@@ -545,12 +556,6 @@ void Controller::update_alarms_(const Inputs &in) {
   if (!this->test_schedule_.error().empty())
     items.push_back("Self-test schedule not understood (" + this->test_schedule_.error() + "), still using \"" +
                     this->test_schedule_.text() + "\"");
-
-  this->alarms_ = join(items);
-  const bool any = !this->alarms_.empty();
-  if (any != this->alarm_logged_)
-    this->log_(any ? "Alarm raised: " + this->alarms_ : std::string("All alarms cleared"));
-  this->alarm_logged_ = any;
 }
 
 /// The alarm for zone `z` ("" if none).

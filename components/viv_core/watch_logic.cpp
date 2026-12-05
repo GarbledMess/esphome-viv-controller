@@ -13,6 +13,16 @@ void WatchLogic::trip_(const std::string &why, std::string &first_cut) {
   this->tripped_ = true;
 }
 
+namespace {
+/// "Zone 2" (watched by its probe), or a named zone such as "Controller box" (by its sensor).
+void zone_name(const WatchedZone &z, size_t i, char *out, size_t size) {
+  if (z.name != nullptr)
+    snprintf(out, size, "%s", z.name);
+  else
+    snprintf(out, size, "Zone %d", static_cast<int>(i) + 1);
+}
+}  // namespace
+
 /// Cuts for any watched zone past its cut-off or silent too long. Returns the zones not heard
 /// from since start ("" if every watched zone has been heard).
 std::string WatchLogic::check_zones_(const std::vector<WatchedZone> &zones, std::string &first_cut) {
@@ -22,12 +32,8 @@ std::string WatchLogic::check_zones_(const std::vector<WatchedZone> &zones, std:
     const WatchedZone &z = zones[i];
     if (!z.watched)
       continue;
-    // "Zone 2" with its "probe", or a named zone (the controller box) with its "sensor"
     char name[48];
-    if (z.name != nullptr)
-      snprintf(name, sizeof(name), "%s", z.name);
-    else
-      snprintf(name, sizeof(name), "Zone %d", static_cast<int>(i) + 1);
+    zone_name(z, i, name, sizeof(name));
     const char *what = z.name != nullptr ? "sensor" : "probe";
     if (z.age_ms == NEVER) {  // not heard since start
       snprintf(b, sizeof(b), "%s%c%s %s", waiting.empty() ? "" : ", ",
