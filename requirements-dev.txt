@@ -1,7 +1,7 @@
 # Tools for building and testing. CI installs these; Dependabot keeps them current.
 esphome==2026.11.0  # brings aioesphomeapi, used by tests/integration
 gcovr==8.8
-playwright==1.65.2
+playwright==1.66.0
 pre-commit==4.7.0
 pytest==9.2.0
 pytest-cov==7.1.0
