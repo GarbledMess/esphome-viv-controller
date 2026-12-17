@@ -8,7 +8,7 @@
 //  * ProofTest runs on its cron schedule (12:00 daily by default) or on request, while powered: outputs to 0, open the
 //  SCRAM
 //    relay (pulses must stop), close it (pulses must return); with a watcher fitted, then ask it
-//    to open its relay (pulses must stop) and close it again. 10-25 s without heat.
+//    to open its relay (pulses must stop) and close it again. 15-35 s without heat.
 
 #include <cstdint>
 #include <functional>
@@ -20,8 +20,15 @@
 
 namespace esphome::viv_core {
 
-static constexpr float MAINS_PRESENT_HZ = 20.0f;  ///< pulse rate above this: mains at the dimmer
-static constexpr float MAINS_ABSENT_HZ = 5.0f;    ///< below this: none
+// The dimmer gives a pulse per zero crossing: 100/s on 50 Hz mains, 120/s on 60 Hz. Only a rate
+// in that band counts as mains; anything else between "absent" and the band (or above it) is
+// interference on the Z-C line, and nothing is judged from it.
+static constexpr float MAINS_MIN_HZ = 80.0f;    ///< mains at the dimmer: at least this
+static constexpr float MAINS_MAX_HZ = 135.0f;   ///< and at most this
+static constexpr float MAINS_ABSENT_HZ = 5.0f;  ///< below this: none
+/// A new verdict must still hold on the next 1 s pulse-rate reading before it's reported
+/// (just under a second, so it is the next reading, not the same one seen twice).
+static constexpr uint32_t RELAY_CONFIRM_MS = 900;
 
 class RelayMonitor {
  public:
@@ -34,6 +41,10 @@ class RelayMonitor {
 
  protected:
   RelayFault fault_{RelayFault::NONE};
+  /// A different verdict must hold for RELAY_CONFIRM_MS before it replaces `fault_`, so a noisy
+  /// Z-C line can't flip it reading by reading.
+  RelayFault candidate_{RelayFault::NONE};
+  uint32_t candidate_ms_{0};
   bool last_on_{false};
   bool last_watcher_open_{false};
   uint32_t changed_ms_{0};
