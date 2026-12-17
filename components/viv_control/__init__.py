@@ -100,6 +100,7 @@ CONF_TESTS = "tests"
 TEST_SETTINGS = {
     "lamp_check": ("lamp_check", switch.Switch),
     "welded_relay": ("weld", select.Select),
+    "relay_test": ("relay_test", select.Select),
     "lamp_watch": ("lamp_watch", number.Number),
     "lamp_off": ("lamp_off", number.Number),
     "lamp_retry": ("lamp_retry", number.Number),

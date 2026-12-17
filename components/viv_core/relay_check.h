@@ -60,6 +60,11 @@ class ProofTest {
 
   Command update(const Input &in, uint32_t now, const Timing &t, const Log &log);
   void request() { this->requested_ = true; }
+  /// Stops a test in progress, and drops any request, without judging anything.
+  void cancel() {
+    this->phase_ = Phase::IDLE;
+    this->requested_ = false;
+  }
   /// Testing: outputs must be 0 and the PIDs held.
   bool running() const { return this->phase_ != Phase::IDLE; }
 

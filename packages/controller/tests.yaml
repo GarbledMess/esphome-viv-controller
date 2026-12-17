@@ -23,6 +23,18 @@ select:
     optimistic: true
     restore_value: true
 
+  # Order matters: it matches RelayTest in viv_core/types.h. Never restored: every boot starts
+  # on automatic, and the controller sets it back after 30 min.
+  - platform: template
+    id: relay_test
+    name: "Manual relay test"
+    icon: mdi:electric-switch
+    entity_category: config
+    options: ["Automatic", "Hold SCRAM relay open", "Hold SCRAM relay closed (outputs at 0)"]
+    initial_option: "Automatic"
+    optimistic: true
+    restore_value: false
+
 number:
   - platform: template
     id: lamp_watch
@@ -125,6 +137,7 @@ viv_control:
   tests:
     lamp_check: lamp_check
     welded_relay: welded_relay
+    relay_test: relay_test
     lamp_watch: lamp_watch
     lamp_off: lamp_off
     lamp_retry: lamp_retry

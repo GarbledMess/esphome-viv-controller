@@ -156,6 +156,7 @@ class VivControl : public Component,
   struct TestEntities {
     switch_::Switch *lamp_check{nullptr};
     select::Select *weld{nullptr};
+    select::Select *relay_test{nullptr};
     number::Number *lamp_watch{nullptr};
     number::Number *lamp_off{nullptr};
     number::Number *lamp_retry{nullptr};
@@ -229,6 +230,7 @@ class VivControl : public Component,
   void publish_(uint32_t now);
   void read_time_(Inputs &in);
   void read_tests_(TestSettings &t) const;
+  void end_relay_test_if_timed_out_();
   void publish_zones_heaters_(uint32_t now);
   void publish_slow_();
   BuzzerMode buzzer_mode_now_() const;

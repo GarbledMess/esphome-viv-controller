@@ -102,6 +102,12 @@ def initial_entities() -> dict[tuple[str, str], dict]:
         ("text_sensor", "Self-test"): {"value": "All OK"},
         ("binary_sensor", "SCRAM relay fault"): {"value": False},
         ("binary_sensor", "Clock battery fault"): {"value": False},
+        ("select", "Manual relay test"): {
+            "value": "Automatic",
+            "option": ["Automatic", "Hold SCRAM relay open", "Hold SCRAM relay closed (outputs at 0)"],
+        },
+        ("binary_sensor", "Heater power (SCRAM closed)"): {"value": True},
+        ("sensor", "Dimmer mains (zero-cross)"): {"value": 100},
         ("select", "Welded SCRAM relay"): {
             "value": "Keep heating, raise an alarm",
             "option": ["Keep heating, raise an alarm", "Stop heating and aux, raise an alarm"],
