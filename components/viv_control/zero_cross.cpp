@@ -1,4 +1,5 @@
 #include "zero_cross.h"
+#include "esphome/core/defines.h"
 
 #include "esphome/core/log.h"
 

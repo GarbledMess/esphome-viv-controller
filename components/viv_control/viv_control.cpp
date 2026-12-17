@@ -1,4 +1,5 @@
 #include "viv_control.h"
+#include "esphome/core/defines.h"
 
 #include <array>
 #include <cmath>

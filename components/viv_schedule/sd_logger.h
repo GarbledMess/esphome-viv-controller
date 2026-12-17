@@ -12,6 +12,8 @@
 // - Events (rare): text lines appended straight away to /sd/logs/events-YYYYMM.txt
 //   (events.txt while the clock is not set).
 
+#include "esphome/core/defines.h"
+
 #ifdef VIV_SD
 
 #include <atomic>
