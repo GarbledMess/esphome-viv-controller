@@ -4,7 +4,9 @@
 
 Eight job slots switch or adjust things on a schedule or when a reading crosses a threshold. A job drives either one of the controller's **aux relays** or **something in Home Assistant**: any action with any data (a switch, a light's brightness, a fan's speed, a thermostat's set-point, a script, a phone notification). Jobs can also **read** Home Assistant entities, and they check that the devices they switch really switched.
 
-Set them up on the `/schedule` page, in the **Jobs** card: pick what triggers the job and what it switches, and the page writes the job's line of text for you. Each job is also a text entity in Home Assistant ("Job N"), so you can edit it there or set it from an automation. Each job has "Job N enabled" (switch), "Job N running", "Job N status" and a "Job N run now" button.
+Set them up on the controller's page, on the **Jobs** tab: it lists the jobs that are set up, by name, each with what it does and its status. **Add job** opens a new one: pick what triggers it and what it switches, and the page writes the job's line of text for you. Open a job to change it, or **Remove job** to free its slot. Up to eight jobs can be set up at once (the controller keeps eight job slots; more slots are one line each in `packages/controller/vivarium.yaml`).
+
+Each slot is also a set of Home Assistant entities, so you can edit a job there or set it from an automation: "Job N" (its text), "Job N enabled" (switch), "Job N running", "Job N status" and a "Job N run now" button, where N is the slot. A free slot's text is empty and its status says "Unused".
 
 **What starts a job:**
 

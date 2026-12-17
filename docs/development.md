@@ -10,7 +10,7 @@ components/                ESPHome external components
                              rule; schedule, jobs, rlog, watch_logic and modbus_sniff serve the
                              other components
   viv_control/             the controller as an ESPHome component: entities in, hardware out
-  viv_schedule/            schedules, jobs, history, SD logging, the /schedule page and its API
+  viv_schedule/            schedules, jobs, history, SD logging, the web page and its API
     web/                   the page: index.html, style.css and ES modules
   viv_watcher/             the independent watcher
 packages/                  ESPHome configuration

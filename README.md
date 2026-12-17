@@ -40,7 +40,7 @@ line** instead, use `packages/standalone/`. Both are explained in
 | [Control](docs/control.md) | Zones, heaters, linking, limits, self-tuning, schedules |
 | [Safety and self-tests](docs/safety.md) | What trips SCRAM, and what the controller checks in itself |
 | [Jobs, sounds and the buzzer](docs/jobs.md) | Lights, foggers, rain, watering, fans, Home Assistant actions, announcements |
-| [Web page and Home Assistant](docs/interface.md) | The /schedule page, entities and actions |
+| [Web page and Home Assistant](docs/interface.md) | The controller's page, entities and actions |
 | [Logging](docs/logging.md) | SD card logs, the log format, `tools/rlog2csv.py` |
 | [Independent watcher](docs/watcher.md) | The optional second controller |
 | [Development](docs/development.md) | Repository layout, tests and checks |

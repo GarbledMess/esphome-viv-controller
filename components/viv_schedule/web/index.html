@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title>Viv Climate Controller</title>
-  <link rel="preload" href="/schedule/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/schedule/style.css">
-  <script type="module" src="/schedule/main.js"></script>
+  <link rel="preload" href="/ui/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/ui/style.css">
+  <script type="module" src="/ui/main.js"></script>
 </head>
 <body>
   <header class="top">
@@ -20,14 +20,18 @@
       <span class="status offline" id="status" role="status">Connecting</span>
       <div class="tools">
         <button class="btn icon" id="theme" aria-pressed="false">Light mode</button>
-        <a class="btn icon" href="/" id="devsettings">All entities</a>
+        <a class="btn icon" href="/?entities" id="devsettings">All entities</a>
       </div>
     </div>
-    <nav class="views" aria-label="Views">
-      <a href="#zones" data-view="zones">Zones</a>
-      <a href="#jobs" data-view="jobs">Jobs</a>
-      <a href="#tests" data-view="tests">Tests</a>
-      <a href="#logs" data-view="logs">Logs</a>
+    <nav class="views" role="tablist" aria-label="Views" id="viewtabs">
+      <a href="#overview" role="tab" id="tab-overview" data-tab="overview" aria-controls="view-overview">Overview</a>
+      <a href="#zones" role="tab" id="tab-zones" data-tab="zones" aria-controls="view-zones">Zones</a>
+      <a href="#heaters" role="tab" id="tab-heaters" data-tab="heaters" aria-controls="view-heaters">Heaters</a>
+      <a href="#aux" role="tab" id="tab-aux" data-tab="aux" aria-controls="view-aux">Aux relays</a>
+      <a href="#jobs" role="tab" id="tab-jobs" data-tab="jobs" aria-controls="view-jobs">Jobs</a>
+      <a href="#tests" role="tab" id="tab-tests" data-tab="tests" aria-controls="view-tests">Tests</a>
+      <a href="#settings" role="tab" id="tab-settings" data-tab="settings" aria-controls="view-settings">Settings</a>
+      <a href="#logs" role="tab" id="tab-logs" data-tab="logs" aria-controls="view-logs">Logs</a>
     </nav>
   </header>
 
@@ -40,196 +44,254 @@
   </div>
 
   <main>
-    <!-- Zones ------------------------------------------------------------------------------>
-    <section data-view="zones" aria-labelledby="zonehead">
-      <div class="view-head">
-        <h2 id="zonehead">Zones</h2>
-        <p>Pick a zone to see its day and edit its schedule.</p>
-      </div>
-      <div class="zones" id="tabs"></div>
-
-      <div class="grid zone">
+    <!-- Overview -------------------------------------------------------------------------->
+    <section id="view-overview" role="tabpanel" aria-labelledby="tab-overview" data-view="overview" hidden>
+      <div class="zones" id="tiles"></div>
+      <div class="grid two">
         <div class="card">
-          <h3 id="dayhead">Today</h3>
-          <canvas id="cday" role="img" aria-label="Today: schedule, temperature and target"></canvas>
-          <div class="legend">
-            <span><i class="sw ink"></i>Schedule</span>
-            <span><i class="sw acc"></i>Temperature</span>
-            <span><i class="sw mute"></i>Target it held</span>
-            <span><i class="sw cool thin"></i>Min and max</span>
-          </div>
+          <h3>Status</h3>
+          <div class="settings" id="ovstatus"></div>
         </div>
-
         <div class="card">
-          <h3>Lamps</h3>
+          <h3>Heaters</h3>
           <div class="lamps" id="kpis"></div>
-          <div class="figures" id="figures"></div>
         </div>
-
-        <div class="card wide">
-          <div class="card-head">
-            <h3>Schedule</h3>
-            <span class="sp"></span>
-            <span class="msg" id="msg"></span>
-          </div>
-          <table class="stack sched">
-            <thead>
-              <tr>
-                <th><span class="tip" tabindex="0" data-tip="When this step starts.">From</span></th>
-                <th><span class="tip" tabindex="0" data-tip="The target it moves to. Targets always stay between the zone's min and 1 °C below its max.">Move to (°C)</span></th>
-                <th><span class="tip" tabindex="0" data-tip="Step: at once. Linear: a straight line. Smooth: an S-curve. Ease-in: starts slowly, like a sunrise. Ease-out: settles gently.">Ramp style</span></th>
-                <th><span class="tip" tabindex="0" data-tip="How long the move takes. 0 is at once.">Ramp (min)</span></th>
-                <th><span class="vh">Remove</span></th>
-              </tr>
-            </thead>
-            <tbody id="rows"></tbody>
-          </table>
-          <div class="btns">
-            <button class="btn" id="add">Add step</button>
-            <button class="btn" id="copy">Copy to all zones</button>
-            <span class="sp"></span>
-            <button class="btn" id="revert">Revert</button>
-            <button class="btn pri" id="save">Save schedule</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="grid two zone-history">
         <div class="card">
-          <h3 id="histhead">Last 24 hours</h3>
-          <canvas id="chist" role="img" aria-label="Temperature and target, last 24 hours"></canvas>
-          <div class="legend">
-            <span><i class="sw acc"></i>Temperature</span>
-            <span><i class="sw mute"></i>Target</span>
-          </div>
-          <canvas id="cout" role="img" aria-label="Lamp outputs, last 24 hours"></canvas>
-          <div class="legend" id="outleg"></div>
+          <h3>Aux relays</h3>
+          <div class="lamps" id="ovrelays"></div>
         </div>
-
         <div class="card">
-          <h3 id="longhead">Long-term history</h3>
-          <div class="btns tight">
-            <select id="lr" aria-label="Period">
-              <option value="7">Last 7 days</option>
-              <option value="30">Last 30 days</option>
-              <option value="90">Last 90 days (daily min and max)</option>
-              <option value="366">Last year (daily min and max)</option>
-            </select>
-            <span class="st" id="longmsg"></span>
-            <a href="#zones" id="lback" hidden>Back to the range</a>
-          </div>
-          <canvas id="clong" role="img" aria-label="Long-term history"></canvas>
-          <div class="legend" id="longleg"></div>
-          <h4><span class="tip" tabindex="0" data-tip="Finds the days a reading went above or below a value. Open a day to see it minute by minute.">Search the last year</span></h4>
-          <div class="btns tight">
-            <select id="qn" aria-label="Reading"></select>
-            <select id="qop" aria-label="Above or below"><option value="&gt;">above</option><option value="&lt;">below</option></select>
-            <input type="number" id="qv" step="0.5" value="40" aria-label="Value">
-            <button class="btn" id="qgo">Search</button>
-          </div>
-          <div id="qres" class="msg"></div>
-          <div id="qspan" class="msg"></div>
+          <h3>Jobs</h3>
+          <div class="lamps" id="ovjobs"></div>
         </div>
       </div>
     </section>
 
-    <!-- Jobs ------------------------------------------------------------------------------->
-    <section data-view="jobs" aria-labelledby="jobhead" hidden>
+    <!-- Zones ------------------------------------------------------------------------------>
+    <section id="view-zones" role="tabpanel" aria-labelledby="tab-zones" data-view="zones" hidden>
       <div class="view-head">
-        <h2 id="jobhead">Jobs</h2>
+        <h2>Zones</h2>
+        <p>Open a zone to see its day, edit its schedule, look back over its history or change its settings.</p>
+      </div>
+      <ul class="items" id="zonelist" aria-label="Zones"></ul>
+      <div class="park" id="zpark" hidden>
+        <div id="zdetail">
+          <div class="subtabs scroll" role="tablist" aria-label="Zone" id="ztabs">
+            <a role="tab" id="ztab-schedule" data-tab="schedule" aria-controls="zp-schedule">Schedule</a>
+            <a role="tab" id="ztab-history" data-tab="history" aria-controls="zp-history">History</a>
+            <a role="tab" id="ztab-settings" data-tab="settings" aria-controls="zp-settings">Settings</a>
+          </div>
+          <div id="zp-schedule" role="tabpanel" aria-labelledby="ztab-schedule" class="grid zone">
+            <div class="card">
+              <h3 id="dayhead">Today</h3>
+              <canvas id="cday" role="img" aria-label="Today: schedule, temperature and target"></canvas>
+              <div class="legend">
+                <span><i class="sw ink"></i>Schedule</span>
+                <span><i class="sw acc"></i>Temperature</span>
+                <span><i class="sw mute"></i>Target it held</span>
+                <span><i class="sw cool thin"></i>Min and max</span>
+              </div>
+            </div>
+
+            <div class="card">
+              <h3>Limits</h3>
+              <div class="figures" id="figures"></div>
+              <h4>Heated by</h4>
+              <div class="lamps" id="zheaters"></div>
+            </div>
+            <div class="card wide">
+              <div class="card-head">
+                <h3>Schedule</h3>
+                <span class="sp"></span>
+                <span class="msg" id="msg"></span>
+              </div>
+              <table class="stack sched">
+                <thead>
+                  <tr>
+                    <th><span class="tip" tabindex="0" data-tip="When this step starts.">From</span></th>
+                    <th><span class="tip" tabindex="0" data-tip="The target it moves to. Targets always stay between the zone's min and 1 °C below its max.">Move to (°C)</span></th>
+                    <th><span class="tip" tabindex="0" data-tip="Step: at once. Linear: a straight line. Smooth: an S-curve. Ease-in: starts slowly, like a sunrise. Ease-out: settles gently.">Ramp style</span></th>
+                    <th><span class="tip" tabindex="0" data-tip="How long the move takes. 0 is at once.">Ramp (min)</span></th>
+                    <th><span class="vh">Remove</span></th>
+                  </tr>
+                </thead>
+                <tbody id="rows"></tbody>
+              </table>
+              <div class="btns">
+                <button class="btn" id="add">Add step</button>
+                <button class="btn" id="copy">Copy to all zones</button>
+                <span class="sp"></span>
+                <button class="btn" id="revert">Revert</button>
+                <button class="btn pri" id="save">Save schedule</button>
+              </div>
+            </div>
+          </div>
+          <div id="zp-history" role="tabpanel" aria-labelledby="ztab-history" hidden>
+          <div class="grid two zone-history">
+            <div class="card">
+              <h3 id="histhead">Last 24 hours</h3>
+              <canvas id="chist" role="img" aria-label="Temperature and target, last 24 hours"></canvas>
+              <div class="legend">
+                <span><i class="sw acc"></i>Temperature</span>
+                <span><i class="sw mute"></i>Target</span>
+              </div>
+              <canvas id="cout" role="img" aria-label="Lamp outputs, last 24 hours"></canvas>
+              <div class="legend" id="outleg"></div>
+            </div>
+
+            <div class="card">
+              <h3 id="longhead">Long-term history</h3>
+              <div class="btns tight">
+                <select id="lr" aria-label="Period">
+                  <option value="7">Last 7 days</option>
+                  <option value="30">Last 30 days</option>
+                  <option value="90">Last 90 days (daily min and max)</option>
+                  <option value="366">Last year (daily min and max)</option>
+                </select>
+                <span class="st" id="longmsg"></span>
+                <a href="#zones" id="lback" hidden>Back to the range</a>
+              </div>
+              <canvas id="clong" role="img" aria-label="Long-term history"></canvas>
+              <div class="legend" id="longleg"></div>
+              <h4><span class="tip" tabindex="0" data-tip="Finds the days a reading went above or below a value. Open a day to see it minute by minute.">Search the last year</span></h4>
+              <div class="btns tight">
+                <select id="qn" aria-label="Reading"></select>
+                <select id="qop" aria-label="Above or below"><option value="&gt;">above</option><option value="&lt;">below</option></select>
+                <input type="number" id="qv" step="0.5" value="40" aria-label="Value">
+                <button class="btn" id="qgo">Search</button>
+              </div>
+              <div id="qres" class="msg"></div>
+              <div id="qspan" class="msg"></div>
+            </div>
+          </div>
+          </div>
+          <div id="zp-settings" role="tabpanel" aria-labelledby="ztab-settings" hidden>
+            <div class="card"><div class="settings" id="zsettings"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Heaters ---------------------------------------------------------------------------->
+    <section id="view-heaters" role="tabpanel" aria-labelledby="tab-heaters" data-view="heaters" hidden>
+      <div class="view-head">
+        <h2>Heaters</h2>
+        <p>One per dimmer channel. Open one for its mode, the zones it heats and its tuning.</p>
+      </div>
+      <ul class="items" id="heaterlist" aria-label="Heaters"></ul>
+    </section>
+
+    <!-- Aux relays ------------------------------------------------------------------------->
+    <section id="view-aux" role="tabpanel" aria-labelledby="tab-aux" data-view="aux" hidden>
+      <div class="view-head">
+        <h2>Aux relays</h2>
+        <p>One per relay on the board. Jobs switch them; open one to switch it by hand or see its use.</p>
+      </div>
+      <ul class="items" id="auxlist" aria-label="Aux relays"></ul>
+    </section>
+
+    <!-- Jobs ------------------------------------------------------------------------------->
+    <section id="view-jobs" role="tabpanel" aria-labelledby="tab-jobs" data-view="jobs" hidden>
+      <div class="view-head">
+        <h2>Jobs</h2>
         <p>Lights, foggers, rain, watering, fans and alerts, on a timer or a reading. Jobs on an aux relay run on the controller with or without Home Assistant.</p>
       </div>
       <div class="card">
-        <table class="stack joblist">
-          <thead><tr><th>#</th><th>Job</th><th>Status</th><th>On</th><th><span class="vh">Actions</span></th></tr></thead>
-          <tbody id="jobs"></tbody>
-        </table>
-        <div id="jed" hidden>
-          <h3 id="jtitle">Job</h3>
-          <fieldset>
-            <legend>When it runs</legend>
-            <div class="jg">
-              <label>Name<input type="text" id="jn" maxlength="40" placeholder="e.g. Fogger"></label>
-              <label>Runs
-                <select id="jrun">
-                  <option value="window">During a time window</option>
-                  <option value="times">At set times</option>
-                  <option value="every">Repeatedly, every few minutes</option>
-                  <option value="when">When a reading crosses a threshold</option>
-                  <option value="always">All the time</option>
-                </select>
-              </label>
-              <div class="field" id="lwin"><span class="tip" tabindex="0" id="winhint" data-tip="">Between</span>
-                <span><input type="time" id="jfrom" aria-label="From"> and <input type="time" id="jto" aria-label="To"></span>
+        <div class="card-head">
+          <h3>Your jobs</h3>
+          <span class="st" id="jcount"></span>
+          <span class="sp"></span>
+          <button class="btn pri" id="jadd">Add job</button>
+        </div>
+        <ul class="items" id="jobs" aria-label="Jobs"></ul>
+        <p class="msg" id="jempty" hidden>No jobs yet. Add one for lights, a fogger, rain, a fan or an alert.</p>
+        <div id="jpark" hidden>
+          <div id="jed" hidden>
+            <fieldset>
+              <legend>When it runs</legend>
+              <div class="jg">
+                <label>Name<input type="text" id="jn" maxlength="40" placeholder="e.g. Fogger"></label>
+                <label>Runs
+                  <select id="jrun">
+                    <option value="window">During a time window</option>
+                    <option value="times">At set times</option>
+                    <option value="every">Repeatedly, every few minutes</option>
+                    <option value="when">When a reading crosses a threshold</option>
+                    <option value="always">All the time</option>
+                  </select>
+                </label>
+                <div class="field" id="lwin"><span class="tip" tabindex="0" id="winhint" data-tip="">Between</span>
+                  <span><input type="time" id="jfrom" aria-label="From"> and <input type="time" id="jto" aria-label="To"></span>
+                </div>
+                <label id="lat">At<input type="text" id="jat" placeholder="08:00, 13:00, 18:30"></label>
+                <label id="levery">Every (minutes)<input type="number" id="jevery" min="1" max="1440"></label>
+                <div class="field" id="lif"><span class="tip" tabindex="0" id="ifhint" data-tip="">When</span>
+                  <span>
+                    <select id="jsrc" aria-label="Reading"></select>
+                    <input type="text" id="jha" aria-label="Home Assistant entity" placeholder="sensor.room_temperature">
+                    <select id="jop" aria-label="Comparison"></select>
+                    <input type="text" id="jthr" aria-label="Threshold" placeholder="60 or 08:00=70, 20:00=85">
+                  </span>
+                </div>
+                <label id="lhys"><span class="tip" tabindex="0" data-tip="How far back past the threshold the reading must go before the job stops. Blank for the default.">Hysteresis</span><input type="number" id="jhys" step="0.5" min="0" placeholder="default"></label>
               </div>
-              <label id="lat">At<input type="text" id="jat" placeholder="08:00, 13:00, 18:30"></label>
-              <label id="levery">Every (minutes)<input type="number" id="jevery" min="1" max="1440"></label>
-              <div class="field" id="lif"><span class="tip" tabindex="0" id="ifhint" data-tip="">When</span>
-                <span>
-                  <select id="jsrc" aria-label="Reading"></select>
-                  <input type="text" id="jha" aria-label="Home Assistant entity" placeholder="sensor.room_temperature">
-                  <select id="jop" aria-label="Comparison"></select>
-                  <input type="text" id="jthr" aria-label="Threshold" placeholder="60 or 08:00=70, 20:00=85">
-                </span>
+            </fieldset>
+            <fieldset>
+              <legend>How long</legend>
+              <div class="jg">
+                <div class="field" id="lfor"><span class="tip" tabindex="0" id="forhint" data-tip="">Each run lasts</span>
+                  <span><input type="number" id="jfor" min="1" step="1" aria-label="Run length">
+                    <select id="jforu" aria-label="Unit"><option value="s">seconds</option><option value="m">minutes</option></select></span>
+                </div>
+                <label>Longest run (min)<input type="number" id="jmax" min="0" step="1" placeholder="no limit"></label>
+                <label>Rest between runs (min)<input type="number" id="jrest" min="0" step="0.5" placeholder="none"></label>
               </div>
-              <label id="lhys"><span class="tip" tabindex="0" data-tip="How far back past the threshold the reading must go before the job stops. Blank for the default.">Hysteresis</span><input type="number" id="jhys" step="0.5" min="0" placeholder="default"></label>
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>How long</legend>
-            <div class="jg">
-              <div class="field" id="lfor"><span class="tip" tabindex="0" id="forhint" data-tip="">Each run lasts</span>
-                <span><input type="number" id="jfor" min="1" step="1" aria-label="Run length">
-                  <select id="jforu" aria-label="Unit"><option value="s">seconds</option><option value="m">minutes</option></select></span>
+            </fieldset>
+            <fieldset>
+              <legend>What it does</legend>
+              <div class="jg">
+                <label><span class="tip" tabindex="0" data-tip="Home Assistant jobs need &quot;Allow the device to perform Home Assistant actions&quot; ticked for this device in Home Assistant.">Switches</span>
+                  <select id="jdo"></select>
+                </label>
+                <label><span class="tip" tabindex="0" data-tip="Played on the buzzer when the job starts: chirp, chime, alert, scram, or an RTTTL tune. Blank for none.">Start sound</span>
+                  <input type="text" id="jsound" placeholder="none"></label>
+                <label class="ha">Home Assistant entity
+                  <input type="text" id="jent" placeholder="switch.viv1_fogger"></label>
+                <label class="ha"><span class="tip" tabindex="0" data-tip="Blank: homeassistant.turn_on on the entity.">Action at start</span><input type="text" id="jstart" placeholder="automatic"></label>
+                <label class="ha"><span class="tip" tabindex="0" data-tip="Blank: the matching turn_off. none for no action.">Action at end</span>
+                  <input type="text" id="jstop" placeholder="automatic"></label>
+                <label class="ha"><span class="tip" tabindex="0" data-tip="Worked out continuously while it runs and sent as {level} whenever it moves by the step, e.g. brightness_pct={level}.">Send a level</span>
+                  <select id="jlsrc"></select>
+                </label>
+                <label class="ha jl" id="ljlha">Level from entity<input type="text" id="jlha" placeholder="sensor.outdoor_temperature"></label>
+                <label class="ha jl"><span class="tip" tabindex="0" data-tip="input=level pairs, comma separated. In between, the level follows a straight line.">Level points</span><input type="text" id="jlpts"></label>
+                <label class="ha jl">Send again when it moves by
+                  <input type="number" id="jlstep" min="0.1" step="0.5" placeholder="1"></label>
+                <label class="ha wide"><span class="tip" tabindex="0" data-tip="One key=value per line. {value}, {level}, {name}, {job} and {alarms} are filled in when it's sent.">Data</span>
+                  <textarea id="jdata" rows="3" placeholder="message=Reptiles: {alarms}"></textarea></label>
               </div>
-              <label>Longest run (min)<input type="number" id="jmax" min="0" step="1" placeholder="no limit"></label>
-              <label>Rest between runs (min)<input type="number" id="jrest" min="0" step="0.5" placeholder="none"></label>
+            </fieldset>
+            <label class="raw"><span class="tip" tabindex="0" data-tip="The job as one line of text, as Home Assistant's job entity holds it. Edit it here if you prefer: the fields above follow.">As text</span>
+              <textarea id="jraw" rows="2" maxlength="255"></textarea></label>
+            <div class="btns">
+              <button class="btn" id="jcancel">Cancel</button>
+              <button class="btn danger" id="jclear">Remove job</button>
+              <span class="sp"></span>
+              <span class="msg" id="jmsg"></span>
+              <button class="btn pri" id="jsave">Save job</button>
             </div>
-          </fieldset>
-          <fieldset>
-            <legend>What it does</legend>
-            <div class="jg">
-              <label><span class="tip" tabindex="0" data-tip="Home Assistant jobs need &quot;Allow the device to perform Home Assistant actions&quot; ticked for this device in Home Assistant.">Switches</span>
-                <select id="jdo"></select>
-              </label>
-              <label><span class="tip" tabindex="0" data-tip="Played on the buzzer when the job starts: chirp, chime, alert, scram, or an RTTTL tune. Blank for none.">Start sound</span>
-                <input type="text" id="jsound" placeholder="none"></label>
-              <label class="ha">Home Assistant entity
-                <input type="text" id="jent" placeholder="switch.viv1_fogger"></label>
-              <label class="ha"><span class="tip" tabindex="0" data-tip="Blank: homeassistant.turn_on on the entity.">Action at start</span><input type="text" id="jstart" placeholder="automatic"></label>
-              <label class="ha"><span class="tip" tabindex="0" data-tip="Blank: the matching turn_off. none for no action.">Action at end</span>
-                <input type="text" id="jstop" placeholder="automatic"></label>
-              <label class="ha"><span class="tip" tabindex="0" data-tip="Worked out continuously while it runs and sent as {level} whenever it moves by the step, e.g. brightness_pct={level}.">Send a level</span>
-                <select id="jlsrc"></select>
-              </label>
-              <label class="ha jl" id="ljlha">Level from entity<input type="text" id="jlha" placeholder="sensor.outdoor_temperature"></label>
-              <label class="ha jl"><span class="tip" tabindex="0" data-tip="input=level pairs, comma separated. In between, the level follows a straight line.">Level points</span><input type="text" id="jlpts"></label>
-              <label class="ha jl">Send again when it moves by
-                <input type="number" id="jlstep" min="0.1" step="0.5" placeholder="1"></label>
-              <label class="ha wide"><span class="tip" tabindex="0" data-tip="One key=value per line. {value}, {level}, {name}, {job} and {alarms} are filled in when it's sent.">Data</span>
-                <textarea id="jdata" rows="3" placeholder="message=Reptiles: {alarms}"></textarea></label>
-            </div>
-          </fieldset>
-          <label class="raw"><span class="tip" tabindex="0" data-tip="What Home Assistant's &quot;Job N&quot; entity holds. Edit it here if you prefer: the fields above follow.">As text</span>
-            <textarea id="jraw" rows="2" maxlength="255"></textarea></label>
-          <div class="btns">
-            <button class="btn" id="jcancel">Cancel</button>
-            <button class="btn danger" id="jclear">Clear this job</button>
-            <span class="sp"></span>
-            <span class="msg" id="jmsg"></span>
-            <button class="btn pri" id="jsave">Save job</button>
           </div>
         </div>
       </div>
     </section>
 
     <!-- Tests ------------------------------------------------------------------------------>
-    <section data-view="tests" aria-labelledby="testshead" hidden>
+    <section id="view-tests" role="tabpanel" aria-labelledby="tab-tests" data-view="tests" hidden>
       <div class="view-head">
-        <h2 id="testshead">Tests</h2>
+        <h2>Tests</h2>
         <p>The checks the controller runs on itself, what each one does, and its settings. Changes save as you make them.</p>
       </div>
-      <div class="grid two" id="testcards">
+      <div class="items" id="testcards">
         <div class="card" id="selftest">
           <div class="card-head">
             <h3>Relay self-test</h3>
@@ -262,30 +324,56 @@
       </div>
     </section>
 
-    <!-- Logs ------------------------------------------------------------------------------->
-    <section data-view="logs" aria-labelledby="logshead" hidden>
+    <!-- Settings ------------------------------------------------------------------------>
+    <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
       <div class="view-head">
-        <h2 id="logshead">Logs</h2>
-        <p>The SD card, how much each relay has been used, and what the controller has done.</p>
+        <h2>Settings</h2>
+        <p>Everything else the controller has, in groups. Changes save as you make them.</p>
       </div>
-      <div class="grid two">
-        <div class="card">
-          <h3>SD card</h3>
-          <div class="kpis" id="sdk"></div>
-          <h4>Log files</h4>
-          <div id="files" class="files msg">–</div>
+      <ul class="items" id="settinglist" aria-label="Settings"></ul>
+    </section>
+
+    <!-- Logs ------------------------------------------------------------------------------->
+    <section id="view-logs" role="tabpanel" aria-labelledby="tab-logs" data-view="logs" hidden>
+      <div class="subtabs scroll" role="tablist" aria-label="Logs" id="logtabs">
+        <a href="#logs/events" role="tab" id="ltab-events" data-tab="events" aria-controls="lp-events">Events</a>
+        <a href="#logs/device" role="tab" id="ltab-device" data-tab="device" aria-controls="lp-device">Device log</a>
+        <a href="#logs/sd" role="tab" id="ltab-sd" data-tab="sd" aria-controls="lp-sd">SD card</a>
+        <a href="#logs/relays" role="tab" id="ltab-relays" data-tab="relays" aria-controls="lp-relays">Relay use</a>
+      </div>
+      <div class="card" id="lp-events" role="tabpanel" aria-labelledby="ltab-events">
+        <div class="logbar">
+          <input type="search" id="efilter" placeholder="Filter" aria-label="Filter the events">
+          <span class="st" id="ecount"></span>
         </div>
-        <div class="card">
-          <h3>Relays</h3>
-          <table>
-            <thead><tr><th>Relay</th><th>State</th><th class="num">Switch-ons</th><th class="num">On-time (h)</th></tr></thead>
-            <tbody id="relays"></tbody>
-          </table>
+        <ol class="loglines" id="events" aria-label="Events, newest first"></ol>
+      </div>
+      <div class="card" id="lp-device" role="tabpanel" aria-labelledby="ltab-device" hidden>
+        <div class="logbar">
+          <input type="search" id="dfilter" placeholder="Filter" aria-label="Filter the device log">
+          <select id="dlevel" aria-label="Level">
+            <option value="E">Errors</option>
+            <option value="W">Warnings and errors</option>
+            <option value="I" selected>Info and above</option>
+            <option value="D">Everything</option>
+          </select>
+          <button class="btn" id="dpause" aria-pressed="false">Pause</button>
+          <button class="btn" id="dclear">Clear</button>
+          <span class="st" id="dcount"></span>
         </div>
-        <div class="card wide-two">
-          <h3>Recent events</h3>
-          <pre id="events"></pre>
-        </div>
+        <ol class="loglines" id="devlog" aria-label="Device log, newest first"></ol>
+        <p class="note">Live from the controller since this page was opened, newest first; the last 500 lines are kept.</p>
+      </div>
+      <div class="card" id="lp-sd" role="tabpanel" aria-labelledby="ltab-sd" hidden>
+        <div class="kpis" id="sdk"></div>
+        <h4>Log files</h4>
+        <div id="files" class="files msg">–</div>
+      </div>
+      <div class="card" id="lp-relays" role="tabpanel" aria-labelledby="ltab-relays" hidden>
+        <table>
+          <thead><tr><th>Relay</th><th>State</th><th class="num">Switch-ons</th><th class="num">On-time (h)</th></tr></thead>
+          <tbody id="relays"></tbody>
+        </table>
       </div>
     </section>
   </main>

@@ -1,4 +1,4 @@
-"""Vivarium schedules, jobs, 24 h history, SD logging, event log and the /schedule page (web/)."""
+"""Vivarium schedules, jobs, 24 h history, SD logging, event log and the controller's web page (web/)."""
 
 import gzip
 from pathlib import Path
@@ -47,6 +47,8 @@ CONF_FREE_SPACE = "free_space"
 viv_schedule_ns = cg.esphome_ns.namespace("viv_schedule")
 VivSchedule = viv_schedule_ns.class_("VivSchedule", cg.PollingComponent)
 RunJobButton = viv_schedule_ns.class_("RunJobButton", button.Button)
+WebEntry = viv_schedule_ns.class_("WebEntry", cg.Component)
+CONF_WEB_ENTRY_ID = "web_entry_id"
 
 ZONE_SCHEMA = cv.Schema(
     {
@@ -105,6 +107,8 @@ SD_SCHEMA = cv.Schema(
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(VivSchedule),
+        # Serves the page at / (registered before web_server's own handler for /).
+        cv.GenerateID(CONF_WEB_ENTRY_ID): cv.declare_id(WebEntry),
         cv.Required(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
         cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1)),
         cv.Optional(CONF_HEATERS, default=[]): cv.ensure_list(HEATER_SCHEMA),
@@ -196,6 +200,7 @@ async def to_code(config):
     if config[CONF_WEB_UI] and "web_server_base" in CORE.loaded_integrations:
         cg.add_define("VIV_SCHEDULE_WEB")
         _add_web_assets(var)
+        await cg.register_component(cg.new_Pvariable(config[CONF_WEB_ENTRY_ID], var), {})
 
 
 WEB_DIR = Path(__file__).parent / "web"
@@ -205,9 +210,9 @@ CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascri
 
 
 def _add_web_assets(var):
-    """Compresses web/ into flash: index.html at /schedule, everything else at /schedule/<name>."""
+    """Compresses web/ into flash: index.html at /, everything else at /ui/<name>."""
     for f in sorted(p for p in WEB_DIR.iterdir() if p.suffix in CONTENT_TYPES):
         data = gzip.compress(f.read_bytes(), mtime=0)
         array = cg.shared_progmem_array("viv_web_asset", cg.uint8, cg.ArrayInitializer(*data))
-        path = "/schedule" if f.name == "index.html" else f"/schedule/{f.name}"
+        path = "/" if f.name == "index.html" else f"/ui/{f.name}"
         cg.add(var.add_web_asset(path, CONTENT_TYPES[f.suffix], array, len(data)))

@@ -203,7 +203,7 @@ void VivSchedule::dump_config() {
   for (int z = 0; z < this->zone_count(); z++)
     ESP_LOGCONFIG(TAG, "  %s: %s", this->zones_[z].name.c_str(), this->get_schedule_string(z).c_str());
 #ifdef VIV_SCHEDULE_WEB
-  ESP_LOGCONFIG(TAG, "  Web UI: /schedule");
+  ESP_LOGCONFIG(TAG, "  Web UI: / (ESPHome's page at /?entities)");
 #endif
 }
 
@@ -572,14 +572,46 @@ void send_ok(AsyncWebServerRequest *request) {
   send_json(request, 200, doc);
 }
 
+constexpr const char *OLD_PAGE = "/schedule";  // the page's address before it moved to /
+
 }  // namespace
+
+bool PageHandler::canHandle(AsyncWebServerRequest *request) const {
+  if (request->method() != HTTP_GET)
+    return false;
+  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
+  StringRef url = request->url_to(buf);
+  if (url == OLD_PAGE)
+    return true;
+  if (url == "/" && request->hasArg("entities"))
+    return false;  // ESPHome's own page
+  return this->parent_->find_web_asset(url.c_str(), url.size()) != nullptr;
+}
+
+void PageHandler::handleRequest(AsyncWebServerRequest *request) {
+  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
+  StringRef url = request->url_to(buf);
+  const WebAsset *asset = this->parent_->find_web_asset(url.c_str(), url.size());
+  if (asset == nullptr) {
+    request->redirect("/");
+    return;
+  }
+  AsyncWebServerResponse *response = request->beginResponse(200, asset->content_type, asset->data, asset->size);
+  response->addHeader("Content-Encoding", "gzip");
+  request->send(response);
+}
+
+void WebEntry::setup() {
+  auto *handler = new PageHandler(this->parent_);  // NOLINT(cppcoreguidelines-owning-memory)
+  web_server_base::global_web_server_base->add_handler(handler);
+}
 
 bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
   char buf[AsyncWebServerRequest::URL_BUF_SIZE];
   StringRef url = request->url_to(buf);
   const std::string u(url.c_str(), url.size());
   if (request->method() == HTTP_GET)
-    return this->parent_->find_web_asset(url.c_str(), url.size()) != nullptr || is_api_get(u);
+    return is_api_get(u);
   if (request->method() == HTTP_POST)
     return u == "/api/schedule" || u == "/api/jobs" || u == "/api/selftest";
   return false;
@@ -596,12 +628,6 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
       this->post_self_test_(request);
     else
       this->post_schedule_(request);
-    return;
-  }
-  if (const WebAsset *asset = this->parent_->find_web_asset(url.c_str(), url.size())) {
-    AsyncWebServerResponse *response = request->beginResponse(200, asset->content_type, asset->data, asset->size);
-    response->addHeader("Content-Encoding", "gzip");
-    request->send(response);
     return;
   }
   this->get_api_(request, u);

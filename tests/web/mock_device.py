@@ -5,7 +5,9 @@ Run it on its own to work on the page:  python tests/web/mock_device.py [port]
 
 from __future__ import annotations
 
+import ast
 import datetime
+import gzip
 import http.server
 import json
 import math
@@ -16,8 +18,29 @@ import threading
 import time
 import urllib.parse
 
-WEB = Path(__file__).resolve().parents[2] / "components" / "viv_schedule" / "web"
-CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
+COMPONENT = Path(__file__).resolve().parents[2] / "components" / "viv_schedule"
+WEB = COMPONENT / "web"
+
+
+def firmware_content_types() -> dict[str, str]:
+    """CONTENT_TYPES from the component's __init__.py: the file types the firmware embeds."""
+    tree = ast.parse((COMPONENT / "__init__.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "CONTENT_TYPES" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise LookupError("CONTENT_TYPES not found in components/viv_schedule/__init__.py")
+
+
+def embedded_assets() -> dict[str, tuple[str, bytes]]:
+    """The page as the firmware serves it (_add_web_assets in __init__.py): only the files it
+    embeds, at exact paths, gzip-compressed. URL path -> (content type, gzip bytes)."""
+    types = firmware_content_types()
+    assets = {}
+    for f in sorted(p for p in WEB.iterdir() if p.suffix in types):
+        path = "/" if f.name == "index.html" else f"/ui/{f.name}"
+        assets[path] = (types[f.suffix], gzip.compress(f.read_bytes(), mtime=0))
+    return assets
+
 
 NOW = int(time.time())
 TODAY = NOW // 86400
@@ -90,7 +113,95 @@ def initial_jobs() -> list[dict]:
 
 
 def num(value: float, lo: float, hi: float, step: float, uom: str) -> dict:
-    return {"value": value, "min_value": lo, "max_value": hi, "step": step, "uom": uom}
+    """A number entity's JSON. ESPHome sends a number's value, min, max and step as strings."""
+    return {"value": f"{value:g}", "min_value": f"{lo:g}", "max_value": f"{hi:g}", "step": f"{step:g}", "uom": uom}
+
+
+def sel(value: str, *options: str) -> dict:
+    return {"value": value, "option": list(options)}
+
+
+def _zone_entities(n: int, name: str) -> dict[tuple[str, str], dict]:
+    return {
+        ("sensor", f"Zone {n} temperature"): {"value": 30.1, "uom": "°C"},
+        ("sensor", f"Zone {n} humidity"): {"value": 60.0, "uom": "%"},
+        ("number", f"Zone {n} min temperature"): num(20, 5, 40, 0.5, "°C"),
+        ("number", f"Zone {n} max temperature"): num(42, 20, 60, 0.5, "°C"),
+        ("sensor", f"Zone {n} current target"): {"value": 31.0, "uom": "°C"},
+        ("text_sensor", f"Zone {n} schedule"): {"value": f"{name}: 07:30=34/ease-in/90;19:30=24/smooth/90"},
+        ("binary_sensor", f"Zone {n} probe fault"): {"value": False},
+        ("binary_sensor", f"Zone {n} below min"): {"value": False},
+        ("binary_sensor", f"Zone {n} at max limit"): {"value": False},
+    }
+
+
+def _heater_entities(n: int) -> dict[tuple[str, str], dict]:
+    found = {
+        ("sensor", f"Heater {n} output"): {"value": 40.0, "uom": "%"},
+        ("select", f"Heater {n} mode"): sel("Auto", "Auto", "Manual", "Off"),
+        ("number", f"Heater {n} manual output"): num(0, 0, 100, 1, "%"),
+        ("select", f"Heater {n} regulates on"): sel("Hottest linked zone", "Hottest linked zone", "Average"),
+        ("sensor", f"Heater {n} regulated temperature"): {"value": 30.1, "uom": "°C"},
+        ("number", f"Heater {n} PID Kp"): num(8, 0, 100, 0.1, ""),
+        ("number", f"Heater {n} PID Ki"): num(0.02, 0, 1, 0.001, ""),
+        ("binary_sensor", f"Heater {n} autotune running"): {"value": False},
+        ("binary_sensor", f"Heater {n} lamp or dimmer fault"): {"value": False},
+        ("binary_sensor", f"Heater {n} can't reach target"): {"value": False},
+        ("binary_sensor", f"Heater {n} has no zone linked"): {"value": False},
+        ("button", f"Heater {n} retune now"): {},
+    }
+    for z in range(1, len(ZONES) + 1):
+        found["switch", f"Heater {n} linked to zone {z}"] = {"value": z == min(n, len(ZONES))}
+    return found
+
+
+def _aux_entities(n: int) -> dict[tuple[str, str], dict]:
+    return {
+        ("select", f"Aux {n} mode"): sel("Jobs", "Jobs", "On", "Off"),
+        ("switch", f"Aux {n} relay"): {"value": False},
+    }
+
+
+def grouped_entities() -> dict[tuple[str, str], dict]:
+    """The device's entities in the sections of ESPHome's page (sorting groups), as the page gets
+    them from /events. Includes the ones in initial_entities(), which carry their values."""
+    groups: dict[str, dict[tuple[str, str], dict]] = {
+        "Status": {
+            ("binary_sensor", "SCRAM tripped"): {},
+            ("text_sensor", "SCRAM reason"): {},
+            ("text_sensor", "Alarms"): {},
+            ("button", "SCRAM reset"): {},
+            ("button", "Silence buzzer"): {},
+            ("binary_sensor", "Any alarm"): {"value": False},
+        },
+        **{f"Zone {n}": _zone_entities(n, z) for n, z in enumerate(ZONES, 1)},
+        **{f"Heater {n}": _heater_entities(n) for n in range(1, 5)},
+        "Aux relays": {k: v for n in range(1, 5) for k, v in _aux_entities(n).items()},
+        "Jobs": {("text", "Job 1"): {"value": ""}, ("switch", "Job 1 enabled"): {"value": True}},
+        "Settings": {
+            ("number", "SCRAM margin above zone max"): num(3, 1, 10, 0.5, "°C"),
+            ("switch", "Buzzer"): {"value": True},
+            ("number", "Buzzer volume"): num(60, 0, 100, 5, "%"),
+            ("switch", "Automatic PID tuning"): {"value": True},
+            ("select", "Lost probe response"): {},
+        },
+        "Self-tests and logging": {
+            ("text_sensor", "Self-test"): {},
+            ("button", "Run self-test"): {},
+            ("switch", "Independent watcher fitted"): {},
+        },
+        "": {
+            ("sensor", "WiFi signal"): {"value": -61.0, "uom": "dBm"},
+            ("text_sensor", "Firmware version"): {"value": "2026.12.17"},
+            ("button", "Restart"): {},
+        },
+    }
+    found = {}
+    for g, (group, members) in enumerate(groups.items()):
+        for w, (key, e) in enumerate(members.items(), 1):
+            info = {"sorting_group": group, "sorting_weight": float(w)} if group else {}
+            found[key] = {**e, **info, "group_weight": g}
+    return found
 
 
 def initial_entities() -> dict[tuple[str, str], dict]:
@@ -129,6 +240,50 @@ def initial_entities() -> dict[tuple[str, str], dict]:
     }
 
 
+def entity_json(domain: str, name: str, e: dict, detail: bool) -> dict:
+    """An entity as ESPHome's web server sends it; `detail` adds what detail=all adds."""
+    found = {k: v for k, v in e.items() if k != "group_weight"}
+    if not detail:
+        found = {k: v for k, v in found.items() if k not in ("sorting_group", "sorting_weight")}
+    found["id"] = f"{domain}/{name}"
+    if detail:
+        found |= {"domain": domain, "name": name}
+    return found
+
+
+def event(kind: str, data) -> str:
+    text = data if isinstance(data, str) else json.dumps(data)
+    return f"event: {kind}\ndata: {text}\n\n"
+
+
+ESC = "\x1b"
+LOG_LINES = [
+    f"{ESC}[0;32m[I][app:100]: ESPHome version 2026.11.0 compiled on Dec 17 2026{ESC}[0m",
+    f"{ESC}[0;35m[C][viv_schedule:201]: Viv schedule:{ESC}[0m",
+    f"{ESC}[0;33m[W][modbus:098]: Stop waiting for response from 1 208651us after last send{ESC}[0m",
+    f"{ESC}[0;33m[W][modbus:1276]: Clearing buffer of 2 bytes - timeout after partial response{ESC}[0m",
+    f"{ESC}[0;32m[I][viv_schedule:390]: Event: Relay check OK again{ESC}[0m",
+    f"{ESC}[1;31m[20:33:15][E][viv_control:430]: SELF-TEST FAULT: SCRAM relay stuck closed{ESC}[0m",
+    f"{ESC}[0;36m[D][sensor:131]: 'Zone 1 temperature' >> 30.1 °C{ESC}[0m",
+]
+
+
+def merge(grouped: dict, plain: dict) -> dict:
+    """Every entity, with the values from initial_entities() and the sections from grouped_entities()."""
+    found = {key: dict(e) for key, e in grouped.items()}
+    tests = next(e for e in grouped.values() if e.get("sorting_group") == "Self-tests and logging")
+    for w, (key, e) in enumerate(plain.items(), 100):
+        found.setdefault(
+            key,
+            {
+                "sorting_group": tests["sorting_group"],
+                "sorting_weight": float(w),
+                "group_weight": tests["group_weight"],
+            },
+        ).update(e)
+    return found
+
+
 def set_entity(device: Device, domain: str, name: str, action: str, q: dict) -> int:
     """POST /<domain>/<name>/<action>, as ESPHome's web server takes them; returns the status."""
     e = device.entities.get((domain, name))
@@ -136,15 +291,17 @@ def set_entity(device: Device, domain: str, name: str, action: str, q: dict) -> 
         return 404
     if domain == "number" and action == "set":
         v = float(q.get("value", "nan"))
-        if not e["min_value"] <= v <= e["max_value"]:
+        if not float(e["min_value"]) <= v <= float(e["max_value"]):
             return 400
-        e["value"] = v
+        e["value"] = f"{v:g}"
     elif domain == "select" and action == "set":
         if q.get("option") not in e["option"]:
             return 400
         e["value"] = q["option"]
     elif domain == "switch" and action in ("turn_on", "turn_off"):
         e["value"] = action == "turn_on"
+    elif domain == "text" and action == "set":
+        e["value"] = q.get("value", "")
     elif not (domain == "button" and action == "press"):
         return 404
     return 200
@@ -155,7 +312,7 @@ class Device:
 
     def __init__(self) -> None:
         self.jobs = initial_jobs()
-        self.entities = initial_entities()
+        self.entities = merge(grouped_entities(), initial_entities())
         self.posts: list[tuple[str, dict]] = []
         self.state = {
             "valid": True,
@@ -278,7 +435,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
-        if url.path == "/schedule" or url.path.startswith("/schedule/"):
+        if url.path == "/schedule":
+            return self.redirect("/")
+        if url.path == "/events":
+            return self.serve_events()
+        if url.path == "/" and "entities" in q:
+            return self.send(b"ESPHome entities", "text/plain")
+        if url.path == "/" or url.path.startswith("/ui/"):
             return self.serve_file(url.path)
         route = {
             "/api/state": lambda: self.device.state,
@@ -289,22 +452,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/logsummary": lambda: log_summary(q),
         }.get(url.path)
         if route is None:
-            return self.get_entity(url.path)
+            return self.get_entity(url.path, q)
         return self.send(route())
 
-    def get_entity(self, path: str):
+    def get_entity(self, path: str, q: dict):
         parts = [urllib.parse.unquote(p) for p in path.split("/")[1:]]
         e = self.device.entities.get(tuple(parts)) if len(parts) == 2 else None
         if e is None:
             return self.send({"error": "not found"}, code=404)
-        return self.send(e)
+        return self.send(entity_json(parts[0], parts[1], e, q.get("detail") == "all"))
+
+    def serve_events(self):
+        """ESPHome's event stream, as the device sends it to a new client: the config, the
+        sections, every entity in full, then log lines. The mock then closes it, asking the browser
+        not to reconnect for an hour."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        out = ["retry: 3600000\n\n", event("ping", {"title": "viv-controller", "log": True, "lang": "en"})]
+        groups = sorted({(e["group_weight"], e.get("sorting_group", "")) for e in self.device.entities.values()})
+        out += [event("sorting_group", {"name": g, "sorting_weight": w * 10}) for w, g in groups if g]
+        out += [event("state", entity_json(d, n, e, True)) for (d, n), e in self.device.entities.items()]
+        out += [event("log", line) for line in LOG_LINES]
+        self.wfile.write("".join(out).encode())
+
+    def redirect(self, location: str):
+        """As the device: /schedule, the page's old address, goes to /."""
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.end_headers()
 
     def serve_file(self, path: str):
-        name = "index.html" if path == "/schedule" else path.removeprefix("/schedule/")
-        f = WEB / name
-        if not f.is_file() or f.parent != WEB:
+        """Only what the firmware embeds, read fresh so edits show on reload."""
+        asset = embedded_assets().get(path)
+        if asset is None:
             return self.send({"error": "not found"}, code=404)
-        return self.send(f.read_bytes(), CONTENT_TYPES.get(f.suffix, "text/plain"))
+        content_type, data = asset
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        return None
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
@@ -342,5 +533,5 @@ def serve(port: int = 0) -> tuple[http.server.ThreadingHTTPServer, Device]:
 
 if __name__ == "__main__":
     srv, _ = serve(int(sys.argv[1]) if len(sys.argv) > 1 else 8790)
-    print(f"http://127.0.0.1:{srv.server_address[1]}/schedule")
+    print(f"http://127.0.0.1:{srv.server_address[1]}/")
     threading.Event().wait()

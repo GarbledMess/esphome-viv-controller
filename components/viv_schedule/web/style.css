@@ -1,11 +1,11 @@
-/* The controller's own page (/schedule). No external resources: it works offline.
+/* The controller's own page (served at /). No external resources: it works offline.
    Dark by default ("basalt"); the header button switches to light ("lichen"), remembered in
    this browser. Amber is the lamps' heat and the one accent; teal is the zone limits.
    Type: Atkinson Hyperlegible Next, made for legibility, with tabular figures for readings. */
 
 @font-face {
   font-family: "Atkinson Hyperlegible Next";
-  src: url("/schedule/atkinson-hyperlegible-next.woff2") format("woff2");
+  src: url("/ui/atkinson-hyperlegible-next.woff2") format("woff2");
   font-weight: 200 800;
   font-display: swap;
 }
@@ -184,7 +184,31 @@ a { color: var(--heat); text-underline-offset: 2px; }
 }
 
 .views a:hover { color: var(--ink); }
-.views a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--heat); }
+.views a[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--heat); }
+
+/* Tabs inside a view (a zone's parts, the logs) */
+.subtabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 14px;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.subtabs a {
+  flex: 0 0 auto;
+  padding: 6px 12px 8px;
+  color: var(--mute);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 15px;
+  border-bottom: 3px solid transparent;
+  cursor: pointer;
+}
+
+.subtabs a:hover { color: var(--ink); }
+.subtabs a[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--heat); }
 
 /* SCRAM / alarm banner under the header */
 .banner {
@@ -265,8 +289,8 @@ main { max-width: 1240px; margin: 0 auto; padding: 20px; }
   cursor: pointer;
 }
 
-.zone-tile:hover { border-color: var(--mute); }
-.zone-tile[aria-pressed="true"] { border-color: var(--heat); box-shadow: inset 0 0 0 1px var(--heat); }
+a.zone-tile { text-decoration: none; }
+.zone-tile:hover { border-color: var(--heat); }
 .zone-tile .name { font-weight: 700; }
 .zone-tile .temp { font-size: 40px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .zone-tile .temp small { font-size: 20px; font-weight: 600; color: var(--mute); }
@@ -413,15 +437,55 @@ th.num, td.num { text-align: right; }
   table.sched tr { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
   table.sched td.actions { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
 
-  /* Jobs: name and its on switch, then the status, then the buttons */
-  table.joblist tr { grid-template-columns: minmax(0, 1fr) auto; }
-  table.joblist td.jobno { display: none; }
-  table.joblist td.jobname { font-weight: 700; }
-  table.joblist td.jobon { grid-column: 2; grid-row: 1; display: flex; align-items: center; gap: 6px; }
-  table.joblist td.jobon::before { content: "On"; font-size: 13px; color: var(--mute); }
-  table.joblist td.jobstatus, table.joblist td.actions { grid-column: 1 / -1; }
-  table.joblist td:empty { display: none; }
 }
+
+/* ---------------------------------------------------------------------------------------
+   Lists of items (jobs, zones, heaters, …): a row that opens to show or edit the item
+   --------------------------------------------------------------------------------------- */
+.items { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.item { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.item.open { border-color: var(--heat); }
+.item-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 6px 12px 6px 6px; }
+
+.item-toggle {
+  flex: 1 1 16em;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 6px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item-toggle::before {
+  content: "";
+  grid-row: 1 / span 2;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--mute);
+  border-bottom: 2px solid var(--mute);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+
+.item-toggle[aria-expanded="true"]::before { transform: rotate(45deg); }
+.item-name { font-weight: 700; overflow-wrap: anywhere; }
+.item-sub { grid-column: 2; color: var(--mute); font-size: 14px; overflow-wrap: anywhere; }
+.item-extra { display: inline-flex; align-items: center; gap: 8px; }
+.item-extra:empty { display: none; }
+.item-body > .settings, .item-body > .note { margin-top: 8px; }
+#zdetail { padding-top: 12px; }
+.setting .value { font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.item-on { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--mute); }
+.item-body { padding: 4px 16px 16px; border-top: 1px solid var(--line); }
+#testcards .item.open .item-sub { display: none; }  /* the body starts with the whole explanation */
+.item-body > #jed { margin-top: 0; border-top: 0; padding-top: 12px; }
 
 /* ---------------------------------------------------------------------------------------
    Forms (job editor, tests)
@@ -458,14 +522,16 @@ label.raw { margin-top: 12px; }
 .setting .label { font-weight: 600; }
 .setting .hint { grid-column: 1; font-size: 14px; color: var(--mute); }
 .setting .control { grid-row: 1 / span 2; grid-column: 2; display: flex; align-items: center; gap: 8px; justify-self: end; }
+.setting:not(:has(.hint)) .control { grid-row: 1; }
 .setting .unit { color: var(--mute); min-width: 2.2em; font-size: 14px; }
 .setting .saved { font-size: 13px; color: var(--ok); min-width: 3.5em; }
+.setting .saved:empty { min-width: 0; }
 .setting .saved.err { color: var(--danger); }
 .setting select { max-width: 17em; }
 
 @media (width <= 520px) {
-  .setting { grid-template-columns: minmax(0, 1fr); }
-  .setting .control { grid-row: auto; grid-column: 1; justify-self: stretch; flex-wrap: wrap; }
+  .setting:not(.ro) { grid-template-columns: minmax(0, 1fr); }
+  .setting:not(.ro) .control { grid-row: auto; grid-column: 1; justify-self: stretch; flex-wrap: wrap; }
   .setting select { flex: 1 1 12em; width: 100%; max-width: 100%; }
 }
 
@@ -513,7 +579,37 @@ label.raw { margin-top: 12px; }
    --------------------------------------------------------------------------------------- */
 .files { display: grid; gap: 6px; }
 .files .file { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; overflow-wrap: anywhere; }
-#events { font-family: ui-monospace, monospace; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; max-height: 360px; overflow-y: auto; }
+
+/* Events and the device log: a box of their own that scrolls, newest first */
+.logbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.logbar input[type="search"] { flex: 1 1 14em; }
+
+.loglines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-height: 8em;
+  max-height: min(60vh, 560px);
+  overflow-y: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.loglines li { display: flex; gap: 4px 12px; flex-wrap: wrap; padding: 4px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.loglines li > span:last-child { flex: 1 1 20em; min-width: 0; }
+.loglines time { color: var(--mute); white-space: nowrap; }
+.loglines .tag { color: var(--cool); }
+.loglines li.warn { color: var(--heat); }
+.loglines li.err { color: var(--danger); }
+
+/* Overview lines: a name, its state; each opens its view */
+.ov-line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.ov-line:last-child { border-bottom: 0; }
+.ov-line:hover span:first-child { color: var(--heat); }
+.ov-line span:last-child { text-align: right; overflow-wrap: anywhere; }
 
 .kpis { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .kpi { background: var(--raised); border-radius: 8px; padding: 10px 14px; min-width: 8em; }
@@ -552,8 +648,8 @@ label.raw { margin-top: 12px; }
    --------------------------------------------------------------------------------------- */
 @media (width <= 600px) {
   .bar { padding: 10px 14px 0; }
-  .views { padding: 4px 6px 0; }
-  .views a { padding: 8px 10px 10px; }
+  .views { padding: 2px 6px 0; flex-wrap: wrap; }
+  .views a { padding: 6px 8px 8px; font-size: 15px; }
   main { padding: 14px; }
   .banner { padding: 0 14px; }
   .card { padding: 14px; }
@@ -562,5 +658,10 @@ label.raw { margin-top: 12px; }
   .zone-tile { padding: 12px; }
   .zone-tile .temp { font-size: 30px; }
   .zone-tile .temp small { font-size: 16px; }
+
+  /* A list item's status and controls go on a row of their own, under its name */
+  .item-toggle { flex-basis: 100%; }
+  .item-head { row-gap: 0; padding-bottom: 10px; }
+  .item-toggle + * { margin-left: 30px; }
   .tools .btn { min-height: 32px; padding: 4px 10px; font-size: 14px; }
 }

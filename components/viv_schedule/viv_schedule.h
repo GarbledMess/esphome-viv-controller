@@ -110,6 +110,30 @@ class ScheduleWebHandler : public AsyncWebHandler {
 #endif
   VivSchedule *parent_;
 };
+
+/// Serves the controller's page: index.html at /, its files at /ui/<name>. /schedule (the page's old
+/// address) redirects to /. ESPHome's own entity page stays at /?entities.
+class PageHandler : public AsyncWebHandler {
+ public:
+  explicit PageHandler(const VivSchedule *parent) : parent_(parent) {}
+  bool canHandle(AsyncWebServerRequest *request) const override;
+  void handleRequest(AsyncWebServerRequest *request) override;
+
+ protected:
+  const VivSchedule *parent_;
+};
+
+/// Registers PageHandler before ESPHome's web_server registers its own handler for /: the server
+/// asks its handlers in the order they were added, and VivSchedule sets up too late for that.
+class WebEntry : public Component {
+ public:
+  explicit WebEntry(const VivSchedule *parent) : parent_(parent) {}
+  void setup() override;
+  float get_setup_priority() const override { return setup_priority::WIFI; }  // web_server is WIFI - 1
+
+ protected:
+  const VivSchedule *parent_;
+};
 #endif
 
 /// One Home Assistant state a job listens to. The API keeps pointers to `entity` and
@@ -296,7 +320,7 @@ class VivSchedule : public PollingComponent
 
   int zone_count() const { return static_cast<int>(this->zones_.size()); }
 
-  /// A file of the /schedule page (from __init__.py, at build time).
+  /// A file of the controller's page (from __init__.py, at build time).
   void add_web_asset(const char *path, const char *content_type, const uint8_t *data, size_t size) {
     this->web_assets_.push_back({path, content_type, data, size});
   }

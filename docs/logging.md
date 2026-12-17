@@ -31,7 +31,7 @@ Files, in `/logs` on the card:
 
 ## Viewing and downloading
 
-The `/schedule` page has a **Long-term history** card:
+Each zone's **History** tab on the controller's page has a **Long-term history** card:
 - the last 7 or 30 days in detail, or the last 90 days or year as daily min/max;
 - **Search the last year:** for example, "Hot end temperature above 40". It lists the matching days. Click one to see that day minute by minute, with the exact times above the threshold.
 

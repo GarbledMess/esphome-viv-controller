@@ -55,7 +55,7 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 ## Self-test schedule
 
 The relay proof test runs on **Self-test schedule**, a cron schedule: 12:00 every day by default.
-Set it on /schedule under **Relay self-test** (every day, chosen days at a time, or custom cron), or
+Set it on the controller's page, **Tests** tab, under **Relay self-test** (every day, chosen days at a time, or custom cron), or
 as the "Self-test schedule" text entity in Home Assistant. The fields are minute, hour,
 day-of-month, month, day-of-week (0 or 7 is Sunday); `30 3 * * 0` is 03:30 on Sundays and
 `0 12 1 * *` is noon on the 1st of each month. The minute must be a single number, so it runs at
@@ -65,7 +65,7 @@ it at once. Each test takes the lamps and aux outputs off for 10–25 s, so pick
 
 ## The Tests settings
 
-On the **Tests** view of `/schedule` (and as config entities in Home Assistant, from
+On the **Tests** tab of the controller's page (and as config entities in Home Assistant, from
 `packages/controller/tests.yaml`). The ranges are limited on purpose: nothing here can turn off a
 check that trips SCRAM.
 

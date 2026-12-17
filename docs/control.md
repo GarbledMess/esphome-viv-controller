@@ -68,7 +68,7 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 The standard controller has 3 zones, 4 heaters and 4 aux relays, set in
 `packages/controller/vivarium.yaml`. There's no fixed limit on zones, heaters, aux relays or jobs: the
 firmware takes as many as you configure, and everything else follows from that: jobs accept `z1`–`zN`, `h1`–`hN` and `aux1`–`auxN` for the
-counts you have, and the `/schedule` page offers the same.
+counts you have, and the controller's page offers the same.
 
 To add a zone (a fourth probe, say):
 

@@ -1,4 +1,4 @@
-// SD card status, relay statistics, events and the log files.
+// SD card status, relay statistics, the controller's events and the log files.
 
 import { getJson } from './api.js';
 import { dayLabel, ymd } from './chart.js';
@@ -31,9 +31,27 @@ export function renderLog() {
         h('td', { class: 'num' }, String(r.count)),
         h('td', { class: 'num' }, r.hours === null ? '–' : r.hours.toFixed(1)))),
   );
-  // "2026-11-18 08:00:00,Controller started" -> "2026-11-18 08:00  Controller started"
-  const events = (app.state.events || []).map((e) => e.replace(/^(\S+ \d\d:\d\d):\d\d,/, '$1  '));
-  $('#events').textContent = events.join('\n') || 'Nothing yet';
+  renderEvents();
+}
+
+/** "2026-11-18 08:00:00,Controller started" -> [time, text]. */
+function splitEvent(e) {
+  const comma = e.indexOf(',');
+  return comma < 0 ? ['', e] : [e.slice(0, comma).replace(/:\d\d$/, ''), e.slice(comma + 1)];
+}
+
+/** The controller's recent events (newest first), filtered by the text in the box. */
+export function renderEvents() {
+  const filter = $('#efilter').value.trim().toLowerCase();
+  const all = app.state?.events || [];
+  const shown = all.filter((e) => !filter || e.toLowerCase().includes(filter));
+  fill($('#events'), shown.map((e) => {
+    const [time, text] = splitEvent(e);
+    return h('li', {}, h('time', {}, time), h('span', {}, text));
+  }));
+  const total = all.length === 1 ? '1 event' : `${all.length} events`;
+  $('#ecount').textContent = filter ? `${shown.length} of ${all.length}` : total;
+  if (!all.length) fill($('#events'), h('li', { class: 'st' }, 'Nothing yet'));
 }
 
 function fileEntry(file) {
@@ -45,6 +63,10 @@ function fileEntry(file) {
       h('a', { href: url }, 'Raw file'), size);
   }
   return h('div', { class: 'file' }, h('a', { href: url }, file.name), size);
+}
+
+export function initLogs() {
+  $('#efilter').addEventListener('input', renderEvents);
 }
 
 export async function loadFiles() {

@@ -1,12 +1,13 @@
-"""Browser tests of the /schedule page against the mock device (Playwright, Chromium)."""
+"""Browser tests of the controller's page against the mock device (Playwright, Chromium)."""
 
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import pytest
 
-from mock_device import serve
+from mock_device import WEB, embedded_assets, serve
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -48,36 +49,103 @@ def page(browser, mock):
     pg.on("pageerror", lambda e: errors.append(str(e)))
     # A rejected job (400) is an expected reply; anything else, such as a missing module (404), isn't.
     pg.on("console", lambda m: errors.append(m.text) if console_error(m) else None)
-    pg.goto(f"{base}/schedule")
-    pg.wait_for_selector("#rows tr")
+    pg.goto(f"{base}/")
+    pg.wait_for_selector("#tiles .zone-tile")
     yield pg
     assert errors == []
     pg.close()
 
 
-def job_row(page, number: int):
-    return page.locator("#jobs tr").nth(number - 1)
+def job_item(page, number: int):
+    """Job slot `number`'s item in the jobs list (only jobs that are set up are listed)."""
+    return page.locator(f"#job-{number}")
+
+
+def open_job(page, number: int):
+    page.locator(f"#job-{number} .item-toggle").click()
+    page.wait_for_selector(f"#job-{number}-body #jed:not([hidden])")
+
+
+def add_job(page) -> int:
+    """Adds a job; returns the slot it took."""
+    page.click("#jadd")
+    page.wait_for_selector("#jobs .item.open #jed:not([hidden])")
+    return int(page.get_attribute("#jobs .item.open", "id").removeprefix("job-"))
+
+
+# Every file the page names: ES module imports, and src= / href= on its own paths.
+REFERENCE = re.compile(
+    r"""(?:from\s+|import\s*\(\s*)['"]\./([^'"]+)['"]"""  # an ES module import
+    r"""|(?:src|href)=["'](/ui/[^"'#?]+)["']"""  # src= / href=
+    r"""|url\(["']?(/ui/[^"')]+)"""  # CSS url()
+)
+
+
+def referenced_paths() -> set[str]:
+    found = set()
+    for f in WEB.iterdir():
+        if f.suffix not in (".html", ".js", ".css"):
+            continue
+        for m in REFERENCE.finditer(f.read_text(encoding="utf-8")):
+            found.add(f"/ui/{m.group(1)}" if m.group(1) else m.group(2) or m.group(3))
+    return found
+
+
+def test_firmware_embeds_every_file_the_page_loads():
+    """The device serves only what __init__.py embeds; a file of another type would 404 there."""
+    missing = referenced_paths() - embedded_assets().keys()
+    assert not missing, f"not embedded in the firmware: {sorted(missing)}"
+
+
+def test_device_address_opens_the_page_and_the_old_address_still_works(browser, mock):
+    """The page is at the device's address (/); /schedule, its old address, redirects there."""
+    base, _ = mock
+    pg = browser.new_page()
+    pg.goto(f"{base}/schedule#jobs")
+    pg.wait_for_selector("section[data-view=jobs]:not([hidden])")
+    assert pg.url == f"{base}/#jobs"
+    assert pg.get_attribute("#devsettings", "href") == "/?entities"
+    pg.close()
 
 
 def go(page, view: str):
     """Opens one of the views from the header."""
-    page.click(f".views a[data-view={view}]")
+    page.click(f".views a[data-tab={view}]")
     page.wait_for_selector(f"main > section[data-view={view}]:not([hidden])")
 
 
+def visit(page, path: str, visible: str):
+    """Goes to #path and waits for `visible` to show."""
+    page.evaluate("p => { location.hash = p; }", path)
+    page.wait_for_selector(visible)
+
+
+def open_zone(page, n: int = 1, part: str = "schedule"):
+    visit(page, f"zones/{n}/{part}", f"#zone-{n}-body #zp-{part}:not([hidden])")
+
+
+def open_test(page, card: str):
+    page.click(f"#{card} .item-toggle")
+    page.wait_for_selector(f"#{card}-body:not([hidden])")
+
+
 def test_loads_zones_schedule_and_figures(page):
-    assert page.locator("#tabs .zone-tile .name").all_inner_texts() == ["Hot end", "Cool end", "Basking"]
-    assert page.locator("#tabs .zone-tile").first.get_attribute("aria-pressed") == "true"
-    assert "30.1" in page.locator("#tabs .zone-tile").first.inner_text()
-    assert page.locator("#rows tr").count() == 2
+    assert page.locator("#tiles .zone-tile .name").all_inner_texts() == ["Hot end", "Cool end", "Basking"]
+    assert "30.1" in page.locator("#tiles .zone-tile").first.inner_text()
     assert page.locator("#kpis .lamp-row").count() == 4
     assert "40 %" in page.inner_text("#kpis")
     assert "Device time" in page.inner_text("#clock")
+    page.locator("#tiles .zone-tile").first.click()  # a tile opens its zone
+    page.wait_for_selector("#zone-1-body #rows tr")
+    assert page.url.endswith("#zones/1")
+    assert page.locator("#rows tr").count() == 2
+    open_zone(page, 1, "history")
     assert page.locator("#outleg span").count() == 4
 
 
 def test_schedule_edit_and_save(page, mock):
     _, device = mock
+    open_zone(page)
     page.click("#add")
     assert page.locator("#rows tr").count() == 3
     assert page.inner_text("#msg") == "Unsaved changes"
@@ -90,16 +158,47 @@ def test_schedule_edit_and_save(page, mock):
 
 
 def test_jobs_listed(page):
+    """Only the jobs that are set up are listed, by name, each with what it does."""
     go(page, "jobs")
-    assert page.locator("#jobs tr").count() == 8
-    assert job_row(page, 1).locator("td").nth(1).inner_text() == "Lights"
-    assert "err" in job_row(page, 4).locator("td").nth(2).get_attribute("class")
-    assert job_row(page, 5).locator("td").nth(1).inner_text() == "Unused"
+    assert page.locator("#jobs > li").count() == 4
+    assert page.locator("#jobs .item-name").first.inner_text() == "Lights"
+    assert job_item(page, 1).locator(".item-sub").inner_text() == "08:00–20:00 · Aux relay 1"
+    assert "fault" in job_item(page, 4).locator(".chip").get_attribute("class")
+    assert page.locator("#job-5").count() == 0
+    assert "room for 4 more" in page.inner_text("#jcount")
+    assert page.get_attribute("#job-1 .item-toggle", "aria-expanded") == "false"
+
+
+def test_jobs_open_one_at_a_time_and_close(page):
+    go(page, "jobs")
+    open_job(page, 2)
+    assert page.get_attribute("#job-2 .item-toggle", "aria-expanded") == "true"
+    open_job(page, 1)
+    assert page.get_attribute("#job-2 .item-toggle", "aria-expanded") == "false"
+    assert page.input_value("#jn") == "Lights"
+    page.click("#job-1 .item-toggle")
+    assert not page.is_visible("#jed")
+
+
+def test_add_and_remove_a_job(page, mock):
+    _, device = mock
+    go(page, "jobs")
+    slot = add_job(page)
+    assert page.inner_text("#jobs .item.open .item-name") == "New job"
+    assert page.is_disabled("#jadd")
+    assert not page.is_visible("#jclear")  # nothing to remove until it's saved
+    page.click("#jcancel")
+    assert page.locator(f"#job-{slot}").count() == 0  # cancelled: the free slot isn't listed
+    page.on("dialog", lambda d: d.accept())
+    open_job(page, 3)
+    page.click("#jclear")
+    page.wait_for_function("!document.querySelector('#job-3')")
+    assert device.posts[-1] == ("/api/jobs", {"i": "3", "def": "", "en": "0"})
 
 
 def test_job_editor_reads_the_text(page):
     go(page, "jobs")
-    job_row(page, 2).get_by_role("button", name="Edit").click()
+    open_job(page, 2)
     assert page.input_value("#jsrc") == "z1h"
     assert page.input_value("#jop") == "<"
     assert page.input_value("#jthr") == "08:00=70, 20:00=85"
@@ -114,7 +213,7 @@ def test_job_editor_reads_the_text(page):
 def test_job_editor_builds_and_saves(page, mock):
     _, device = mock
     go(page, "jobs")
-    job_row(page, 5).get_by_role("button", name="Edit").click()
+    slot = add_job(page)
     page.fill("#jn", "Watering")
     page.select_option("#jrun", "times")
     page.fill("#jat", "07:30, 19:00")
@@ -126,13 +225,14 @@ def test_job_editor_builds_and_saves(page, mock):
     page.wait_for_function("document.querySelector('#jmsg').textContent === 'Saved'")
     assert device.posts[-1] == (
         "/api/jobs",
-        {"i": "5", "def": "name=Watering;run=times;at=07:30,19:00;for=20s;do=ha;entity=switch.viv2_pump"},
+        {"i": str(slot), "def": "name=Watering;run=times;at=07:30,19:00;for=20s;do=ha;entity=switch.viv2_pump"},
     )
+    page.wait_for_selector(f"#job-{slot} .item-name:text('Watering')")
 
 
 def test_job_rejected_shows_why(page):
     go(page, "jobs")
-    job_row(page, 6).get_by_role("button", name="Edit").click()
+    add_job(page)
     page.select_option("#jrun", "every")
     page.fill("#jevery", "30")
     page.click("#jsave")
@@ -142,7 +242,7 @@ def test_job_rejected_shows_why(page):
 
 def test_job_raw_text_fills_the_form(page):
     go(page, "jobs")
-    job_row(page, 6).get_by_role("button", name="Edit").click()
+    add_job(page)
     page.fill("#jraw", "name=Fan;run=when;if=z2d>2;hys=0.5;do=ha;entity=fan.viv2;start=fan.turn_on;data=percentage=60")
     assert page.input_value("#jsrc") == "z2d"
     assert page.input_value("#jstart") == "fan.turn_on"
@@ -151,6 +251,7 @@ def test_job_raw_text_fills_the_form(page):
 
 
 def test_long_term_and_search(page):
+    open_zone(page, 1, "history")
     page.wait_for_function("document.querySelector('#longmsg').textContent.includes('points')")
     page.select_option("#lr", "90")
     page.wait_for_function("document.querySelector('#longmsg').textContent.includes('days')")
@@ -167,8 +268,13 @@ def test_long_term_and_search(page):
 
 def test_log_files_and_relays(page):
     go(page, "logs")
+    assert page.is_visible("#lp-events")  # events first
+    page.click("#ltab-sd")
     page.wait_for_selector("#files a")
+    assert page.url.endswith("#logs/sd")
     assert "CSV" in page.inner_text("#files")
+    page.click("#ltab-relays")
+    page.wait_for_selector("#lp-sd", state="hidden")
     assert page.locator("#relays tr").count() == 5
 
 
@@ -179,13 +285,14 @@ def test_dark_by_default_and_the_light_choice_is_remembered(page):
     assert page.evaluate("document.documentElement.dataset.theme") == "light"
     assert page.inner_text("#theme") == "Dark mode"
     page.reload()
-    page.wait_for_selector("#rows tr")
+    page.wait_for_selector("#tiles .zone-tile")
     assert page.evaluate("document.documentElement.dataset.theme") == "light"
     page.click("#theme")  # back to dark for the other tests
     assert page.evaluate("document.documentElement.dataset.theme") is None
 
 
 def test_explanations_are_tooltips(page):
+    open_zone(page)
     assert page.locator(".help").count() == 0  # explanations as tooltips, not paragraphs of help
     ramp = page.locator("th .tip", has_text="Ramp style")
     assert "ease-in" in ramp.get_attribute("data-tip").lower()
@@ -196,18 +303,20 @@ def test_explanations_are_tooltips(page):
 
 def test_job_editor_offers_what_the_controller_has(page):
     go(page, "jobs")
-    job_row(page, 5).get_by_role("button", name="Edit").click()
+    add_job(page)
     sources = page.eval_on_selector_all("#jsrc option", "o => o.map(x => x.value)")
     assert "z3t" in sources
     assert "z4t" not in sources
     assert "h4" in sources
-    assert "job8" in sources
+    assert "job1" in sources  # a job that's set up, by name
+    assert "job8" not in sources  # a free slot isn't offered
     targets = page.eval_on_selector_all("#jdo option", "o => o.map(x => x.value)")
     assert targets == ["aux1", "aux2", "aux3", "aux4", "ha", "sound"]
 
 
 def test_copy_to_all_zones_checks_the_schedule_first(page, mock):
     _, device = mock
+    open_zone(page)
     posts = len(device.posts)
     page.click("#add")
     first = page.locator("#rows tr").first.locator("input[type=time]").input_value()
@@ -222,7 +331,7 @@ def test_copy_to_all_zones_checks_the_schedule_first(page, mock):
 def test_self_test_schedule_picker(page, mock):
     _, device = mock
     go(page, "tests")
-    page.wait_for_selector("#selftest:not([hidden])")
+    open_test(page, "selftest")
     assert page.input_value("#tmode") == "daily"
     assert page.input_value("#ttime") == "12:00"
     assert page.inner_text("#tdesc") == "Runs at 12:00 every day · cron 0 12 * * *"
@@ -249,22 +358,93 @@ def test_self_test_schedule_reads_custom_text(page, mock):
     device.state["self_test"] = "0 12 1 * *"
     page.reload()
     go(page, "tests")
-    page.wait_for_selector("#selftest:not([hidden])")
+    open_test(page, "selftest")
     assert page.input_value("#tmode") == "custom"
     assert page.input_value("#tcron") == "0 12 1 * *"
     device.state["self_test"] = "0 12 * * *"
 
 
 def test_views_one_at_a_time_with_their_own_address(page):
-    assert page.is_visible("section[data-view=zones]")
+    assert page.is_visible("section[data-view=overview]")
     assert not page.is_visible("section[data-view=jobs]")
     go(page, "tests")
     assert page.url.endswith("#tests")
-    assert page.locator(".views a[aria-current=page]").inner_text() == "Tests"
-    assert not page.is_visible("section[data-view=zones]")
+    assert page.locator(".views [role=tab][aria-selected=true]").inner_text() == "Tests"
+    assert page.get_attribute("#view-tests", "role") == "tabpanel"
+    assert not page.is_visible("section[data-view=overview]")
     page.reload()
     page.wait_for_selector("section[data-view=tests]:not([hidden])")  # the address keeps the view
-    go(page, "zones")
+    open_zone(page, 2, "history")
+    page.reload()
+    page.wait_for_selector("#zone-2-body #zp-history:not([hidden])")  # and the open zone and its part
+    page.go_back()
+    page.wait_for_selector("section[data-view=tests]:not([hidden])")  # Back returns to the view before
+
+
+def test_tabs_work_from_the_keyboard(page):
+    page.focus("#tab-overview")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_selector("section[data-view=zones]:not([hidden])")
+    assert page.evaluate("document.activeElement.id") == "tab-zones"
+    page.keyboard.press("End")
+    page.wait_for_selector("section[data-view=logs]:not([hidden])")
+    page.keyboard.press("Home")
+    page.wait_for_selector("section[data-view=overview]:not([hidden])")
+
+
+def test_heaters_list_opens_to_settings_and_the_zones_it_heats(page, mock):
+    _, device = mock
+    go(page, "heaters")
+    page.wait_for_selector("#heater-4 .item-sub:has-text('heats')")
+    assert page.locator("#heaterlist > li").count() == 4
+    assert "heats Hot end" in page.inner_text("#heater-1 .item-sub")
+    page.click("#heater-2 .item-toggle")
+    page.wait_for_selector("#heater-2-body .setting")
+    assert page.url.endswith("#heaters/2")
+    labels = page.locator("#heater-2-body .setting .label").all_inner_texts()
+    assert {"Heats", "PID Kp", "Mode"} <= set(labels)
+    assert not any(" linked to zone " in label for label in labels)  # the links are one row, by zone name
+    page.locator("#heater-2-body .links label", has_text="Basking").click()
+    page.wait_for_function("() => true")
+    assert ("/switch/Heater%202%20linked%20to%20zone%203/turn_on", {}) in device.posts
+    kp = page.get_by_label("PID Kp").first
+    assert kp.get_attribute("step") == "0.1"
+    kp.fill("9.5")
+    kp.press("Enter")
+    page.wait_for_selector("#heater-2-body .saved:has-text('Saved')")
+    assert device.entities[("number", "Heater 2 PID Kp")]["value"] == "9.5"
+
+
+def test_aux_relays_and_settings_lists(page):
+    go(page, "aux")
+    page.wait_for_selector("#aux-1 .item-sub:has-text('used by Lights')")
+    assert page.locator("#auxlist > li").count() == 4
+    page.click("#aux-1 .item-toggle")
+    page.wait_for_selector("#aux-1-body .setting")
+    assert page.locator("#aux-1-body .setting .label").all_inner_texts() == ["Mode", "Relay"]
+    go(page, "settings")
+    page.wait_for_selector("#settinglist > li")
+    names = page.locator("#settinglist .item-name").all_inner_texts()
+    assert names == ["General", "Self-tests and logging", "Other"]
+    page.click("#set-settings .item-toggle")
+    page.wait_for_selector("#set-settings-body .setting")
+    assert "SCRAM margin above zone max" in page.inner_text("#set-settings-body")
+
+
+def test_logs_in_tabs_newest_first_and_filtered(page):
+    visit(page, "logs/events", "#lp-events:not([hidden])")
+    page.fill("#efilter", "started")
+    assert page.locator("#events li").count() == 1
+    page.click("#ltab-device")
+    page.wait_for_selector("#devlog li.err")
+    first = page.locator("#devlog li").first.inner_text()
+    assert "SCRAM relay stuck closed" in first  # newest first
+    page.select_option("#dlevel", "W")
+    assert page.locator("#devlog li").count() == 3
+    page.fill("#dfilter", "modbus")
+    assert page.locator("#devlog li").count() == 2
+    box = page.eval_on_selector("#devlog", "e => getComputedStyle(e).overflowY")
+    assert box == "auto"  # a box of its own that scrolls, not the whole page
 
 
 def test_status_shows_ok_alarms_and_a_scram_with_its_reset(page, mock):
@@ -298,8 +478,7 @@ def saved_says(page, card: str, text: str):
 def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
     _, device = mock
     go(page, "tests")
-    page.wait_for_selector("#test-lamp .setting:not([hidden])")
-    titles = page.locator("#testcards .card:not([hidden]) h3").all_inner_texts()
+    titles = page.locator("#testcards > .item:not([hidden]) .item-name").all_inner_texts()
     assert titles == [
         "Relay self-test",
         "Welded SCRAM relay",
@@ -310,7 +489,9 @@ def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
         "Clock battery",
         "Independent watcher",
     ]  # no box sensor on this device, so no box card
-    assert all(page.locator("#testcards .card:not([hidden]) .what").all_inner_texts())
+    open_test(page, "test-lamp")
+    page.wait_for_selector("#test-lamp .setting:not([hidden])")
+    assert page.url.endswith("#tests/test-lamp")
     watch = page.get_by_label("Watch a lamp at full power for")
     assert watch.input_value() == "20"
     assert watch.get_attribute("max") == "120"
@@ -318,7 +499,7 @@ def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
     watch.press("Enter")
     saved_says(page, "#test-lamp", "Saved")
     assert ("/number/Lamp%20check%3A%20full%20power%20for/set", {"value": "30"}) in device.posts
-    assert device.entities[("number", "Lamp check: full power for")]["value"] == 30
+    assert device.entities[("number", "Lamp check: full power for")]["value"] == "30"
     watch.fill("500")
     watch.press("Enter")
     saved_says(page, "#test-lamp", "5–120")
@@ -327,11 +508,12 @@ def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
     assert watch.is_disabled()
     page.get_by_label("Check the lamps").check()
     assert not watch.is_disabled()
+    open_test(page, "test-weld")
     page.get_by_label("If it welds").select_option("Stop heating and aux, raise an alarm")
     saved_says(page, "#test-weld", "Saved")
     assert device.entities[("select", "Welded SCRAM relay")]["value"] == "Stop heating and aux, raise an alarm"
     device.entities[("select", "Welded SCRAM relay")]["value"] = "Keep heating, raise an alarm"
-    device.entities[("number", "Lamp check: full power for")]["value"] = 20
+    device.entities[("number", "Lamp check: full power for")]["value"] = "20"
 
 
 def test_tests_view_shows_what_a_check_has_found(page, mock):
@@ -351,23 +533,41 @@ def test_tests_view_shows_what_a_check_has_found(page, mock):
 OVERFLOW_CHECK = (Path(__file__).parent / "overflow-check.js").read_text()
 
 
+# Every view, and the parts of each that open.
+OVERFLOW_VIEWS = [
+    "overview",
+    "zones/1/schedule",
+    "zones/1/history",
+    "zones/1/settings",
+    "heaters/1",
+    "aux/1",
+    "jobs",
+    "tests/selftest",
+    "tests/test-lamp",
+    "settings/settings",
+    "logs/events",
+    "logs/device",
+    "logs/sd",
+    "logs/relays",
+]
+
+
 @pytest.mark.parametrize("width", [1440, 1000, 820, 600, 390, 320])
 def test_nothing_spills_out_of_its_box(browser, mock, width):
     base, _ = mock
     pg = browser.new_page(viewport={"width": width, "height": 900})
-    pg.goto(f"{base}/schedule")
-    pg.wait_for_selector("#rows tr")
+    pg.goto(f"{base}/")
+    pg.wait_for_selector("#tiles .zone-tile")
     problems = {}
-    for view in ["zones", "jobs", "tests", "logs"]:
-        go(pg, view)
+    for view in OVERFLOW_VIEWS:
+        visit(pg, view, "main > section:not([hidden])")
         if view == "jobs":
-            job_row(pg, 2).get_by_role("button", name="Edit").click()
-        if view == "tests":
-            pg.wait_for_selector("#test-lamp .setting:not([hidden])")
+            open_job(pg, 2)
+        if view == "tests/selftest":
             pg.select_option("#tmode", "weekly")
-        if view == "logs":
+        if view == "logs/sd":
             pg.wait_for_selector("#files a")
-        pg.wait_for_timeout(300)
+        pg.wait_for_timeout(400)
         found = pg.evaluate(OVERFLOW_CHECK)
         if found:
             problems[view] = found

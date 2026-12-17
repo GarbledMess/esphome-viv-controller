@@ -1,10 +1,10 @@
-// Zone tiles (which also pick the zone shown), lamp outputs, the schedule editor and the day /
-// 24-hour charts.
+// Zone tiles (on the overview), lamp outputs, the schedule editor and the day / 24-hour charts.
 
 import { postForm } from './api.js';
 import { bounds, clearChart, drawChart, hourTicks } from './chart.js';
 import { $, cssVar, fill, h, hm, legendItem } from './dom.js';
 import { clampTarget, scheduleAt, scheduleText, sortedPoints } from './schedule-math.js';
+import { entity } from './live.js';
 import { app, seriesClass, seriesVar } from './state.js';
 
 const MAX_POINTS = 12;
@@ -15,19 +15,19 @@ const TEMP_MIN = 5;
 const TEMP_MAX = 65;
 const RAMP_MAX = 720;
 
-const fmtTemp = (v) => (v === null || v === undefined ? '–' : `${v.toFixed(1)} °C`);
+export const fmtTemp = (v) => (v === null || v === undefined ? '–' : `${v.toFixed(1)} °C`);
 
 let hooks = { render: () => {}, reload: () => {} };
 
 /** Leaves the zone shown, if there's nothing unsaved (or the user lets it go). */
-function confirmDiscard() {
+export function confirmDiscard() {
   // eslint-disable-next-line no-alert
   return !app.dirty || window.confirm('Discard unsaved changes?');
 }
 
 /** Where `v` sits between `lo` and `hi`, as a percentage (clamped). */
 const pct = (v, lo, hi) => (hi > lo ? Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100)) : 0);
-const isNum = (v) => typeof v === 'number' && !Number.isNaN(v);
+export const isNum = (v) => typeof v === 'number' && !Number.isNaN(v);
 
 function zoneTile(z, i) {
   const fill = h('span', { class: 'fill' });
@@ -38,18 +38,7 @@ function zoneTile(z, i) {
   else mark.hidden = true;
   const temp = isNum(z.temp) ? [z.temp.toFixed(1), h('small', {}, ' °C')] : h('span', { class: 'bad' }, 'No reading');
   const extra = isNum(z.humidity) ? ` · ${z.humidity.toFixed(0)} % RH` : '';
-  return h('button', {
-    class: 'zone-tile',
-    'aria-pressed': i === app.zone ? 'true' : 'false',
-    onclick: () => {
-      if (i === app.zone || !confirmDiscard()) return;
-      app.zone = i;
-      app.edit = null;
-      app.dirty = false;
-      app.dayView = false;
-      hooks.render();
-    },
-  },
+  return h('a', { class: 'zone-tile', href: `#zones/${i + 1}` },
   h('span', { class: 'name' }, z.name),
   h('span', { class: 'temp' }, temp),
   h('span', { class: 'sub' }, `Target ${fmtTemp(z.target)}${extra}`),
@@ -57,8 +46,9 @@ function zoneTile(z, i) {
   h('span', { class: 'range-ends', 'aria-hidden': 'true' }, h('span', {}, fmtTemp(z.min)), h('span', {}, fmtTemp(z.max))));
 }
 
-export function renderTabs() {
-  fill($('#tabs'), app.state.zones.map(zoneTile));
+/** The overview's zone tiles; each opens its zone. */
+export function renderTiles() {
+  fill($('#tiles'), app.state.zones.map(zoneTile));
   $('#dayhead').textContent = `${app.state.zones[app.zone].name} today`;
 }
 
@@ -75,10 +65,15 @@ function lampRow(ht, i) {
 
 const figure = (value, label) => h('div', { class: 'figure' }, h('b', {}, value), h('span', {}, label));
 
+/** Whether heater i heats the zone shown (its "linked to zone" switch, from the live entities). */
+const heats = (i) => entity('switch', `Heater ${i + 1} linked to zone ${app.zone + 1}`)?.value === true;
+
 export function renderKpis() {
   const z = app.state.zones[app.zone];
   fill($('#kpis'), app.state.heaters.map(lampRow));
   fill($('#figures'), figure(fmtTemp(z.min), 'Zone min'), figure(fmtTemp(z.max), 'Zone max'));
+  const mine = app.state.heaters.map((ht, i) => [ht, i]).filter(([, i]) => heats(i));
+  fill($('#zheaters'), mine.length ? mine.map(([ht, i]) => lampRow(ht, i)) : h('p', { class: 'msg' }, 'No heater is linked to this zone.'));
 }
 
 function changed() {

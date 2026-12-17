@@ -23,10 +23,19 @@ its own secrets. Keep those and import the rest.
    ```yaml
    external_components:
      - source: github://GarbledMess/esphome-viv-controller@main
+       refresh: always
 
    packages:
-     viv: github://GarbledMess/esphome-viv-controller/packages/viv-controller.yaml@main
+     viv:
+       url: https://github.com/GarbledMess/esphome-viv-controller
+       ref: main
+       files: [packages/viv-controller.yaml]
+       refresh: always
    ```
+
+   `refresh: always` makes every install fetch the latest `main`. Without it ESPHome reuses its
+   copy of the repository for a day (`refresh` defaults to `1d`), so an install soon after an
+   update can still build the old code, and the old page.
 
 3. Add the web page login to the instance's secrets (**Secrets** at the top right of the Device
    Builder):
@@ -51,11 +60,13 @@ external_components:
       type: git
       url: https://<token>@github.com/GarbledMess/esphome-viv-controller
       ref: main
+    refresh: always
 packages:
   viv:
     url: https://<token>@github.com/GarbledMess/esphome-viv-controller
     ref: main
     files: [packages/viv-controller.yaml]
+    refresh: always
 ```
 
 ## With the ESPHome command line (no instance)

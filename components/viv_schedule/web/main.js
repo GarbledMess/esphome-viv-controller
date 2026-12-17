@@ -1,25 +1,35 @@
-// Entry point: the views (Zones, Jobs, Tests, Logs), the status in the header, and keeping the
-// page up to date.
+// Entry point: the views (tabs, each with its own #address), the status in the header, and keeping
+// the page up to date.
 
 import { getJson } from './api.js';
-import { $, $$, fill, h, hm, show } from './dom.js';
+import { $, fill, h, hm } from './dom.js';
+import { initDeviceLog, renderDeviceLog } from './devicelog.js';
 import { getEntity, press } from './entities.js';
 import { initHistory, invalidateLongTerm, loadLongTerm } from './history.js';
 import { initJobs } from './jobs.js';
-import { loadFiles, renderLog } from './logs.js';
+import { startLive, onEntities } from './live.js';
+import { initLogs, loadFiles, renderLog } from './logs.js';
+import { renderAux, renderHeaters } from './outputs.js';
+import { renderOverview } from './overview.js';
 import { initSelfTest, renderSelfTest } from './selftest.js';
+import { renderSettings } from './settings.js';
 import { app } from './state.js';
+import { route, selectTab, wireTablist } from './tabs.js';
+import { initTestList, openTest } from './testlist.js';
 import { initTests, showTests } from './tests.js';
 import { initTheme } from './theme.js';
-import { drawDay, drawLast24h, initScheduleEditor, renderKpis, renderRows, renderTabs } from './zones.js';
+import { renderZones, showZones, zoneTab } from './zoneview.js';
+import { drawDay, drawLast24h, initScheduleEditor, renderRows } from './zones.js';
 
 const STATE_EVERY = 10000;
 const HISTORY_EVERY = 60000;
 const FILES_EVERY = 120000;
 const LONG_TERM_EVERY = 300000;
-const VIEWS = ['zones', 'jobs', 'tests', 'logs'];
+const VIEWS = ['overview', 'zones', 'heaters', 'aux', 'jobs', 'tests', 'settings', 'logs'];
+const LOG_TABS = ['events', 'device', 'sd', 'relays'];
 
-let view = 'zones';
+let parts = [];  // the address: [view, …]
+const view = () => parts[0];
 
 function renderClock() {
   if (app.state.valid) {
@@ -30,29 +40,41 @@ function renderClock() {
 }
 
 function drawCharts() {
-  if (!app.state || view !== 'zones') return;
-  drawDay();
-  drawLast24h();
+  const tab = zoneTab();
+  if (!app.state || !app.edit) return;
+  if (tab === 'schedule') drawDay();
+  if (tab === 'history') drawLast24h();
+}
+
+/** The views that list things, brought up to date (state, entities or jobs changed). */
+function renderLists() {
+  if (!app.state) return;
+  renderOverview();
+  renderZones();
+  renderHeaters(view() === 'heaters' ? parts[1] : '');
+  renderAux(view() === 'aux' ? parts[1] : '');
+  renderSettings(view() === 'settings' ? parts[1] : '');
 }
 
 function render() {
   renderLog();
   renderSelfTest();
-  renderTabs();
-  renderKpis();
   if (!app.edit) {
     app.edit = app.state.zones[app.zone].points.map((p) => ({ ...p }));
     renderRows();
   }
-  if (view === 'zones') setTimeout(loadLongTerm, 0);
+  renderLists();
+  if (zoneTab() === 'history') setTimeout(loadLongTerm, 0);
   drawCharts();
   renderClock();
 }
 
 async function loadState() {
   try {
+    const first = !app.state;
     app.state = await getJson('/api/state');
     render();
+    if (first) showRoute();
   } catch {
     $('#clock').textContent = 'Not connected';
     setStatus('offline', 'Offline');
@@ -69,7 +91,7 @@ async function loadHistory() {
 }
 
 function refreshLongTerm() {
-  if (app.dayView || view !== 'zones') return;
+  if (app.dayView || zoneTab() !== 'history') return;
   invalidateLongTerm();
   loadLongTerm();
 }
@@ -91,7 +113,7 @@ async function loadStatus() {
   ]);
   const list = alarms && typeof alarms.value === 'string' ? alarms.value.split(';').map((a) => a.trim()).filter(Boolean) : [];
   const scram = tripped?.value === true;
-  show($('#banner'), scram);
+  $('#banner').hidden = !scram;
   if (scram) {
     setStatus('scram', 'SCRAM tripped');
     $('#bannertext').textContent = reason?.value || 'See the event log for why.';
@@ -104,20 +126,29 @@ async function loadStatus() {
 }
 
 // ---------------------------------------------------------------------------
-// Views
+// Views: #view/…
 // ---------------------------------------------------------------------------
-function showView(name) {
-  view = VIEWS.includes(name) ? name : 'zones';
-  for (const section of $$('main > section[data-view]')) show(section, section.dataset.view === view);
-  for (const link of $$('.views a')) {
-    if (link.dataset.view === view) link.setAttribute('aria-current', 'page');
-    else link.removeAttribute('aria-current');
-  }
-  showTests(view === 'tests');
-  if (view === 'zones' && app.state) {
-    drawCharts();
-    loadLongTerm();
-  }
+function showLogs(tab) {
+  const key = LOG_TABS.includes(tab) ? tab : 'events';
+  selectTab($('#logtabs'), key);
+  if (key === 'device') renderDeviceLog();
+}
+
+const ROUTES = {
+  zones: (rest) => showZones(rest, { render, redraw }),
+  tests: (rest) => openTest(rest[0] || ''),
+  logs: (rest) => showLogs(rest[0]),
+};
+
+function showRoute() {
+  const found = route();
+  const name = VIEWS.includes(found[0]) ? found[0] : 'overview';
+  parts = [name, ...found.slice(1)];
+  selectTab($('#viewtabs'), name);
+  showTests(name === 'tests');
+  ROUTES[name]?.(parts.slice(1));
+  renderLists();
+  if (name === 'zones') redraw();
 }
 
 /** Everything drawn on a canvas, again (new size or colours). */
@@ -129,16 +160,22 @@ function redraw() {
 initTheme(redraw);
 initScheduleEditor({ render, reload: loadState });
 initHistory();
-initJobs();
+initJobs(renderLists);
 initSelfTest();
 initTests();
+initTestList();
+initLogs();
+initDeviceLog();
+for (const list of document.querySelectorAll('[role=tablist]')) wireTablist(list);
 $('#bannerreset').addEventListener('click', async () => {
   await press('SCRAM reset');
   setTimeout(loadStatus, 1500);
 });
 window.addEventListener('resize', redraw);
-window.addEventListener('hashchange', () => showView(location.hash.slice(1)));
-showView(location.hash.slice(1));
+window.addEventListener('hashchange', showRoute);
+onEntities(renderLists);
+showRoute();
+startLive();
 
 loadState();
 loadHistory();

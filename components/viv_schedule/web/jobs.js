@@ -2,6 +2,7 @@
 
 import { getJson, postForm } from './api.js';
 import { $, $$, fill, h, setOptions, setTip, show } from './dom.js';
+import { app } from './state.js';
 
 const MAX_LENGTH = 255;
 const REFRESH_EVERY = 5000;
@@ -12,6 +13,7 @@ const FLAG_OPS = new Set(['on', 'off']);
 const TEXT_OPS = new Set(['=', '!=']);
 
 let jobs = null;
+let onChange = () => {};
 let editing = -1;
 let limits = null;  // what the controller has: { zones, heaters, aux }
 
@@ -22,18 +24,23 @@ const sourceOf = (v) => (v.startsWith('ha:') ? ['ha', v.slice(3)] : [v, '']);
 const spaced = (s) => (s || '').split(',').join(', ');
 const range = (n) => Array.from({ length: n }, (_, k) => k + 1);
 
+/** Zone or heater n by its name (from /api/state), e.g. "Hot end". */
+const zoneName = (n) => app.state?.zones[n - 1]?.name || `Zone ${n}`;
+const heaterName = (n) => app.state?.heaters[n - 1]?.name || `Heater ${n}`;
+
 /** The readings a job can use, for this controller: [[code, label]]. */
 function sources() {
-  const zone = (kind, label) => range(limits.zones).map((n) => [`z${n}${kind}`, `Zone ${n} ${label}`]);
+  const zone = (kind, label) => range(limits.zones).map((n) => [`z${n}${kind}`, `${zoneName(n)} ${label}`]);
   return [
     ...zone('t', 'temperature'),
     ...zone('h', 'humidity'),
     ...zone('d', 'above its target by'),
-    ...range(limits.heaters).map((n) => [`h${n}`, `Heater ${n} output %`]),
+    ...range(limits.heaters).map((n) => [`h${n}`, `${heaterName(n)} output %`]),
     ['alarm', 'Any alarm'],
     ['scram', 'SCRAM tripped'],
     ['ha', 'A Home Assistant entity'],
-    ...range(jobs.jobs.length).map((n) => [`job${n}`, `Job ${n} running`]),
+    ...jobs.jobs.map((job, i) => [job, i]).filter(([job]) => job.def)
+      .map(([job, i]) => [`job${i + 1}`, `“${jobLabel(job, i)}” running`]),
   ];
 }
 
@@ -250,52 +257,138 @@ async function postJob(i, fields) {
   return ok ? '' : data.error || 'Refused';
 }
 
+// ---------------------------------------------------------------------------
+// The list: one item per job that's set up; each opens to edit it. The controller keeps a pool of
+// job slots (each with its Home Assistant entities); Add takes the first free one.
+// ---------------------------------------------------------------------------
+const jobLabel = (job, i) => parseJob(job.def).name || `Job ${i + 1}`;
+
+/** if= text in words: "Hot end humidity is below 08:00=70, 20:00=85". */
+function conditionText(text) {
+  const c = condition(text);
+  const known = limits ? sources().find(([code]) => code === c.src) : null;
+  const what = c.src === 'ha' ? c.entity : known?.[1] || c.src;
+  return [what, Object.fromEntries(OPS_HA)[c.op] || c.op, c.threshold].filter(Boolean).join(' ');
+}
+
+function whenText(f) {
+  const texts = {
+    window: f.from && f.to ? `${f.from}–${f.to}` : '',
+    times: `at ${spaced(f.at)}`,
+    every: `every ${f.every} min`,
+    when: `when ${conditionText(f.if)}`,
+    always: 'all the time',
+  };
+  return texts[f.run] ?? '';
+}
+
+function doText(f) {
+  if (f.do === 'ha') return f.entity || 'Home Assistant';
+  if (f.do === 'sound') return 'buzzer';
+  return /^aux\d+$/.test(f.do || '') ? `Aux relay ${f.do.slice(3)}` : f.do || '';
+}
+
+/** One line on what the job does, e.g. "08:00–20:00 · Aux relay 1". */
+export function describeJob(text) {
+  const f = parseJob(text);
+  return [whenText(f), doText(f)].filter(Boolean).join(' · ');
+}
+
+/** Puts the editor back in its hiding place, out of any list item. */
+function parkEditor() {
+  const jed = $('#jed');
+  show(jed, false);
+  $('#jpark').append(jed);
+}
+
 function closeEditor() {
-  show($('#jed'), false);
   editing = -1;
+  parkEditor();
+  renderJobs();
 }
 
 function openEditor(i) {
   editing = i;
-  $('#jtitle').textContent = `Job ${i + 1}`;
+  parkEditor();
+  renderJobs();
   $('#jmsg').textContent = '';
+  if (limits) setLimitOptions();  // names may have arrived since
   fillEditor(jobs.jobs[i].def);
+  show($('#jclear'), Boolean(jobs.jobs[i].def));
+  const body = $(`#job-${i + 1}-body`);
+  body.append($('#jed'));
   show($('#jed'), true);
-  $('#jed').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  body.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
-// ---------------------------------------------------------------------------
-// The list
-// ---------------------------------------------------------------------------
-function jobName(job) {
-  if (!job.def) return h('span', { class: 'st' }, 'Unused');
-  return parseJob(job.def).name || h('span', { class: 'st' }, '(no name)');
+function statusChip(job) {
+  let cls = 'chip';
+  if (job.status.startsWith('Error')) cls = 'chip fault';
+  else if (job.on) cls = 'chip ok';
+  return h('span', { class: cls }, job.status);
 }
 
-function statusClass(job, error) {
-  if (error) return 'err';
-  return job.on ? 'on' : '';
-}
-
-function jobRow(job, i) {
-  const error = job.status.startsWith('Error');
-  const enabled = job.def && h('input', {
+function jobControls(job, i, name) {
+  if (!job.def) return [];
+  const enabled = h('label', { class: 'item-on' }, h('input', {
     type: 'checkbox',
     checked: job.en,
-    'aria-label': `Job ${i + 1} enabled`,
+    'aria-label': `${name} on`,
     onchange: (ev) => postJob(i, { en: ev.target.checked ? 1 : 0 }),
-  });
-  const runNow = job.def && !error && h('button', {
-    class: 'btn x go', title: 'Run once now', 'aria-label': `Run job ${i + 1} once now`, onclick: () => postJob(i, { run: 1 }),
+  }), 'On');
+  const runNow = !job.status.startsWith('Error') && h('button', {
+    class: 'btn x go', title: 'Run once now', 'aria-label': `Run ${name} once now`, onclick: () => postJob(i, { run: 1 }),
   }, '▶');
-  const edit = h('button', { class: 'btn x plain', 'aria-label': `Edit job ${i + 1}`, onclick: () => openEditor(i) },
-    job.def ? 'Edit' : 'Set up');
-  return h('tr', {},
-    h('td', { class: 'num jobno' }, String(i + 1)),
-    h('td', { dataset: { label: `Job ${i + 1}` }, class: 'jobname' }, jobName(job)),
-    h('td', { class: `jobstatus ${statusClass(job, error)}` }, job.def ? job.status : ''),
-    h('td', { class: 'jobon' }, enabled || null),
-    h('td', { class: 'actions' }, runNow, runNow ? ' ' : null, edit));
+  return [statusChip(job), enabled, runNow];
+}
+
+function jobItem(job, i) {
+  const open = editing === i;
+  const name = job.def ? jobLabel(job, i) : 'New job';
+  const toggle = h('button', {
+    class: 'item-toggle',
+    'aria-expanded': open ? 'true' : 'false',
+    'aria-controls': `job-${i + 1}-body`,
+    onclick: () => (open ? closeEditor() : openEditor(i)),
+  }, h('span', { class: 'item-name' }, name), h('span', { class: 'item-sub' }, describeJob(job.def) || 'Not saved yet'));
+  return h('li', { class: open ? 'item open' : 'item', id: `job-${i + 1}` },
+    h('div', { class: 'item-head' }, toggle, jobControls(job, i, name)),
+    h('div', { class: 'item-body', id: `job-${i + 1}-body`, hidden: !open }));
+}
+
+/** The jobs that are set up, and the one being added (a free slot being edited). */
+function renderJobs() {
+  if (!jobs) return;
+  const open = editing >= 0 && $('#jed').parentElement !== $('#jpark');
+  if (open) $('#jpark').append($('#jed'));
+  const shown = jobs.jobs.map((job, i) => [job, i]).filter(([job, i]) => job.def || i === editing);
+  fill($('#jobs'), shown.map(([job, i]) => jobItem(job, i)));
+  if (open) $(`#job-${editing + 1}-body`).append($('#jed'));
+  const used = jobs.jobs.filter((j) => j.def).length;
+  const free = jobs.jobs.length - used;
+  show($('#jempty'), shown.length === 0);
+  $('#jcount').textContent = free ? `${used} set up · room for ${free} more` : `${used} set up · every job slot is in use`;
+  $('#jadd').disabled = free === 0 || editing >= 0;
+}
+
+/** The names of the jobs that switch `target` (e.g. "aux1"). */
+export function jobsUsing(target) {
+  if (!jobs) return [];
+  return jobs.jobs.map((job, i) => [job, i]).filter(([job]) => job.def && parseJob(job.def).do === target)
+    .map(([job, i]) => jobLabel(job, i));
+}
+
+/** The jobs that are set up: { name, status, on, error }. */
+export function jobSummaries() {
+  if (!jobs) return [];
+  return jobs.jobs.map((job, i) => [job, i]).filter(([job]) => job.def).map(([job, i]) => ({
+    name: jobLabel(job, i), status: job.status, on: job.on, error: job.status.startsWith('Error'), slot: i + 1,
+  }));
+}
+
+function addJob() {
+  const free = jobs.jobs.findIndex((j) => !j.def);
+  if (free >= 0) openEditor(free);
 }
 
 /** The options that depend on what the controller has (zones, heaters, aux relays). */
@@ -315,7 +408,8 @@ export async function loadJobs() {
       limits = jobs.limits;
       setLimitOptions();
     }
-    fill($('#jobs'), jobs.jobs.map(jobRow));
+    renderJobs();
+    onChange();
   } catch {
     // shown again on the next poll
   }
@@ -338,7 +432,9 @@ async function saveEditor() {
   setTimeout(closeEditor, 700);
 }
 
-export function initJobs() {
+/** Sets up the Jobs view; `changed` is called whenever the jobs are reloaded. */
+export function initJobs(changed) {
+  onChange = changed;
   $$('#jed input, #jed select, #jed textarea:not(#jraw)').forEach((e) => e.addEventListener('input', refreshEditor));
   $('#jraw').oninput = () => {
     const text = $('#jraw').value;
@@ -350,11 +446,12 @@ export function initJobs() {
   $('#jcancel').onclick = closeEditor;
   $('#jclear').onclick = async () => {
     // eslint-disable-next-line no-alert
-    if (!window.confirm(`Clear job ${editing + 1}?`)) return;
+    if (!window.confirm(`Remove “${jobLabel(jobs.jobs[editing], editing)}”?`)) return;
     await postJob(editing, { def: '', en: 0 });
     closeEditor();
   };
   $('#jsave').onclick = saveEditor;
+  $('#jadd').onclick = addJob;
   loadJobs();
   setInterval(() => {
     if (editing < 0) loadJobs();
