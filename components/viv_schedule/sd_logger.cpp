@@ -1,4 +1,5 @@
 #include "sd_logger.h"
+#include "esphome/core/defines.h"
 
 #ifdef VIV_SD
 

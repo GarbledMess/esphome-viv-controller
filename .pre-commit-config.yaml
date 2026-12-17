@@ -50,6 +50,11 @@ repos:
         language: system
         types_or: [yaml, c++, javascript, html]
         exclude: ^tools/web-lint/
+      - id: defines-before-guards
+        name: esphome/core/defines.h included before any VIV_/USE_ test
+        entry: python3 tools/dev/check_defines_first.py
+        language: system
+        files: ^components/.*\.(h|cpp)$
       - id: no-windows-reserved-names
         name: no file names Windows can't check out (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
         entry: Windows reserves this name with any extension; ESPHome builds on Windows can't clone it

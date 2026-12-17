@@ -3,6 +3,8 @@
 // the device; jobs; a 24 h history ring buffer; SD card logging; and the /schedule page and its
 // JSON API.
 
+#include "esphome/core/defines.h"
+
 #include <array>
 #include <string>
 #include <vector>

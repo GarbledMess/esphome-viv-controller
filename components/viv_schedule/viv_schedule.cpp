@@ -1,4 +1,5 @@
 #include "viv_schedule.h"
+#include "esphome/core/defines.h"
 
 #include <algorithm>
 #include <cmath>

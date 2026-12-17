@@ -15,6 +15,9 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.13"
+  # Build without ESPHome's precompiled header, like every Windows build: the header pulls
+  # esphome/core/defines.h into every file and so hides a missing include of it.
+  ESPHOME_PCH_ENABLE: "0"
 
 jobs:
   lint:

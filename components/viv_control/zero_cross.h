@@ -6,6 +6,8 @@
 // weak pull-up). It never reconfigures the pin's interrupt, so the ac_dimmer component's own
 // zero-cross interrupt on the same pin keeps working whatever the setup order.
 
+#include "esphome/core/defines.h"
+
 #include <cmath>
 #include <cstdint>
 

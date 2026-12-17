@@ -3,6 +3,8 @@
 // what the controller decides to the hardware, and publishes its state. All the decisions live
 // in controller.cpp and the modules it uses.
 
+#include "esphome/core/defines.h"
+
 #include <array>
 #include <functional>
 #include <string>

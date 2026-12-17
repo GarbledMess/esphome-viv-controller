@@ -1,6 +1,7 @@
 // Jobs: wiring the engine (jobs.cpp) to entities, aux relays and Home Assistant: actions out,
 // entity states in (job inputs, and confirming a device really switched).
 #include "viv_schedule.h"
+#include "esphome/core/defines.h"
 
 #include <cmath>
 #include <cstdio>
