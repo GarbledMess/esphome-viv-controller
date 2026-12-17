@@ -13,10 +13,10 @@ packages:
   heater2: !include {file: heater.yaml, vars: {n: 2, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_ON, link_z3: RESTORE_DEFAULT_OFF}}
   heater3: !include {file: heater.yaml, vars: {n: 3, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_ON}}
   heater4: !include {file: heater.yaml, vars: {n: 4, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_OFF}}
-  aux1: !include {file: aux.yaml, vars: {n: 1}}
-  aux2: !include {file: aux.yaml, vars: {n: 2}}
-  aux3: !include {file: aux.yaml, vars: {n: 3}}
-  aux4: !include {file: aux.yaml, vars: {n: 4}}
+  aux1: !include {file: aux-relay.yaml, vars: {n: 1}}
+  aux2: !include {file: aux-relay.yaml, vars: {n: 2}}
+  aux3: !include {file: aux-relay.yaml, vars: {n: 3}}
+  aux4: !include {file: aux-relay.yaml, vars: {n: 4}}
   job1: !include {file: job.yaml, vars: {n: 1, definition: "name=Lights;run=window;from=08:00;to=20:00;do=aux1"}}
   job2: !include {file: job.yaml, vars: {n: 2, definition: ""}}
   job3: !include {file: job.yaml, vars: {n: 3, definition: ""}}

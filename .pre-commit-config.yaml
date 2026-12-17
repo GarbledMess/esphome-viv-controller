@@ -50,6 +50,11 @@ repos:
         language: system
         types_or: [yaml, c++, javascript, html]
         exclude: ^tools/web-lint/
+      - id: no-windows-reserved-names
+        name: no file names Windows can't check out (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+        entry: Windows reserves this name with any extension; ESPHome builds on Windows can't clone it
+        language: fail
+        files: (?i)(^|/)(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.[^/]*)?$
       - id: no-secrets-file
         name: secrets.yaml is never committed
         entry: secrets.yaml must not be committed (use secrets.example.yaml)
