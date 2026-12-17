@@ -1,0 +1,18 @@
+# CI only: the watcher with every optional package, so they're validated and compiled too.
+substitutions:
+  name: viv-watcher-options
+  friendly_name: Viv Watcher CI
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+external_components:
+  - source:
+      type: local
+      path: ../../components
+
+packages:
+  watcher: !include ../../packages/viv-watcher.yaml
+  box_sensor: !include ../../packages/watcher-box-sensor.yaml
+  network: !include {file: ../../packages/standalone/network.yaml, vars: {api_key: !secret watcher_api_encryption_key}}

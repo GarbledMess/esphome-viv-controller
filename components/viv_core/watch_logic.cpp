@@ -1,5 +1,6 @@
 #include "watch_logic.h"
 
+#include <cctype>
 #include <cstdio>
 
 namespace esphome::viv_core::watch {
@@ -12,25 +13,38 @@ void WatchLogic::trip_(const std::string &why, std::string &first_cut) {
   this->tripped_ = true;
 }
 
+namespace {
+/// "Zone 2" (watched by its probe), or a named zone such as "Controller box" (by its sensor).
+void zone_name(const WatchedZone &z, size_t i, char *out, size_t size) {
+  if (z.name != nullptr)
+    snprintf(out, size, "%s", z.name);
+  else
+    snprintf(out, size, "Zone %d", static_cast<int>(i) + 1);
+}
+}  // namespace
+
 /// Cuts for any watched zone past its cut-off or silent too long. Returns the zones not heard
 /// from since start ("" if every watched zone has been heard).
 std::string WatchLogic::check_zones_(const std::vector<WatchedZone> &zones, std::string &first_cut) {
   std::string waiting;
-  char b[96];
+  char b[112];
   for (size_t i = 0; i < zones.size(); i++) {
     const WatchedZone &z = zones[i];
-    const int n = static_cast<int>(i) + 1;
     if (!z.watched)
       continue;
+    char name[48];
+    zone_name(z, i, name, sizeof(name));
+    const char *what = z.name != nullptr ? "sensor" : "probe";
     if (z.age_ms == NEVER) {  // not heard since start
-      snprintf(b, sizeof(b), "%szone %d probe", waiting.empty() ? "" : ", ", n);
+      snprintf(b, sizeof(b), "%s%c%s %s", waiting.empty() ? "" : ", ",
+               static_cast<char>(tolower(static_cast<unsigned char>(name[0]))), name + 1, what);
       waiting += b;
     } else if (z.age_ms > this->t_.probe_silent) {
-      snprintf(b, sizeof(b), "Zone %d probe silent for %u minutes", n,
+      snprintf(b, sizeof(b), "%s %s silent for %u minutes", name, what,
                static_cast<unsigned>(this->t_.probe_silent / 60000));
       this->trip_(b, first_cut);
     } else if (!std::isnan(z.temp) && z.temp >= z.cut_off) {
-      snprintf(b, sizeof(b), "Zone %d at %.1f C (watcher cut-off %.1f C)", n, z.temp, z.cut_off);
+      snprintf(b, sizeof(b), "%s at %.1f C (watcher cut-off %.1f C)", name, z.temp, z.cut_off);
       this->trip_(b, first_cut);
     }
   }

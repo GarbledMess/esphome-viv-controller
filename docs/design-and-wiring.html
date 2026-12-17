@@ -77,7 +77,7 @@
       <h4>Self-tests: the controller checks its own safety hardware</h4>
       <p>The dimmer's zero-cross signal only exists while mains reaches it, so it shows directly whether the SCRAM relay is passing power. The ESP32's hardware pulse counter reads it on the dimmer's own pin without disturbing the dimmer.</p>
       <p class="fix"><b>Checks:</b>
-        <b>SCRAM relay stuck closed</b> (welded): relay off but mains still at the dimmer, checked at every boot, whenever no heater is active, after every trip, and in a <b>daily proof test at 12:00</b> (lamps to 0 for 10–25 s, then heating resumes where it was).
+        <b>SCRAM relay stuck closed</b> (welded): relay off but mains still at the dimmer, checked at every boot, whenever no heater is active, after every trip, and in a <b>scheduled proof test</b>, 12:00 daily by default and set with a cron picker on /schedule (lamps and aux off for 10–25 s, then everything resumes where it was).
         <b>No mains at the dimmer</b> with the relay on: relay not closing, a blown fuse or a loose wire.
         <b>Stuck probe</b>: a reading unchanged for an hour while its lamps' output swung by 30 points or more is treated as a failed probe.
         <b>Clock battery</b>: the DS3231 came up without valid time after it had been set before.
@@ -124,7 +124,7 @@
     <div class="item fixed"><span class="chip">Optional</span><div>
       <h4>One processor did both control and safety</h4>
       <p>A crash or hang is covered: the watchdog resets the chip, every output drops, and it reboots with everything off. What nothing independent covered was a firmware bug or a wrong setting that leaves the SCRAM relay closed while a zone overheats.</p>
-      <p class="fix"><b>Option:</b> an <b>independent watcher</b>, an ESP32-C3 running <code>packages/viv-watcher.yaml</code> with its own relay in series (sheets 1–3). It only listens to the RS485 bus, so it reads the same probes with no sensors of its own, and it never transmits. It cuts power if a zone reaches its own fixed cut-off, a probe goes silent for 10 minutes, or the bus goes quiet for 2 minutes. The cut latches, and the main controller trips its own SCRAM too. The daily proof test checks its relay opens. With "Independent watcher fitted" off and a link in place of its contacts, it's out of circuit and its relay is free. It can't catch a probe that reads wrong but plausibly (one knocked out of its vivarium, say): only a probe of its own could.</p>
+      <p class="fix"><b>Option:</b> an <b>independent watcher</b>, an ESP32-C3 running <code>packages/viv-watcher.yaml</code> with its own relay in series (sheets 1–3). It only listens to the RS485 bus, so it reads the same probes with no sensors of its own, and it never transmits. It cuts power if a zone reaches its own fixed cut-off, a probe goes silent for 10 minutes, or the bus goes quiet for 2 minutes. The cut latches, and the main controller trips its own SCRAM too. The scheduled proof test checks its relay opens. With "Independent watcher fitted" off and a link in place of its contacts, it's out of circuit and its relay is free. It can't catch a probe that reads wrong but plausibly (one knocked out of its vivarium, say): only a probe of its own could.</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
@@ -149,7 +149,7 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 1</b> · System overview</span><span>Default links shown: heater n ↔ zone n</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 630" role="img" aria-label="System overview. The LOLIN S3 PRO controller receives 5 V from the IRM-20-5 supply, drives the SCRAM relay, the dimmer and four aux relays, reads three probes over an RS485 bus, and talks to Home Assistant over Wi-Fi. An optional ESP32-C3 watcher listens to the same bus and drives its own relay in series ahead of the SCRAM relay. Mains live feeds the supply, the watcher relay and SCRAM relay into the dimmer, and the aux relays. Dimmer outputs feed lamps in the vivariums.">
+<svg viewBox="0 0 1120 630" role="img" aria-label="System overview. The LOLIN S3 PRO controller receives 5 V from the IRM-20-5 supply, drives the SCRAM relay, the dimmer and four aux relays, reads three probes over an RS485 bus, and talks to Home Assistant over Wi-Fi. An optional ESP32-C3 watcher listens to the same bus and drives its own relay in series ahead of the SCRAM relay. Mains live feeds the supply and, through the watcher relay and the SCRAM relay, both the dimmer and the aux relays, so a trip cuts every output. Dimmer outputs feed lamps in the vivariums.">
   <defs>
     <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
   </defs>
@@ -189,7 +189,7 @@
   <rect class="bx" x="420" y="30" width="260" height="50"/>
   <text class="t-b" x="432" y="52">Mains in · 230 V</text>
   <text class="t-s" x="432" y="69">13 A plug · RCD at consumer unit</text>
-  <path class="w w-l" d="M420 55 H400 V446"/>
+  <path class="w w-l" d="M420 55 H400 V172"/>
   <rect class="bx" x="420" y="96" width="260" height="44"/>
   <text class="t-b" x="432" y="115">PSU · Mean Well IRM-20-5</text>
   <text class="t-s" x="432" y="131">5 V 4 A · T1A fuse ahead of it</text>
@@ -213,9 +213,9 @@
   <text class="t-s" x="432" y="358">opto-isolated inputs</text>
   <rect class="bx" x="420" y="420" width="260" height="52"/>
   <text class="t-b" x="432" y="442">Aux relays ×4 · 16 A</text>
-  <text class="t-s" x="432" y="459">jobs: schedules or conditions</text>
-  <line class="w w-l" x1="400" y1="446" x2="420" y2="446"/>
-  <circle class="d-l" cx="400" cy="446" r="3.5"/>
+  <text class="t-s" x="432" y="459">fed through SCRAM · any load</text>
+  <path class="w w-l" d="M620 282 H400 V446 H420"/>
+  <circle class="d-l" cx="620" cy="282" r="3.5"/>
   <!-- control lines -->
   <line class="w w-c" x1="330" y1="220" x2="420" y2="220"/>
   <text class="t-ms t-sig" x="336" y="213">coils</text>
@@ -243,7 +243,7 @@
   <rect class="bx" x="980" y="366" width="60" height="28"/><text class="t-m" x="1010" y="384" text-anchor="middle">Z3</text>
   <text class="t-s" x="980" y="414">probe, addr 3</text>
   <rect class="bx-soft" x="760" y="460" width="300" height="44"/>
-  <text x="772" y="487">Aux outlets 1–4 · lights, fans, misting</text>
+  <text x="772" y="487">Aux outlets 1–4 · lights, misting, heat</text>
   <rect class="bx-soft" x="760" y="520" width="300" height="40"/>
   <text x="772" y="545">Heater outlet 4 · spare, link to any zone</text>
   <!-- dimmer outputs -->
@@ -272,7 +272,7 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 2</b> · Mains wiring · 230 V AC</span><span>Isolate before working · RCD at the consumer unit</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 790" role="img" aria-label="Mains wiring. Supply live, neutral and earth go to distribution buses. Live goes through fuse F1 to the IRM-20-5 supply; through the optional watcher relay (or a link) and then the SCRAM relay to the dimmer input; and to each of four aux relays. Dimmer outputs 1 to 4 go, through optional fast fuses, to heater outlets 1 to 4. Aux relay outputs go to aux outlets 1 to 4. Every outlet takes neutral and earth from the buses.">
+<svg viewBox="0 0 1120 790" role="img" aria-label="Mains wiring. Supply live, neutral and earth go to distribution buses. Live goes through fuse F1 to the IRM-20-5 supply, and through the optional watcher relay (or a link) and then the SCRAM relay to a switched live, which feeds the dimmer input and each of four aux relays, so a trip or a watcher cut removes power from every output. Dimmer outputs 1 to 4 go, through optional fast fuses, to heater outlets 1 to 4. Aux relay outputs go to aux outlets 1 to 4. Every outlet takes neutral and earth from the buses.">
   <rect class="encl" x="20" y="20" width="980" height="760"/>
   <text class="t-ms" x="34" y="40">ENCLOSURE · mains section · keep low-voltage wiring behind a barrier</text>
   <!-- supply -->
@@ -282,7 +282,7 @@
   <text class="t-s" x="40" y="190">13 A plug · 1.5 mm² flex</text>
   <!-- L bus -->
   <line class="w w-l" x1="160" y1="96" x2="220" y2="96"/>
-  <line class="w w-l" x1="220" y1="96" x2="220" y2="747"/>
+  <line class="w w-l" x1="220" y1="96" x2="220" y2="314"/>
   <circle class="d-l" cx="220" cy="96" r="3.5"/>
   <!-- N -->
   <line class="w w-n" x1="160" y1="124" x2="940" y2="124"/>
@@ -293,7 +293,7 @@
   <line class="w w-e1" x1="160" y1="152" x2="955" y2="152"/><line class="w w-e2" x1="160" y1="152" x2="955" y2="152"/>
   <line class="w w-e1" x1="955" y1="152" x2="955" y2="775"/><line class="w w-e2" x1="955" y1="152" x2="955" y2="775"/>
   <circle class="d-e" cx="955" cy="152" r="3.5"/>
-  <text class="t-ms" x="226" y="770">L bus</text><text class="t-ms" x="256" y="370">N bus</text>
+  <text class="t-ms" x="226" y="300">L bus</text><text class="t-ms" x="256" y="370">N bus</text>
   <!-- PSU branch -->
   <line class="w w-l" x1="220" y1="220" x2="330" y2="220"/><circle class="d-l" cx="220" cy="220" r="3.5"/>
   <rect class="fuse" x="330" y="212" width="50" height="16"/><line class="w w-flow" x1="330" y1="220" x2="380" y2="220"/>
@@ -303,13 +303,13 @@
   <rect class="bx" x="450" y="200" width="170" height="64"/>
   <text class="t-b" x="462" y="222">IRM-20-5</text>
   <text class="t-s" x="462" y="240">5 V · 4 A · Class II</text>
-  <text class="t-ms" x="462" y="256">AC L · AC N</text>
+  <text class="t-ms" x="462" y="256">AC/L · AC/N</text>
   <line class="w w-5" x1="620" y1="220" x2="700" y2="220"/><line class="w w-g" x1="620" y1="248" x2="700" y2="248"/>
   <text class="t-ms" x="630" y="214">+V</text><text class="t-ms" x="630" y="262">−V</text>
   <text class="t-s" x="708" y="238">to 5 V rail, sheet 3</text>
   <text class="t-ms" x="390" y="244">0.75 mm²</text>
   <!-- SCRAM -->
-  <text class="t-s t-live" x="500" y="280">Cuts all four heaters · self-tested</text>
+  <text class="t-s t-live" x="500" y="280">Cuts heaters and aux · self-tested</text>
   <line class="w w-l" x1="220" y1="314" x2="290" y2="314"/><circle class="d-l" cx="220" cy="314" r="3.5"/>
   <rect class="bx dash" x="290" y="290" width="150" height="50"/>
   <text class="t-b" x="300" y="307">Watcher relay</text><text class="t-s" x="300" y="321">DFR0251 · optional</text><text class="t-ms t-sig" x="300" y="335">coil ← watcher C3</text>
@@ -317,9 +317,12 @@
   <text class="t-s" x="290" y="282">not fitted: link COM–NO</text>
   <line class="w w-l" x1="440" y1="314" x2="500" y2="314"/>
   <rect class="bx-crit" x="500" y="290" width="130" height="50"/>
-  <text class="t-b" x="512" y="308">SCRAM</text><text class="t-s" x="512" y="322">DFR0251 · 16 A</text><text class="t-ms t-sig" x="512" y="335">coil ← GPIO 1</text>
+  <text class="t-b" x="512" y="308">SCRAM</text><text class="t-s" x="512" y="322">DFR0251 · 16 A</text><text class="t-ms t-sig" x="512" y="335">D ← LOLIN pin 16</text>
   <text class="t-ms" x="496" y="306" text-anchor="end">COM</text><text class="t-ms" x="634" y="306">NO</text>
   <line class="w w-l" x1="630" y1="314" x2="720" y2="314"/>
+  <!-- switched live: after the SCRAM relay, to the dimmer and every aux relay -->
+  <path class="w w-l" d="M680 314 V584 H500 V747"/><circle class="d-l" cx="680" cy="314" r="3.5"/>
+  <text class="t-ms" x="674" y="450" text-anchor="end">switched live</text>
   <line class="w w-n" x1="250" y1="352" x2="720" y2="352"/><circle class="d-n" cx="250" cy="352" r="3.5"/>
   <!-- dimmer -->
   <rect class="bx" x="720" y="290" width="160" height="256"/>
@@ -359,31 +362,31 @@
     <rect class="bx" x="980" y="492" width="110" height="52"/><text class="t-b" x="992" y="514">Heater 4</text><text class="t-s" x="992" y="532">L · N · E</text>
   </g>
   <!-- aux -->
-  <text class="t-s" x="240" y="568">Aux relays: 16 A each. Keep heaters + aux under the 13 A plug fuse.</text>
+  <text class="t-s" x="240" y="568">Aux relays: 16 A each, fed after SCRAM.</text>
   <g>
-    <line class="w w-l" x1="220" y1="603" x2="540" y2="603"/><circle class="d-l" cx="220" cy="603" r="3.5"/>
-    <rect class="bx" x="540" y="586" width="130" height="34"/><text class="t-b" x="552" y="601">Aux 1</text><text class="t-ms t-sig" x="552" y="614">coil ← GPIO 2</text>
+    <line class="w w-l" x1="500" y1="603" x2="540" y2="603"/><circle class="d-l" cx="500" cy="603" r="3.5"/>
+    <rect class="bx" x="540" y="586" width="130" height="34"/><text class="t-b" x="552" y="601">Aux 1</text><text class="t-ms t-sig" x="552" y="614">D ← LOLIN pin 17</text>
     <line class="w w-l" x1="670" y1="603" x2="980" y2="603"/>
     <line class="w w-n" x1="940" y1="617" x2="980" y2="617"/><circle class="d-n" cx="940" cy="617" r="3"/>
     <line class="w w-e1" x1="955" y1="631" x2="980" y2="631"/><circle class="d-e" cx="955" cy="631" r="3"/>
     <rect class="bx" x="980" y="589" width="110" height="44"/><text class="t-b" x="992" y="609">Aux outlet 1</text>
 
-    <line class="w w-l" x1="220" y1="651" x2="540" y2="651"/><circle class="d-l" cx="220" cy="651" r="3.5"/>
-    <rect class="bx" x="540" y="634" width="130" height="34"/><text class="t-b" x="552" y="649">Aux 2</text><text class="t-ms t-sig" x="552" y="662">coil ← GPIO 8</text>
+    <line class="w w-l" x1="500" y1="651" x2="540" y2="651"/><circle class="d-l" cx="500" cy="651" r="3.5"/>
+    <rect class="bx" x="540" y="634" width="130" height="34"/><text class="t-b" x="552" y="649">Aux 2</text><text class="t-ms t-sig" x="552" y="662">D ← LOLIN pin 8</text>
     <line class="w w-l" x1="670" y1="651" x2="980" y2="651"/>
     <line class="w w-n" x1="940" y1="665" x2="980" y2="665"/><circle class="d-n" cx="940" cy="665" r="3"/>
     <line class="w w-e1" x1="955" y1="679" x2="980" y2="679"/><circle class="d-e" cx="955" cy="679" r="3"/>
     <rect class="bx" x="980" y="637" width="110" height="44"/><text class="t-b" x="992" y="657">Aux outlet 2</text>
 
-    <line class="w w-l" x1="220" y1="699" x2="540" y2="699"/><circle class="d-l" cx="220" cy="699" r="3.5"/>
-    <rect class="bx" x="540" y="682" width="130" height="34"/><text class="t-b" x="552" y="697">Aux 3</text><text class="t-ms t-sig" x="552" y="710">coil ← GPIO 40</text>
+    <line class="w w-l" x1="500" y1="699" x2="540" y2="699"/><circle class="d-l" cx="500" cy="699" r="3.5"/>
+    <rect class="bx" x="540" y="682" width="130" height="34"/><text class="t-b" x="552" y="697">Aux 3</text><text class="t-ms t-sig" x="552" y="710">D ← LOLIN pin 9</text>
     <line class="w w-l" x1="670" y1="699" x2="980" y2="699"/>
     <line class="w w-n" x1="940" y1="713" x2="980" y2="713"/><circle class="d-n" cx="940" cy="713" r="3"/>
     <line class="w w-e1" x1="955" y1="727" x2="980" y2="727"/><circle class="d-e" cx="955" cy="727" r="3"/>
     <rect class="bx" x="980" y="685" width="110" height="44"/><text class="t-b" x="992" y="705">Aux outlet 3</text>
 
-    <line class="w w-l" x1="220" y1="747" x2="540" y2="747"/><circle class="d-l" cx="220" cy="747" r="3.5"/>
-    <rect class="bx" x="540" y="730" width="130" height="34"/><text class="t-b" x="552" y="745">Aux 4</text><text class="t-ms t-sig" x="552" y="758">coil ← GPIO 41</text>
+    <line class="w w-l" x1="500" y1="747" x2="540" y2="747"/>
+    <rect class="bx" x="540" y="730" width="130" height="34"/><text class="t-b" x="552" y="745">Aux 4</text><text class="t-ms t-sig" x="552" y="758">D ← LOLIN pin 10</text>
     <line class="w w-l" x1="670" y1="747" x2="980" y2="747"/>
     <line class="w w-n" x1="940" y1="761" x2="980" y2="761"/><circle class="d-n" cx="940" cy="761" r="3"/>
     <line class="w w-e1" x1="955" y1="775" x2="980" y2="775"/><circle class="d-e" cx="955" cy="775" r="3"/>
@@ -398,7 +401,7 @@
 </svg>
     </div>
     <div class="key"><span><i class="sw live"></i>Live (brown)</span><span><i class="sw neu"></i>Neutral (blue)</span><span><i class="sw earth"></i>Earth (green/yellow)</span><span><i class="sw crit heavy"></i>SCRAM relay</span><span>● joined · lines that cross without a dot are not joined</span></div>
-    <figcaption><strong>The watcher's relay (optional), then the SCRAM relay, on the dimmer's live feed.</strong> Either relay alone cuts every heater. Without a watcher, link its two terminals instead. If your dimmer board has more than one AC-IN terminal, feed every one from the relay's NO; never bypass it. Outlets are panel sockets on the enclosure wall. Wire every outlet's earth even though the lamp fittings have none: anything earthed plugged in later is then protected. Each lamp plug keeps its own fuse (3 A suits a 400 W lamp).</figcaption>
+    <figcaption><strong>The watcher's relay (optional), then the SCRAM relay, feeding a switched live to the dimmer and every aux relay.</strong> Either relay alone cuts every heater and every aux output, so any aux can run a heat source. Without a watcher, link its two terminals instead. If your dimmer board has more than one AC-IN terminal, feed every one from the switched live; never bypass it. In use, an aux relay closes 2 s after SCRAM and opens before it, so SCRAM never makes or breaks an aux load except on a trip. Outlets are panel sockets on the enclosure wall. Wire every outlet's earth even though the lamp fittings have none: anything earthed plugged in later is then protected. Each lamp plug keeps its own fuse (3 A suits a 400 W lamp).</figcaption>
   </figure>
 </section>
 
@@ -409,173 +412,290 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 3</b> · Low-voltage wiring · 5 V and 3.3 V</span><span>No mains on this sheet</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 1060" role="img" aria-label="Low-voltage wiring. The IRM-20-5 supplies 5 V to the LOLIN VIN pin, to all six relay modules and, through a 200 mA resettable fuse each, to four GX16 probe ports. The LOLIN 3V3 pin powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer zero-cross to GPIO4, dimmer D1 to D4 to GPIO 5, 6, 7 and 15; DS3231 SDA and SCL to GPIO 9 and 10; RS485 board to GPIO 17 and 18; relays to GPIO 1, 2, 8, 40 and 41. The RS485 A and B lines run to all four ports in parallel. Outside the box, port 1 feeds a star hub with three probes and port 2 a single probe; ports 3 and 4 are spare. The optional ESP32-C3 watcher takes 5 V, listens on the RS485 board's TXD line, drives its own relay, and connects to GPIO39 and GPIO42.">
-  <!-- IRM -->
-  <rect class="bx" x="40" y="70" width="190" height="64"/>
-  <text class="t-b" x="52" y="92">IRM-20-5</text><text class="t-s" x="52" y="110">5 V · 4 A</text>
-  <text class="t-ms" x="222" y="100" text-anchor="end">+V</text><text class="t-ms" x="222" y="124" text-anchor="end">−V</text>
-  <!-- rails -->
-  <line class="w w-5" x1="230" y1="96" x2="470" y2="96"/>
-  <path class="w w-5" d="M250 96 V50 H1070 V660 H440"/>
-  <circle class="d-5" cx="250" cy="96" r="3.5"/>
-  <line class="w w-g" x1="230" y1="120" x2="470" y2="120"/>
-  <path class="w w-g" d="M262 120 V62 H1090 V672 H470"/>
-  <circle class="d-g" cx="262" cy="120" r="3.5"/><circle class="d-g" cx="395" cy="120" r="3.5"/>
-  <text class="t-ms" x="600" y="44">5 V rail</text><text class="t-ms" x="660" y="76">GND</text>
-  <!-- 3V3 and GND buses -->
-  <path class="w w-3" d="M470 144 H380 V524"/>
-  <line class="w w-g" x1="395" y1="120" x2="395" y2="548"/>
-  <text class="t-ms" x="408" y="160">3V3</text>
-  <!-- Dimmer -->
-  <rect class="bx" x="40" y="196" width="190" height="176"/>
-  <text class="t-b" x="52" y="230">Dimmer</text><text class="t-s" x="52" y="248">logic header</text><text class="t-s" x="52" y="264">RobotDyn 4-ch</text>
-  <text class="t-ms" x="222" y="216" text-anchor="end">VCC</text><text class="t-ms" x="222" y="240" text-anchor="end">GND</text>
-  <text class="t-ms" x="222" y="264" text-anchor="end">Z-C</text><text class="t-ms" x="222" y="288" text-anchor="end">D1</text>
-  <text class="t-ms" x="222" y="312" text-anchor="end">D2</text><text class="t-ms" x="222" y="336" text-anchor="end">D3</text><text class="t-ms" x="222" y="360" text-anchor="end">D4</text>
-  <line class="w w-3" x1="230" y1="212" x2="380" y2="212"/><circle class="d-3" cx="380" cy="212" r="3.5"/>
-  <line class="w w-g" x1="230" y1="236" x2="395" y2="236"/><circle class="d-g" cx="395" cy="236" r="3.5"/>
-  <line class="w w-s" x1="230" y1="260" x2="470" y2="260"/>
-  <line class="w w-s" x1="230" y1="284" x2="470" y2="284"/>
-  <line class="w w-s" x1="230" y1="308" x2="470" y2="308"/>
-  <line class="w w-s" x1="230" y1="332" x2="470" y2="332"/>
-  <line class="w w-s" x1="230" y1="356" x2="470" y2="356"/>
-  <!-- DS3231 -->
-  <rect class="bx" x="40" y="396" width="190" height="100"/>
-  <text class="t-b" x="52" y="440">DS3231</text><text class="t-s" x="52" y="458">keep on 3V3</text>
-  <text class="t-ms" x="222" y="412" text-anchor="end">VCC</text><text class="t-ms" x="222" y="436" text-anchor="end">GND</text>
-  <text class="t-ms" x="222" y="460" text-anchor="end">SDA</text><text class="t-ms" x="222" y="484" text-anchor="end">SCL</text>
-  <line class="w w-3" x1="230" y1="408" x2="380" y2="408"/><circle class="d-3" cx="380" cy="408" r="3.5"/>
-  <line class="w w-g" x1="230" y1="432" x2="395" y2="432"/><circle class="d-g" cx="395" cy="432" r="3.5"/>
-  <line class="w w-s" x1="230" y1="456" x2="470" y2="456"/>
-  <line class="w w-s" x1="230" y1="480" x2="470" y2="480"/>
-  <!-- RS485 -->
-  <rect class="bx" x="40" y="512" width="190" height="124"/>
-  <text class="t-b" x="52" y="550">RS485 board</text><text class="t-s" x="52" y="568">auto-direction</text>
-  <text class="t-ms" x="222" y="528" text-anchor="end">VCC</text><text class="t-ms" x="222" y="552" text-anchor="end">GND</text>
-  <text class="t-ms" x="222" y="576" text-anchor="end">RXD</text><text class="t-ms" x="222" y="600" text-anchor="end">TXD</text>
-  <text class="t-ms" x="222" y="624" text-anchor="end">DE/RE*</text>
-  <text class="t-ms" x="100" y="630" text-anchor="middle">A</text><text class="t-ms" x="160" y="630" text-anchor="middle">B</text>
-  <line class="w w-3" x1="230" y1="524" x2="380" y2="524"/>
-  <line class="w w-g" x1="230" y1="548" x2="395" y2="548"/>
-  <line class="w w-s" x1="230" y1="572" x2="470" y2="572"/>
-  <line class="w w-s" x1="230" y1="596" x2="470" y2="596"/>
-  <line class="w w-c" x1="230" y1="620" x2="470" y2="620"/>
-  <!-- LOLIN -->
-  <rect class="bx-acc" x="470" y="80" width="300" height="560"/>
-  <text class="t-m" x="478" y="100">VIN · 5 V · J3-16</text>
-  <text class="t-m" x="478" y="124">GND</text>
-  <text class="t-m" x="478" y="148">3V3</text>
-  <text class="t-m" x="478" y="264">GPIO4 · J3-3</text>
-  <text class="t-m" x="478" y="288">GPIO5 · J3-4</text>
-  <text class="t-m" x="478" y="312">GPIO6 · J3-5</text>
-  <text class="t-m" x="478" y="336">GPIO7 · J3-6</text>
-  <text class="t-m" x="478" y="360">GPIO15 · J3-7</text>
-  <text class="t-m" x="478" y="460">GPIO9 · J3-13</text>
-  <text class="t-m" x="478" y="484">GPIO10 · J3-14</text>
-  <text class="t-m" x="478" y="576">GPIO17 · J3-9 (TX)</text>
-  <text class="t-m" x="478" y="600">GPIO18 · J3-10 (RX)</text>
-  <text class="t-ms" x="478" y="624">GPIO16 · J3-8 (if DE)</text>
-  <text class="t-m" x="762" y="124" text-anchor="end">J4-2 · GPIO1</text>
-  <text class="t-ms" x="762" y="208" text-anchor="end">J4-6 · GPIO42 → watcher test</text>
-  <text class="t-ms" x="762" y="232" text-anchor="end">J4-9 · GPIO39 ← watcher OK</text>
-  <text class="t-ms" x="490" y="560">GPIO3 · J3-12 → piezo (optional)</text>
-  <text class="t-m" x="762" y="292" text-anchor="end">J4-3 · GPIO2</text>
-  <text class="t-m" x="762" y="376" text-anchor="end">J3-11 · GPIO8</text>
-  <text class="t-m" x="762" y="460" text-anchor="end">J4-8 · GPIO40</text>
-  <text class="t-m" x="762" y="544" text-anchor="end">J4-7 · GPIO41</text>
-  <text class="t-b big" x="620" y="406" text-anchor="middle">LOLIN S3 PRO</text>
-  <text class="t-s" x="620" y="424" text-anchor="middle">ESP32-S3 · N16R8</text>
-  <text class="t-s" x="620" y="440" text-anchor="middle">microSD slot on board</text>
-  <!-- relays -->
-  <g>
-    <line class="w w-s" x1="770" y1="120" x2="880" y2="120"/>
-    <rect class="bx-crit" x="880" y="96" width="160" height="64"/><text class="t-b" x="892" y="120">SCRAM</text><text class="t-s" x="892" y="138">DFR0251 · D + −</text><text class="t-ms" x="892" y="153">mains: sheet 2</text>
-    <line class="w w-5" x1="1040" y1="116" x2="1070" y2="116"/><circle class="d-5" cx="1070" cy="116" r="3"/>
-    <line class="w w-g" x1="1040" y1="140" x2="1090" y2="140"/><circle class="d-g" cx="1090" cy="140" r="3"/>
-
-    <rect class="bx-soft dash" x="880" y="172" width="160" height="80"/><text class="t-b" x="892" y="192">Watcher C3</text><text class="t-ms" x="892" y="208">GPIO7 ← test · GPIO6 → OK</text><text class="t-ms" x="892" y="223">GPIO20 ← RS485 TXD</text><text class="t-ms" x="892" y="238">GPIO5 → its own DFR0251</text>
-    <line class="w w-s dash-short" x1="770" y1="204" x2="880" y2="204"/><line class="w w-s dash-short" x1="770" y1="228" x2="880" y2="228"/>
-
-    <line class="w w-s" x1="770" y1="288" x2="880" y2="288"/>
-    <rect class="bx" x="880" y="264" width="160" height="64"/><text class="t-b" x="892" y="288">Aux 1</text><text class="t-s" x="892" y="306">DFR0251 · D + −</text>
-    <line class="w w-5" x1="1040" y1="284" x2="1070" y2="284"/><circle class="d-5" cx="1070" cy="284" r="3"/>
-    <line class="w w-g" x1="1040" y1="308" x2="1090" y2="308"/><circle class="d-g" cx="1090" cy="308" r="3"/>
-
-    <line class="w w-s" x1="770" y1="372" x2="880" y2="372"/>
-    <rect class="bx" x="880" y="348" width="160" height="64"/><text class="t-b" x="892" y="372">Aux 2</text><text class="t-s" x="892" y="390">DFR0251 · D + −</text>
-    <line class="w w-5" x1="1040" y1="368" x2="1070" y2="368"/><circle class="d-5" cx="1070" cy="368" r="3"/>
-    <line class="w w-g" x1="1040" y1="392" x2="1090" y2="392"/><circle class="d-g" cx="1090" cy="392" r="3"/>
-
-    <line class="w w-s" x1="770" y1="456" x2="880" y2="456"/>
-    <rect class="bx" x="880" y="432" width="160" height="64"/><text class="t-b" x="892" y="456">Aux 3</text><text class="t-s" x="892" y="474">DFR0251 · D + −</text>
-    <line class="w w-5" x1="1040" y1="452" x2="1070" y2="452"/><circle class="d-5" cx="1070" cy="452" r="3"/>
-    <line class="w w-g" x1="1040" y1="476" x2="1090" y2="476"/><circle class="d-g" cx="1090" cy="476" r="3"/>
-
-    <line class="w w-s" x1="770" y1="540" x2="880" y2="540"/>
-    <rect class="bx" x="880" y="516" width="160" height="64"/><text class="t-b" x="892" y="540">Aux 4</text><text class="t-s" x="892" y="558">DFR0251 · D + −</text>
-    <line class="w w-5" x1="1040" y1="536" x2="1070" y2="536"/><circle class="d-5" cx="1070" cy="536" r="3"/>
-    <line class="w w-g" x1="1040" y1="560" x2="1090" y2="560"/><circle class="d-g" cx="1090" cy="560" r="3"/>
-  </g>
-  <!-- RS485 bus lanes -->
-  <path class="w w-bus" d="M100 636 V688 H980"/>
-  <path class="w w-busb" d="M160 636 V700 H1010"/>
-  <text class="t-ms" x="190" y="684">A</text><text class="t-ms" x="190" y="716">B</text>
-  <text class="t-ms" x="40" y="740">All four ports are the same bus:</text>
-  <text class="t-ms" x="40" y="754">any port takes a probe or a star.</text>
-
+<svg viewBox="0 0 1120 1180" role="img" aria-label="Low-voltage wiring, with the LOLIN S3 PRO and the C3 drawn from above as they sit in the enclosure, pins named as printed on the boards. The IRM-20-5 supplies 5 V to the pin printed VIN, to all six relay modules and, through a 200 mA resettable fuse each, to four GX16 probe ports. The pin printed 3V3 powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer Z-C to pin 4, dimmer D1 to D4 to pins 5, 6, 7 and 15; DS3231 D and C to pins 1 and 2; RS485 board RXD and TXD to pins 40 and 41; SCRAM and aux relays to pins 16, 17, 8, 9 and 10, all on the same header as the dimmer; optional piezo on pin 3; optional watcher on pins 39 and 42; optional box fans on pins 43, 44 and 18, and an optional AHT20 box sensor on the DS3231 wires. The RS485 A and B lines run to all four ports in parallel. Outside the box, port 1 feeds a star hub with three probes and port 2 a single probe; ports 3 and 4 are spare.">
+  <!-- IRM-20-5 and rails -->
+  <rect class="bx" x="920" y="16" width="160" height="56"/>
+  <text text-anchor="end" class="t-b" x="1068" y="38">IRM-20-5</text><text text-anchor="end" class="t-s" x="1068" y="56">5 V · 4 A</text>
+  <text class="t-ms" x="926" y="40" text-anchor="start">+V</text><text class="t-ms" x="926" y="62" text-anchor="start">−V</text>
+  <path class="w w-5" d="M920 36 H50 V780"/>
+  <path class="w w-g" d="M920 58 H30 V792"/>
+  <text text-anchor="end" class="t-ms" x="520" y="30">5 V rail</text><text text-anchor="end" class="t-ms" x="520" y="52">GND</text>
+  <path class="w w-3" d="M435 100 H400 V66 H820 V330"/>
+  <line class="w w-3" x1="400" y1="100" x2="400" y2="120"/>
+  <text text-anchor="end" class="t-ms" x="560" y="64">3V3</text>
+  <line class="w w-g" x1="380" y1="58" x2="380" y2="160"/><circle class="d-g" cx="380" cy="58" r="3.5"/>
+  <line class="w w-g" x1="840" y1="58" x2="840" y2="420"/><circle class="d-g" cx="840" cy="58" r="3.5"/>
+  <line class="w w-5" x1="435" y1="700" x2="50" y2="700"/><circle class="d-5" cx="50" cy="700" r="3.5"/>
+  <text text-anchor="end" class="t-ms" x="360" y="694">5 V in</text>
+  <!-- LOLIN S3 PRO -->
+  <rect class="bx-acc" x="420" y="72" width="260" height="664"/>
+  <circle class="d-pin" cx="665" cy="100" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="104">GND</text>
+  <circle class="d-pin" cx="665" cy="140" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="144">1</text>
+  <circle class="d-pin" cx="665" cy="180" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="184">2</text>
+  <circle class="d-pin" cx="665" cy="220" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="224">TXD0 43</text>
+  <circle class="d-pin" cx="665" cy="260" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="264">RXD0 44</text>
+  <circle class="d-pin" cx="665" cy="300" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="304">42</text>
+  <circle class="d-pin" cx="665" cy="340" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="344">41</text>
+  <circle class="d-pin" cx="665" cy="380" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="384">40</text>
+  <circle class="d-pin" cx="665" cy="420" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="424">39</text>
+  <circle class="d-pin-off" cx="665" cy="460" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="464">38 RGB</text>
+  <circle class="d-pin-off" cx="665" cy="500" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="504">0</text>
+  <circle class="d-pin-off" cx="665" cy="540" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="544">13 MISO</text>
+  <circle class="d-pin-off" cx="665" cy="580" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="584">12 SCK</text>
+  <circle class="d-pin-off" cx="665" cy="620" r="4"/>
+  <text text-anchor="end" class="t-ms" x="653" y="624">11 MOSI</text>
+  <circle class="d-pin" cx="665" cy="660" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="664">GND</text>
+  <circle class="d-pin" cx="665" cy="700" r="4"/>
+  <text text-anchor="end" class="t-m" x="653" y="704">GND</text>
+  <circle class="d-pin" cx="435" cy="100" r="4"/>
+  <text class="t-m" x="447" y="104" text-anchor="start">3V3</text>
+  <circle class="d-pin-off" cx="435" cy="140" r="4"/>
+  <text class="t-ms" x="447" y="144" text-anchor="start">EN</text>
+  <circle class="d-pin" cx="435" cy="180" r="4"/>
+  <text class="t-m" x="447" y="184" text-anchor="start">4</text>
+  <circle class="d-pin" cx="435" cy="220" r="4"/>
+  <text class="t-m" x="447" y="224" text-anchor="start">5</text>
+  <circle class="d-pin" cx="435" cy="260" r="4"/>
+  <text class="t-m" x="447" y="264" text-anchor="start">6</text>
+  <circle class="d-pin" cx="435" cy="300" r="4"/>
+  <text class="t-m" x="447" y="304" text-anchor="start">7</text>
+  <circle class="d-pin" cx="435" cy="340" r="4"/>
+  <text class="t-m" x="447" y="344" text-anchor="start">15</text>
+  <circle class="d-pin" cx="435" cy="380" r="4"/>
+  <text class="t-m" x="447" y="384" text-anchor="start">16</text>
+  <circle class="d-pin" cx="435" cy="420" r="4"/>
+  <text class="t-m" x="447" y="424" text-anchor="start">17</text>
+  <circle class="d-pin" cx="435" cy="460" r="4"/>
+  <text class="t-m" x="447" y="464" text-anchor="start">18</text>
+  <circle class="d-pin" cx="435" cy="500" r="4"/>
+  <text class="t-m" x="447" y="504" text-anchor="start">8</text>
+  <circle class="d-pin" cx="435" cy="540" r="4"/>
+  <text class="t-m" x="447" y="544" text-anchor="start">3</text>
+  <circle class="d-pin" cx="435" cy="580" r="4"/>
+  <text class="t-m" x="447" y="584" text-anchor="start">SDA 9</text>
+  <circle class="d-pin" cx="435" cy="620" r="4"/>
+  <text class="t-m" x="447" y="624" text-anchor="start">SCL 10</text>
+  <circle class="d-pin" cx="435" cy="660" r="4"/>
+  <text class="t-m" x="447" y="664" text-anchor="start">3V3</text>
+  <circle class="d-pin" cx="435" cy="700" r="4"/>
+  <text class="t-m" x="447" y="704" text-anchor="start">VIN</text>
+  <circle class="d-hole" cx="668" cy="80" r="4"/><circle class="d-hole" cx="432" cy="80" r="4"/>
+  <text class="t-ms" x="550" y="88" text-anchor="middle">logo end (underneath) · 2 holes</text>
+  <text class="t-b big" x="550" y="372" text-anchor="middle">LOLIN</text>
+  <text class="t-b big" x="550" y="394" text-anchor="middle">S3 PRO</text>
+  <text class="t-s" x="550" y="414" text-anchor="middle">seen from above,</text>
+  <text class="t-s" x="550" y="430" text-anchor="middle">as it sits in the box</text>
+  <text class="t-ms" x="550" y="685" text-anchor="middle">(labels printed underneath)</text>
+  <rect class="bx-feat" x="525" y="728" width="50" height="16"/><text class="t-ms" x="550" y="740" text-anchor="middle">USB-C</text>
+  <!-- mains side: dimmer and relays -->
+  <rect class="bx" x="140" y="106" width="200" height="250"/>
+  <text class="t-b" x="240" y="210" text-anchor="middle">Dimmer</text><text class="t-s" x="240" y="228" text-anchor="middle">RobotDyn 4-ch</text><text class="t-s" x="240" y="244" text-anchor="middle">logic header</text>
+  <text class="t-ms" x="148" y="304" text-anchor="start">VCC end: by the</text><text class="t-ms" x="148" y="318" text-anchor="start">“AC Dimmer” text</text>
+  <text text-anchor="end" class="t-ms" x="332" y="124">VCC</text>
+  <line class="w w-3" x1="400" y1="120" x2="340" y2="120"/><circle class="d-3" cx="400" cy="120" r="3"/>
+  <text text-anchor="end" class="t-ms" x="332" y="164">GND</text>
+  <line class="w w-g" x1="380" y1="160" x2="340" y2="160"/><circle class="d-g" cx="380" cy="160" r="3"/>
+  <text text-anchor="end" class="t-ms" x="332" y="184">Z-C</text>
+  <line class="w w-s" x1="435" y1="180" x2="340" y2="180"/>
+  <text text-anchor="end" class="t-ms" x="332" y="224">D1</text>
+  <line class="w w-s" x1="435" y1="220" x2="340" y2="220"/>
+  <text text-anchor="end" class="t-ms" x="332" y="264">D2</text>
+  <line class="w w-s" x1="435" y1="260" x2="340" y2="260"/>
+  <text text-anchor="end" class="t-ms" x="332" y="304">D3</text>
+  <line class="w w-s" x1="435" y1="300" x2="340" y2="300"/>
+  <text text-anchor="end" class="t-ms" x="332" y="344">D4</text>
+  <line class="w w-s" x1="435" y1="340" x2="340" y2="340"/>
+  <rect class="bx-crit" x="140" y="366" width="200" height="32"/>
+  <text class="t-b" x="240" y="385" text-anchor="middle">SCRAM · DFR0251</text>
+  <text text-anchor="end" class="t-ms" x="332" y="384">D</text>
+  <line class="w w-s" x1="435" y1="380" x2="340" y2="380"/>
+  <text class="t-ms" x="148" y="378" text-anchor="start">+</text><text class="t-ms" x="148" y="394" text-anchor="start">−</text>
+  <line class="w w-5" x1="140" y1="374" x2="50" y2="374"/><circle class="d-5" cx="50" cy="374" r="3"/>
+  <line class="w w-g" x1="140" y1="390" x2="30" y2="390"/><circle class="d-g" cx="30" cy="390" r="3"/>
+  <rect class="bx" x="140" y="406" width="200" height="32"/>
+  <text class="t-b" x="240" y="425" text-anchor="middle">Aux 1 · DFR0251</text>
+  <text text-anchor="end" class="t-ms" x="332" y="424">D</text>
+  <line class="w w-s" x1="435" y1="420" x2="340" y2="420"/>
+  <text class="t-ms" x="148" y="418" text-anchor="start">+</text><text class="t-ms" x="148" y="434" text-anchor="start">−</text>
+  <line class="w w-5" x1="140" y1="414" x2="50" y2="414"/><circle class="d-5" cx="50" cy="414" r="3"/>
+  <line class="w w-g" x1="140" y1="430" x2="30" y2="430"/><circle class="d-g" cx="30" cy="430" r="3"/>
+  <rect class="bx-soft dash" x="140" y="449" width="200" height="22"/>
+  <text class="t-ms" x="240" y="464" text-anchor="middle">box fan 3 · optional · ctrl wire</text>
+  <line class="w w-s dash-short" x1="435" y1="460" x2="340" y2="460"/>
+  <rect class="bx" x="140" y="486" width="200" height="32"/>
+  <text class="t-b" x="240" y="505" text-anchor="middle">Aux 2 · DFR0251</text>
+  <text text-anchor="end" class="t-ms" x="332" y="504">D</text>
+  <line class="w w-s" x1="435" y1="500" x2="340" y2="500"/>
+  <text class="t-ms" x="148" y="498" text-anchor="start">+</text><text class="t-ms" x="148" y="514" text-anchor="start">−</text>
+  <line class="w w-5" x1="140" y1="494" x2="50" y2="494"/><circle class="d-5" cx="50" cy="494" r="3"/>
+  <line class="w w-g" x1="140" y1="510" x2="30" y2="510"/><circle class="d-g" cx="30" cy="510" r="3"/>
+  <rect class="bx" x="140" y="566" width="200" height="32"/>
+  <text class="t-b" x="240" y="585" text-anchor="middle">Aux 3 · DFR0251</text>
+  <text text-anchor="end" class="t-ms" x="332" y="584">D</text>
+  <line class="w w-s" x1="435" y1="580" x2="340" y2="580"/>
+  <text class="t-ms" x="148" y="578" text-anchor="start">+</text><text class="t-ms" x="148" y="594" text-anchor="start">−</text>
+  <line class="w w-5" x1="140" y1="574" x2="50" y2="574"/><circle class="d-5" cx="50" cy="574" r="3"/>
+  <line class="w w-g" x1="140" y1="590" x2="30" y2="590"/><circle class="d-g" cx="30" cy="590" r="3"/>
+  <rect class="bx" x="140" y="606" width="200" height="32"/>
+  <text class="t-b" x="240" y="625" text-anchor="middle">Aux 4 · DFR0251</text>
+  <text text-anchor="end" class="t-ms" x="332" y="624">D</text>
+  <line class="w w-s" x1="435" y1="620" x2="340" y2="620"/>
+  <text class="t-ms" x="148" y="618" text-anchor="start">+</text><text class="t-ms" x="148" y="634" text-anchor="start">−</text>
+  <line class="w w-5" x1="140" y1="614" x2="50" y2="614"/><circle class="d-5" cx="50" cy="614" r="3"/>
+  <line class="w w-g" x1="140" y1="630" x2="30" y2="630"/><circle class="d-g" cx="30" cy="630" r="3"/>
+  <rect class="bx-soft dash" x="140" y="529" width="200" height="22"/>
+  <text class="t-ms" x="240" y="544" text-anchor="middle">piezo · optional · other leg GND</text>
+  <line class="w w-s dash-short" x1="435" y1="540" x2="340" y2="540"/>
+  <text class="t-ms" x="240" y="96" text-anchor="middle">relays: mains on sheet 2</text>
+  <!-- low-voltage side: DS3231, RS485 board, watcher -->
+  <rect class="bx" x="890" y="84" width="190" height="130"/>
+  <text class="t-b" x="1010" y="140" text-anchor="middle">DS3231</text><text class="t-s" x="1010" y="156" text-anchor="middle">keep on 3V3</text><text class="t-ms" x="1010" y="176" text-anchor="middle">+ is the square pad</text>
+  <text class="t-ms" x="898" y="102" text-anchor="start">+</text>
+  <line class="w w-3" x1="890" y1="98" x2="820" y2="98"/><circle class="d-3" cx="820" cy="98" r="3"/>
+  <text class="t-ms" x="898" y="122" text-anchor="start">−</text>
+  <line class="w w-g" x1="890" y1="118" x2="840" y2="118"/><circle class="d-g" cx="840" cy="118" r="3"/>
+  <text class="t-ms" x="898" y="144" text-anchor="start">D</text>
+  <line class="w w-s" x1="890" y1="140" x2="665" y2="140"/>
+  <text class="t-ms" x="898" y="164" text-anchor="start">C</text>
+  <path class="w w-s" d="M890 160 H780 V180 H665"/>
+  <text class="t-ms" x="898" y="204" text-anchor="start">NC</text>
+  <rect class="bx-soft dash" x="890" y="226" width="190" height="58"/>
+  <text class="t-b" x="1010" y="246" text-anchor="middle">Box fans</text><text class="t-ms" x="1010" y="262" text-anchor="middle">optional</text><text class="t-ms" x="1010" y="276" text-anchor="middle">+ → 5 V · − → GND</text>
+  <text class="t-ms" x="898" y="244" text-anchor="start">1</text>
+  <path class="w w-s dash-short" d="M890 240 H720 V220 H665"/>
+  <text class="t-ms" x="898" y="274" text-anchor="start">2</text>
+  <path class="w w-s dash-short" d="M890 270 H700 V260 H665"/>
+  <rect class="bx" x="890" y="306" width="170" height="110"/>
+  <text class="t-b" x="980" y="360" text-anchor="middle">RS485 board</text><text class="t-s" x="980" y="376" text-anchor="middle">isolated</text>
+  <text text-anchor="end" class="t-ms" x="1060" y="296">Vin by “power” LED · A+ by hole</text>
+  <text class="t-ms" x="898" y="324" text-anchor="start">Vin</text>
+  <line class="w w-3" x1="890" y1="320" x2="820" y2="320"/><circle class="d-3" cx="820" cy="320" r="3"/>
+  <text class="t-ms" x="898" y="344" text-anchor="start">TXD</text>
+  <line class="w w-s" x1="890" y1="340" x2="665" y2="340"/>
+  <text class="t-ms" x="898" y="384" text-anchor="start">RXD</text>
+  <line class="w w-s" x1="890" y1="380" x2="665" y2="380"/>
+  <text class="t-ms" x="898" y="408" text-anchor="start">GND</text>
+  <line class="w w-g" x1="890" y1="404" x2="840" y2="404"/><circle class="d-g" cx="840" cy="404" r="3"/>
+  <text text-anchor="end" class="t-ms" x="1052" y="324">A+</text><text text-anchor="end" class="t-ms" x="1052" y="344">B+</text><text text-anchor="end" class="t-ms" x="1052" y="364">⏚</text>
+  <path class="w w-bus" d="M1060 320 H1090 V808"/>
+  <path class="w w-busb" d="M1060 340 H1075 V820"/>
+  <path class="w w-g" d="M1060 360 H1068 V426 H840"/><circle class="d-g" cx="840" cy="420" r="3"/>
+  <line class="w w-g" x1="840" y1="420" x2="840" y2="426"/>
+  <text text-anchor="end" class="t-b" x="1060" y="452">Watcher (optional)</text><text text-anchor="end" class="t-ms" x="1060" y="466">C3 SuperMini · from above</text>
+  <rect class="bx-soft dash" x="884" y="476" width="176" height="196"/>
+  <rect class="bx-feat" x="952" y="468" width="40" height="12"/><text class="t-ms" x="972" y="494" text-anchor="middle">USB-C end</text>
+  <circle class="d-pin" cx="1046" cy="512" r="3.5"/>
+  <text class="t-m" x="1036" y="516" text-anchor="end">5V</text>
+  <circle class="d-pin" cx="898" cy="512" r="3.5"/>
+  <text class="t-m" x="908" y="516" text-anchor="start">5</text>
+  <circle class="d-pin" cx="1046" cy="534" r="3.5"/>
+  <text class="t-m" x="1036" y="538" text-anchor="end">G</text>
+  <circle class="d-pin" cx="898" cy="534" r="3.5"/>
+  <text class="t-m" x="908" y="538" text-anchor="start">6</text>
+  <circle class="d-pin" cx="1046" cy="556" r="3.5"/>
+  <text class="t-m" x="1036" y="560" text-anchor="end">3.3</text>
+  <circle class="d-pin" cx="898" cy="556" r="3.5"/>
+  <text class="t-m" x="908" y="560" text-anchor="start">7</text>
+  <circle class="d-pin" cx="1046" cy="578" r="3.5"/>
+  <text class="t-m" x="1036" y="582" text-anchor="end">4</text>
+  <circle class="d-pin-off" cx="898" cy="578" r="3.5"/>
+  <text class="t-ms" x="908" y="582" text-anchor="start">8</text>
+  <circle class="d-pin" cx="1046" cy="600" r="3.5"/>
+  <text class="t-m" x="1036" y="604" text-anchor="end">3</text>
+  <circle class="d-pin-off" cx="898" cy="600" r="3.5"/>
+  <text class="t-ms" x="908" y="604" text-anchor="start">9</text>
+  <circle class="d-pin-off" cx="1046" cy="622" r="3.5"/>
+  <text class="t-ms" x="1036" y="626" text-anchor="end">2</text>
+  <circle class="d-pin-off" cx="898" cy="622" r="3.5"/>
+  <text class="t-ms" x="908" y="626" text-anchor="start">10</text>
+  <circle class="d-pin-off" cx="1046" cy="644" r="3.5"/>
+  <text class="t-ms" x="1036" y="648" text-anchor="end">1</text>
+  <circle class="d-pin" cx="898" cy="644" r="3.5"/>
+  <text class="t-m" x="908" y="648" text-anchor="start">20</text>
+  <circle class="d-pin-off" cx="1046" cy="666" r="3.5"/>
+  <text class="t-ms" x="1036" y="670" text-anchor="end">0</text>
+  <circle class="d-pin-off" cx="898" cy="666" r="3.5"/>
+  <text class="t-ms" x="908" y="670" text-anchor="start">21</text>
+  <path class="w w-s dash-short" d="M898 534 H760 V420 H665"/>
+  <path class="w w-s dash-short" d="M898 556 H740 V300 H665"/>
+  <text text-anchor="end" class="t-ms" x="1060" y="690">5 → its own DFR0251 D (sheet 2)</text>
+  <text text-anchor="end" class="t-ms" x="1060" y="704">20 ← RS485 board TXD (same wire as pin 41)</text>
+  <text text-anchor="end" class="t-ms" x="1060" y="718">5V → 5 V rail · G → GND</text>
+  <text text-anchor="end" class="t-ms" x="1060" y="732">optional box sensor: 3.3, G, 3 → SDA, 4 → SCL</text>
+  <text text-anchor="end" class="t-ms" x="1060" y="752">main box sensor (AHT20, optional): DS3231’s 3V3, GND, D → SDA, C → SCL</text>
+  <path class="w w-5" d="M50 780 H920"/>
+  <path class="w w-g" d="M30 792 H950"/>
+  <path class="w w-bus" d="M500 808 H1090"/>
+  <path class="w w-busb" d="M530 820 H1075"/>
+  <text class="t-ms" x="40" y="860">All four ports are the same bus:</text>
+  <text class="t-ms" x="40" y="874">any port takes a probe or a star.</text>
   <!-- probe ports: GX16-4, pins on the box; a 200 mA PTC in each port's 5 V -->
   <g>
-    <line class="w w-5" x1="440" y1="660" x2="440" y2="712"/><rect class="bx-crit" x="433" y="712" width="14" height="22"/><line class="w w-5" x1="440" y1="734" x2="440" y2="760"/>
-    <line class="w w-g" x1="470" y1="672" x2="470" y2="760"/><line class="w w-bus" x1="500" y1="688" x2="500" y2="760"/><line class="w w-busb" x1="530" y1="700" x2="530" y2="760"/>
-    <circle class="d-5" cx="440" cy="660" r="3"/><circle class="d-g" cx="470" cy="672" r="3"/><circle class="d-bus" cx="500" cy="688" r="3"/><circle class="d-bus" cx="530" cy="700" r="3"/>
-    <text class="t-ms" x="430" y="728" text-anchor="end">PTC</text>
-    <rect class="bx-acc" x="420" y="760" width="130" height="56"/>
-    <text class="t-ms" x="440" y="775" text-anchor="middle">1</text><text class="t-ms" x="470" y="775" text-anchor="middle">2</text><text class="t-ms" x="500" y="775" text-anchor="middle">3</text><text class="t-ms" x="530" y="775" text-anchor="middle">4</text>
-    <text class="t-b" x="430" y="795">Port 1</text><text class="t-s" x="430" y="809">GX16-4</text>
-    <line class="w w-5" x1="600" y1="660" x2="600" y2="712"/><rect class="bx-crit" x="593" y="712" width="14" height="22"/><line class="w w-5" x1="600" y1="734" x2="600" y2="760"/>
-    <line class="w w-g" x1="630" y1="672" x2="630" y2="760"/><line class="w w-bus" x1="660" y1="688" x2="660" y2="760"/><line class="w w-busb" x1="690" y1="700" x2="690" y2="760"/>
-    <circle class="d-5" cx="600" cy="660" r="3"/><circle class="d-g" cx="630" cy="672" r="3"/><circle class="d-bus" cx="660" cy="688" r="3"/><circle class="d-bus" cx="690" cy="700" r="3"/>
-    <text class="t-ms" x="590" y="728" text-anchor="end">PTC</text>
-    <rect class="bx-acc" x="580" y="760" width="130" height="56"/>
-    <text class="t-ms" x="600" y="775" text-anchor="middle">1</text><text class="t-ms" x="630" y="775" text-anchor="middle">2</text><text class="t-ms" x="660" y="775" text-anchor="middle">3</text><text class="t-ms" x="690" y="775" text-anchor="middle">4</text>
-    <text class="t-b" x="590" y="795">Port 2</text><text class="t-s" x="590" y="809">GX16-4</text>
-    <line class="w w-5" x1="760" y1="660" x2="760" y2="712"/><rect class="bx-crit" x="753" y="712" width="14" height="22"/><line class="w w-5" x1="760" y1="734" x2="760" y2="760"/>
-    <line class="w w-g" x1="790" y1="672" x2="790" y2="760"/><line class="w w-bus" x1="820" y1="688" x2="820" y2="760"/><line class="w w-busb" x1="850" y1="700" x2="850" y2="760"/>
-    <circle class="d-5" cx="760" cy="660" r="3"/><circle class="d-g" cx="790" cy="672" r="3"/><circle class="d-bus" cx="820" cy="688" r="3"/><circle class="d-bus" cx="850" cy="700" r="3"/>
-    <text class="t-ms" x="750" y="728" text-anchor="end">PTC</text>
-    <rect class="bx-acc" x="740" y="760" width="130" height="56"/>
-    <text class="t-ms" x="760" y="775" text-anchor="middle">1</text><text class="t-ms" x="790" y="775" text-anchor="middle">2</text><text class="t-ms" x="820" y="775" text-anchor="middle">3</text><text class="t-ms" x="850" y="775" text-anchor="middle">4</text>
-    <text class="t-b" x="750" y="795">Port 3</text><text class="t-s" x="750" y="809">GX16-4</text>
-    <line class="w w-5" x1="920" y1="660" x2="920" y2="712"/><rect class="bx-crit" x="913" y="712" width="14" height="22"/><line class="w w-5" x1="920" y1="734" x2="920" y2="760"/>
-    <line class="w w-g" x1="950" y1="672" x2="950" y2="760"/><line class="w w-bus" x1="980" y1="688" x2="980" y2="760"/><line class="w w-busb" x1="1010" y1="700" x2="1010" y2="760"/>
-    <circle class="d-5" cx="920" cy="660" r="3"/><circle class="d-g" cx="950" cy="672" r="3"/><circle class="d-bus" cx="980" cy="688" r="3"/><circle class="d-bus" cx="1010" cy="700" r="3"/>
-    <text class="t-ms" x="910" y="728" text-anchor="end">PTC</text>
-    <rect class="bx-acc" x="900" y="760" width="130" height="56"/>
-    <text class="t-ms" x="920" y="775" text-anchor="middle">1</text><text class="t-ms" x="950" y="775" text-anchor="middle">2</text><text class="t-ms" x="980" y="775" text-anchor="middle">3</text><text class="t-ms" x="1010" y="775" text-anchor="middle">4</text>
-    <text class="t-b" x="910" y="795">Port 4</text><text class="t-s" x="910" y="809">GX16-4</text>
+    <line class="w w-5" x1="440" y1="780" x2="440" y2="832"/><rect class="bx-crit" x="433" y="832" width="14" height="22"/><line class="w w-5" x1="440" y1="854" x2="440" y2="880"/>
+    <line class="w w-g" x1="470" y1="792" x2="470" y2="880"/><line class="w w-bus" x1="500" y1="808" x2="500" y2="880"/><line class="w w-busb" x1="530" y1="820" x2="530" y2="880"/>
+    <circle class="d-5" cx="440" cy="780" r="3"/><circle class="d-g" cx="470" cy="792" r="3"/><circle class="d-bus" cx="500" cy="808" r="3"/><circle class="d-bus" cx="530" cy="820" r="3"/>
+    <text class="t-ms" x="430" y="848" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="420" y="880" width="130" height="56"/>
+    <text class="t-ms" x="440" y="895" text-anchor="middle">1</text><text class="t-ms" x="470" y="895" text-anchor="middle">2</text><text class="t-ms" x="500" y="895" text-anchor="middle">3</text><text class="t-ms" x="530" y="895" text-anchor="middle">4</text>
+    <text class="t-b" x="430" y="915">Port 1</text><text class="t-s" x="430" y="929">GX16-4</text>
+    <line class="w w-5" x1="600" y1="780" x2="600" y2="832"/><rect class="bx-crit" x="593" y="832" width="14" height="22"/><line class="w w-5" x1="600" y1="854" x2="600" y2="880"/>
+    <line class="w w-g" x1="630" y1="792" x2="630" y2="880"/><line class="w w-bus" x1="660" y1="808" x2="660" y2="880"/><line class="w w-busb" x1="690" y1="820" x2="690" y2="880"/>
+    <circle class="d-5" cx="600" cy="780" r="3"/><circle class="d-g" cx="630" cy="792" r="3"/><circle class="d-bus" cx="660" cy="808" r="3"/><circle class="d-bus" cx="690" cy="820" r="3"/>
+    <text class="t-ms" x="590" y="848" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="580" y="880" width="130" height="56"/>
+    <text class="t-ms" x="600" y="895" text-anchor="middle">1</text><text class="t-ms" x="630" y="895" text-anchor="middle">2</text><text class="t-ms" x="660" y="895" text-anchor="middle">3</text><text class="t-ms" x="690" y="895" text-anchor="middle">4</text>
+    <text class="t-b" x="590" y="915">Port 2</text><text class="t-s" x="590" y="929">GX16-4</text>
+    <line class="w w-5" x1="760" y1="780" x2="760" y2="832"/><rect class="bx-crit" x="753" y="832" width="14" height="22"/><line class="w w-5" x1="760" y1="854" x2="760" y2="880"/>
+    <line class="w w-g" x1="790" y1="792" x2="790" y2="880"/><line class="w w-bus" x1="820" y1="808" x2="820" y2="880"/><line class="w w-busb" x1="850" y1="820" x2="850" y2="880"/>
+    <circle class="d-5" cx="760" cy="780" r="3"/><circle class="d-g" cx="790" cy="792" r="3"/><circle class="d-bus" cx="820" cy="808" r="3"/><circle class="d-bus" cx="850" cy="820" r="3"/>
+    <text class="t-ms" x="750" y="848" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="740" y="880" width="130" height="56"/>
+    <text class="t-ms" x="760" y="895" text-anchor="middle">1</text><text class="t-ms" x="790" y="895" text-anchor="middle">2</text><text class="t-ms" x="820" y="895" text-anchor="middle">3</text><text class="t-ms" x="850" y="895" text-anchor="middle">4</text>
+    <text class="t-b" x="750" y="915">Port 3</text><text class="t-s" x="750" y="929">GX16-4</text>
+    <line class="w w-5" x1="920" y1="780" x2="920" y2="832"/><rect class="bx-crit" x="913" y="832" width="14" height="22"/><line class="w w-5" x1="920" y1="854" x2="920" y2="880"/>
+    <line class="w w-g" x1="950" y1="792" x2="950" y2="880"/><line class="w w-bus" x1="980" y1="808" x2="980" y2="880"/><line class="w w-busb" x1="1010" y1="820" x2="1010" y2="880"/>
+    <circle class="d-5" cx="920" cy="780" r="3"/><circle class="d-g" cx="950" cy="792" r="3"/><circle class="d-bus" cx="980" cy="808" r="3"/><circle class="d-bus" cx="1010" cy="820" r="3"/>
+    <text class="t-ms" x="910" y="848" text-anchor="end">PTC</text>
+    <rect class="bx-acc" x="900" y="880" width="130" height="56"/>
+    <text class="t-ms" x="920" y="895" text-anchor="middle">1</text><text class="t-ms" x="950" y="895" text-anchor="middle">2</text><text class="t-ms" x="980" y="895" text-anchor="middle">3</text><text class="t-ms" x="1010" y="895" text-anchor="middle">4</text>
+    <text class="t-b" x="910" y="915">Port 4</text><text class="t-s" x="910" y="929">GX16-4</text>
   </g>
-  <line class="w w-flow dash" x1="20" y1="822" x2="1100" y2="822"/>
-  <text class="t-ms" x="40" y="816">inside the box ↑</text><text class="t-ms" x="40" y="838">outside ↓</text>
+  <line class="w w-flow dash" x1="20" y1="942" x2="1100" y2="942"/>
+  <text class="t-ms" x="40" y="936">inside the box ↑</text><text class="t-ms" x="40" y="958">outside ↓</text>
 
   <!-- outside: a star on port 1, a single probe on port 2 -->
-  <path class="w w-flow heavy-cable" d="M485 816 V880"/>
-  <rect class="bx" x="400" y="880" width="170" height="44"/>
-  <text class="t-b" x="412" y="898">Star hub</text><text class="t-s" x="412" y="914">at the vivarium · 4-way joint</text>
-  <path class="w w-flow heavy-cable" d="M440 924 V952 H305 V990"/>
-  <path class="w w-flow heavy-cable" d="M485 924 V990"/>
-  <path class="w w-flow heavy-cable" d="M530 924 V952 H665 V990"/>
-  <path class="w w-flow heavy-cable" d="M645 816 V856 H870 V990"/>
-  <rect class="bx" x="230" y="990" width="150" height="50"/><text class="t-b" x="242" y="1010">Probe Z1</text><text class="t-s" x="242" y="1028">address 1</text>
-  <rect class="bx" x="410" y="990" width="150" height="50"/><text class="t-b" x="422" y="1010">Probe Z2</text><text class="t-s" x="422" y="1028">address 2</text>
-  <rect class="bx" x="590" y="990" width="150" height="50"/><text class="t-b" x="602" y="1010">Probe Z3</text><text class="t-s" x="602" y="1028">address 3</text>
-  <rect class="bx" x="795" y="990" width="150" height="50"/><text class="t-b" x="807" y="1010">Probe Z4</text><text class="t-s" x="807" y="1028">address 4</text>
-  <text class="t-ms" x="805" y="842">Port 3: spare</text><text class="t-ms" x="965" y="842">Port 4: spare</text>
-  <text class="t-ms" x="40" y="900">Each cable: 4 cores,</text><text class="t-ms" x="40" y="914">1 = 5 V, 2 = GND,</text><text class="t-ms" x="40" y="928">3 = A, 4 = B.</text>
-  <text class="t-ms" x="40" y="950">Every probe: its own</text><text class="t-ms" x="40" y="964">address, written on it.</text>
+  <path class="w w-flow heavy-cable" d="M485 936 V1000"/>
+  <rect class="bx" x="400" y="1000" width="170" height="44"/>
+  <text class="t-b" x="412" y="1018">Star hub</text><text class="t-s" x="412" y="1034">at the vivarium · 4-way joint</text>
+  <path class="w w-flow heavy-cable" d="M440 1044 V1072 H305 V1110"/>
+  <path class="w w-flow heavy-cable" d="M485 1044 V1110"/>
+  <path class="w w-flow heavy-cable" d="M530 1044 V1072 H665 V1110"/>
+  <path class="w w-flow heavy-cable" d="M645 936 V976 H870 V1110"/>
+  <rect class="bx" x="230" y="1110" width="150" height="50"/><text class="t-b" x="242" y="1130">Probe Z1</text><text class="t-s" x="242" y="1148">address 1</text>
+  <rect class="bx" x="410" y="1110" width="150" height="50"/><text class="t-b" x="422" y="1130">Probe Z2</text><text class="t-s" x="422" y="1148">address 2</text>
+  <rect class="bx" x="590" y="1110" width="150" height="50"/><text class="t-b" x="602" y="1130">Probe Z3</text><text class="t-s" x="602" y="1148">address 3</text>
+  <rect class="bx" x="795" y="1110" width="150" height="50"/><text class="t-b" x="807" y="1130">Probe Z4</text><text class="t-s" x="807" y="1148">address 4</text>
+  <text class="t-ms" x="805" y="962">Port 3: spare</text><text class="t-ms" x="965" y="962">Port 4: spare</text>
+  <text class="t-ms" x="40" y="1020">Each cable: 4 cores,</text><text class="t-ms" x="40" y="1034">1 = 5 V, 2 = GND,</text><text class="t-ms" x="40" y="1048">3 = A, 4 = B.</text>
+  <text class="t-ms" x="40" y="1070">Every probe: its own</text><text class="t-ms" x="40" y="1084">address, written on it.</text>
 </svg>
     </div>
-    <div class="key"><span><i class="sw v5"></i>5 V</span><span><i class="sw v3"></i>3.3 V</span><span><i class="sw ink"></i>GND</span><span><i class="sw sig"></i>Signal</span><span><i class="sw sig dashed"></i>Only if the board has DE/RE</span><span><i class="sw bus"></i>RS485 A</span><span><i class="sw bus dotted"></i>RS485 B</span><span><i class="sw ink heavy"></i>4-core probe cable</span><span><i class="sw crit"></i>PTC, 200 mA</span></div>
-    <figcaption><strong>Watcher (dashed, optional):</strong> 5 V and GND from the rail; GPIO20 on the same wire as the LOLIN's GPIO18 (the RS485 board's TXD), so it hears every probe without ever transmitting; its own DFR0251 for the relay on sheet 2. <strong>Probe ports:</strong> four GX16-4 panel connectors (pins on the box, sockets on the cables), all wired in parallel to one RS485 bus. Pin 1 = 5 V, 2 = GND, 3 = A, 4 = B, the same on every port and every cable. Each port's 5 V goes through its own 200 mA resettable fuse (PTC, e.g. Multicomp MC36187, CPC FF02654, or any RXEF020), so a shorted cable only loses that port's probes; the rest of the box stays up. Switch off before plugging or unplugging: GX16 pins can touch 5 V to GND as they mate. <strong>Stars:</strong> a port can feed one probe or a hub at the vivarium joining several, as long as every probe on every port has its own address (8 at most in all) and the cable adds up to under about 50 m in total. No termination: a star has no ends to put it on, and at 9600 baud it isn't needed. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another for 5 V and GND. Check 5 V at the furthest probe when commissioning: each PTC drops 0.1–0.2 V with 2–3 probes behind it, so spread big stars across ports. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
+    <div class="key"><span><i class="sw v5"></i>5 V</span><span><i class="sw v3"></i>3.3 V</span><span><i class="sw ink"></i>GND</span><span><i class="sw sig"></i>Signal</span><span><i class="sw sig dashed"></i>Optional (watcher, piezo, box fans)</span><span>● used pin · ○ unused pin</span><span><i class="sw bus"></i>RS485 A</span><span><i class="sw bus dotted"></i>RS485 B</span><span><i class="sw ink heavy"></i>4-core probe cable</span><span><i class="sw crit"></i>PTC, 200 mA</span></div>
+    <figcaption><strong>Labels as printed:</strong> every module shows all its pins, in their real order, with the names printed on it; unused pins are hollow. The LOLIN and the C3 are drawn from above, as they sit in the enclosure (their labels are printed underneath), with USB-C marked for orientation: on the LOLIN, with USB-C towards you, the 3V3…VIN header is on the left. Everything that switches mains (dimmer and relays) is on that header; the low-voltage parts are on the other. Pins 9 and 10 are printed SDA/SCL but here drive Aux 3 and Aux 4. <strong>RS485 board:</strong> it is isolated, so its bus-side ⏚ is not joined to its TTL-side GND: wire ⏚ to the GND rail so the bus shares the probes' ground. Keep Vin on 3V3 so its TXD is 3.3 V. Its "B+" is the B line. <strong>Watcher (dashed, optional):</strong> 5V and G from the rails; pin 20 on the same wire as the LOLIN's pin 41 (the RS485 board's TXD), so it hears every probe without ever transmitting; pin 5 drives its own DFR0251 for the relay on sheet 2. <strong>Probe ports:</strong> four GX16-4 panel connectors (pins on the box, sockets on the cables), all wired in parallel to one RS485 bus. Pin 1 = 5 V, 2 = GND, 3 = A, 4 = B, the same on every port and every cable. Each port's 5 V goes through its own 200 mA resettable fuse (PTC, e.g. Multicomp MC36187, CPC FF02654, or any RXEF020), so a shorted cable only loses that port's probes; the rest of the box stays up. Switch off before plugging or unplugging: GX16 pins can touch 5 V to GND as they mate. <strong>Stars:</strong> a port can feed one probe or a hub at the vivarium joining several, as long as every probe on every port has its own address (8 at most in all) and the cable adds up to under about 50 m in total. No termination: a star has no ends to put it on, and at 9600 baud it isn't needed. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another for 5 V and GND. Check 5 V at the furthest probe when commissioning: each PTC drops 0.1–0.2 V with 2–3 probes behind it, so spread big stars across ports. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
   </figure>
 
   <h3>5 V power budget</h3>
@@ -671,7 +791,7 @@
       <tr><td>Main controller firmware bug or wrong setting leaves heat on</td><td>Watcher (if fitted): its own cut-offs on the probes it hears; bus quiet 2 min</td><td>Watcher relay opens and latches; main SCRAM trips too</td></tr>
       <tr><td>Probe unplugged, dead or out of range</td><td>Freshness gate (30 s); probe-lost rule (5 min)</td><td>Its heaters go to 0 at once; after 5 min, per <b>Lost probe</b>: SCRAM (default), Stepped (SCRAM only if no other probe can confirm its heaters are off) or only its own heaters held off</td></tr>
       <tr><td>Watcher relay welds or is bypassed</td><td>Daily proof test: watcher open, mains must leave the dimmer</td><td>"Watcher relay stuck closed" alarm</td></tr>
-      <tr><td>SCRAM relay welds</td><td>Zero-cross self-test: every boot, whenever it's off, every trip, daily at 12:00</td><td>"SCRAM relay fault" alarm; replace it. The watcher's relay is the only cut-off until then (none without a watcher)</td></tr>
+      <tr><td>SCRAM relay welds</td><td>Zero-cross self-test: every boot, whenever it's off, every trip, and on the self-test schedule (12:00 daily by default)</td><td>"SCRAM relay fault" alarm; replace it. The watcher's relay is the only cut-off until then (none without a watcher)</td></tr>
       <tr><td>SCRAM relay won't close, dimmer fuse or wire open</td><td>Zero-cross check while the relay is on</td><td>"No mains at dimmer" alarm</td></tr>
       <tr><td>Probe frozen (reading never changes)</td><td>Stuck-probe check: unchanged 1 h while its lamps' output swung</td><td>Treated as a failed probe: its heaters to 0, then as a lost probe</td></tr>
       <tr><td>DS3231 battery flat</td><td>Clock check at the first network time sync</td><td>"Clock battery fault" alarm</td></tr>
@@ -747,7 +867,7 @@
   <div class="cols">
     <div class="card"><h3>Seeing</h3><p class="note">Each zone's temperature, humidity and <b>current target</b> as sensors, so HA's history graph shows target against actual with no setup. Also heater outputs, PID error, SCRAM state and reason, every alarm (and an "Alarms" list), job status, SD card status and free space, and firmware version.</p></div>
     <div class="card"><h3>Changing</h3><p class="note">Heater modes, regulate-on choices, the 12 link switches, zone min/max, SCRAM margin, manual outputs, PID gains, aux modes, every job (as a text entity, with enable switch and run-now button), and SCRAM reset, test and self-test buttons. Each is a normal entity you can use on dashboards and in automations.</p></div>
-    <div class="card"><h3>Controller ↔ Home Assistant</h3><p class="note">Eight <b>jobs</b> switch an aux relay or ask HA to perform any action with any data: lights on a window, watering at set times, rain every two hours, a fogger when humidity drops, a phone alert listing the alarms. A job can send a <b>level</b> that follows a reading or the time of day (a fan's speed rising as a zone runs hot, a UVB light's sunrise), and can <b>read HA entities</b> (a room sensor, a thermostat's state, a house mode). For on/off actions it checks the device really switched and reports one that didn't. Announcements are jobs too: <code>tts.speak</code> on a smart speaker or a phone notification, with <code>{alarms}</code> saying what's wrong. An optional piezo buzzer (GPIO3) beeps for SCRAM and alarms, works with HA down, and HA can play tunes on it. HA jobs need one tick in HA: the device's <b>Configure → Allow the device to perform Home Assistant actions</b>. Anything that mustn't be left running, or matters for safety, goes on an aux relay: it works with HA down.</p></div>
+    <div class="card"><h3>Controller ↔ Home Assistant</h3><p class="note">Eight <b>jobs</b> switch an aux relay or ask HA to perform any action with any data: lights on a window, watering at set times, rain every two hours, a fogger when humidity drops, a phone alert listing the alarms. A job can send a <b>level</b> that follows a reading or the time of day (a fan's speed rising as a zone runs hot, a UVB light's sunrise), and can <b>read HA entities</b> (a room sensor, a thermostat's state, a house mode). For on/off actions it checks the device really switched and reports one that didn't. Announcements are jobs too: <code>tts.speak</code> on a smart speaker or a phone notification, with <code>{alarms}</code> saying what's wrong. An optional piezo buzzer (pin 3) beeps for SCRAM and alarms, works with HA down, and HA can play tunes on it. HA jobs need one tick in HA: the device's <b>Configure → Allow the device to perform Home Assistant actions</b>. Anything that mustn't be left running goes on an aux relay: it works with HA down. Aux outputs are fed through SCRAM, so they can switch heat, and they go off on a trip and briefly in each scheduled proof test.</p></div>
     <div class="card"><h3>Actions</h3><p class="note"><code>esphome.viv_controller_set_zone_schedule</code> takes <code>zone</code> and a schedule string such as <code>07:30=34/ease-in/90;19:30=24/smooth/90</code>. <code>esphome.viv_controller_set_heater_links</code> takes <code>heater</code> and a list of <code>zones</code>. An invalid schedule is rejected and the old one kept.</p></div>
   </div>
 </section>

@@ -6,6 +6,8 @@
 //   A heater in Auto regulates on the average / coolest / hottest of its linked zones.
 //   Max limit: linked heaters throttle to 0 over the last 1 C below max.
 //   Min limit: linked heaters in Auto go to full output until min + 0.5 C.
+//   Aux relays are fed through SCRAM too, so they can switch heat: each closes only once SCRAM
+//   has closed and settled, and opens before it does.
 //   SCRAM: any zone reaching max + margin, a runaway or the watcher cuts all heater power and
 //   latches until reset. So does a probe lost (or stuck) for 5 min on a zone an active heater
 //   uses, unless "lost probe" is set to hold only that zone's heaters off (Stepped: only while
@@ -21,6 +23,7 @@
 #include <vector>
 
 #include "buzzer_policy.h"
+#include "cron.h"
 #include "lamp_check.h"
 #include "output_stage.h"
 #include "ports.h"
@@ -60,6 +63,21 @@ struct HeaterInput {
   float ki{NAN};
 };
 
+/// The Tests settings. A NAN number keeps the built-in (or YAML timing:) value; values outside
+/// the ranges below are clamped to them.
+struct TestSettings {
+  bool lamp_check{true};
+  WeldPolicy weld{WeldPolicy::KEEP_HEATING};
+  float lamp_watch_min{NAN};   ///< 5–120
+  float lamp_off_min{NAN};     ///< 2–15
+  float lamp_retry_h{NAN};     ///< 1–24
+  float lamp_shortfall{NAN};   ///< 0.5–3 °C
+  float runaway_min{NAN};      ///< 2–30
+  float runaway_rise{NAN};     ///< 1–5 °C
+  float probe_stuck_min{NAN};  ///< 15–240
+  float probe_lost_min{NAN};   ///< 1–30
+};
+
 struct Inputs {
   uint32_t now{0};
   std::vector<ZoneInput> zones;
@@ -75,6 +93,8 @@ struct Inputs {
   float minute_of_day{NAN};
   int hour{-1};
   int day_of_year{-1};
+  CalendarTime when;  ///< local time, for the self-test schedule
+  TestSettings tests;
   /// Scheduled target of zone z at a (fractional) minute of the day.
   std::function<float(int, float)> scheduled_at;
   // Hardware feedback
@@ -107,12 +127,20 @@ class Controller {
   void step_outputs(const Inputs &in);     ///< every 500 ms
   void step_supervisor(const Inputs &in);  ///< every 1 s
   void step_aux(const Inputs &in);         ///< every 1 s
+  /// Aux relay `a` is wanted on (mode On, or Jobs with a job asking for it).
+  static bool aux_wanted(const Inputs &in, int a);
+  /// Any aux relay is wanted on.
+  static bool aux_wanted(const Inputs &in);
 
   // --- Commands ---
   /// Cut all heater power at once and latch until reset.
   void trip(const std::string &reason);
   void reset_scram();
   void request_self_test() { this->proof_.request(); }
+  /// "Self-test schedule" (cron, e.g. "0 12 * * *"). If it can't be parsed the last good one stays
+  /// in use and an alarm says why. Returns whether it was accepted.
+  bool set_test_schedule(const std::string &cron) { return this->test_schedule_.parse(cron); }
+  const Cron &test_schedule() const { return this->test_schedule_; }
   void request_retune(int heater);
   void silence_buzzer();
   /// Plays a tune if the buzzer's fitted and SCRAM isn't sounding. Returns false if not.
@@ -164,9 +192,12 @@ class Controller {
   void check_stuck_probes_(const Inputs &in);
   void release_peers_(const char *why);
   void set_relay_(bool on);
+  void set_aux_(int a, bool on);
+  bool any_aux_closed_() const;
   void close_scram_if_safe_(const Inputs &in);
   void run_proof_test_(const Inputs &in);
   void update_alarms_(const Inputs &in);
+  void device_alarms_(const Inputs &in, std::vector<std::string> &items) const;
   std::string zone_alarm_(const Inputs &in, int z) const;
   bool lost_zone_witnessed_(const Inputs &in, int zone) const;
   bool zone_heaters_off_(const Inputs &in, int z) const;
@@ -176,7 +207,10 @@ class Controller {
   const int nh_;
   const int naux_;
   ControllerIo &io_;
-  const Timing t_;
+  const Timing base_;  ///< built-in or YAML timing:
+  Timing t_;           ///< base_ with the Tests settings applied (each supervisor step)
+  WeldPolicy weld_{WeldPolicy::KEEP_HEATING};
+  void apply_test_settings_(const TestSettings &s);
   Persistent persist_;
 
   uint32_t boot_ms_{0};
@@ -239,6 +273,7 @@ class Controller {
   // Clock, alarms, buzzer
   bool clock_ok_at_boot_{true};
   bool clock_battery_fault_{false};
+  Cron test_schedule_;
   std::string alarms_;
   bool alarm_logged_{false};
   BuzzerPolicy buzzer_;

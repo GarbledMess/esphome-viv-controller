@@ -1,0 +1,60 @@
+# Optional: the watcher's own controller box sensor. The watcher cuts heater power (latched, like
+# a zone) if the box reaches "Controller box watcher cut-off", or if the sensor stops answering
+# for 10 minutes while "Controller box watched" is on. Add it alongside viv-watcher.yaml:
+#
+#   packages:
+#     box_sensor: github://GarbledMess/esphome-viv-controller/packages/watcher-box-sensor.yaml@main
+#
+# Sensor: an AHT20 (an AHT20+BMP280 module is fine: the BMP280 is left unused), powered from the
+# C3 SuperMini's 3.3 pin. Pins 4 and 3 sit next to 3.3 and G on the SuperMini, so the module's
+# four wires go to four adjacent pins. GPIO2, 8 and 9 are the C3's strapping pins, so they're not
+# used here.
+
+substitutions:
+  pin_box_scl: GPIO4         # SuperMini pin "4"  -> module SCL
+  pin_box_sda: GPIO3         # SuperMini pin "3"  -> module SDA
+
+i2c:
+  id: box_i2c
+  sda: ${pin_box_sda}
+  scl: ${pin_box_scl}
+  frequency: 100kHz
+
+sensor:
+  - platform: aht10
+    variant: AHT20
+    i2c_id: box_i2c
+    update_interval: 10s
+    temperature:
+      id: watcher_box_temperature
+      name: "Controller box temperature (watcher)"
+      accuracy_decimals: 1
+
+number:
+  # Above the main board's "Box SCRAM at" (60 °C by default), so the controller acts first.
+  - platform: template
+    id: box_cut
+    name: "Controller box watcher cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 40
+    max_value: 70
+    step: 0.5
+    initial_value: 65
+    optimistic: true
+    restore_value: true
+
+switch:
+  - platform: template
+    id: box_watched
+    name: "Controller box watched"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+viv_watcher:
+  box:
+    temperature: watcher_box_temperature
+    cut_off: box_cut
+    watched: box_watched

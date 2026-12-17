@@ -155,3 +155,24 @@ def test_manual_trip_and_set_heater_links(device):
             await ha.wait_state("Zone 3 schedule", "00:00=26/linear/0", timeout=5)
 
     run(scenario())
+
+
+def test_box_fans_and_box_scram(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            await ha.fake("box", 45)
+            await ha.wait_state("Box fans running", True, timeout=15)
+            await ha.fake("box", 30)
+            await ha.wait_state("Box fans running", False, timeout=15)
+            assert ha.states["Box fans"] == "Off (box 30.0 C, on at 40.0 C)"
+            await ha.fake("box", 65)
+            await ha.wait_state("SCRAM tripped", True, timeout=15)
+            await ha.wait_state("SCRAM reason", "Controller box at 65.0 C (box SCRAM at 60.0 C)")
+            await ha.wait_state("Box fans running", True)
+            await ha.fake("box", 30)
+            await asyncio.sleep(7)
+            assert ha.states["SCRAM tripped"] is True  # latched
+            ha.press("SCRAM reset")
+            await ha.wait_state("SCRAM tripped", False, timeout=10)
+
+    run(scenario())

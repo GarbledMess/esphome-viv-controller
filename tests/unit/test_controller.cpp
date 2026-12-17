@@ -286,11 +286,25 @@ TEST_CASE("job sounds wait for SCRAM beeps, and need a fitted buzzer") {
   CHECK(v.ctl->play_if_allowed("chime", BuzzerMode::JOBS));
 }
 
-TEST_CASE("aux relays: Off, On, or switched by jobs") {
+namespace {
+/// A vivarium with every heater off, so only the aux relays need SCRAM.
+void heaters_off(Vivarium &v) {
+  for (auto &h : v.in.heaters)
+    h.mode = HeaterMode::OFF;
+}
+}  // namespace
+
+TEST_CASE("aux relays: Off, On, or switched by jobs, once SCRAM has closed and settled") {
   Vivarium v;
+  heaters_off(v);
   v.in.aux_modes = {AuxMode::OFF, AuxMode::ON, AuxMode::JOBS, AuxMode::JOBS};
   v.in.aux_job_demand = {true, false, true, false};
-  v.run(2);
+  v.run(10);  // before the boot delay: SCRAM still open, so no aux relay closes
+  CHECK_FALSE(v.relay);
+  CHECK_FALSE(v.aux[1]);
+  v.run(10);  // SCRAM closes for the aux relays alone (no heater active)...
+  CHECK(v.relay);
+  v.run(3);  // ...and they close once it has settled
   CHECK_FALSE(v.aux[0]);
   CHECK(v.aux[1]);
   CHECK(v.aux[2]);
@@ -298,6 +312,42 @@ TEST_CASE("aux relays: Off, On, or switched by jobs") {
   v.in.aux_job_demand[2] = false;
   v.run(2);
   CHECK_FALSE(v.aux[2]);
+}
+
+TEST_CASE("aux relays: open before SCRAM, on a trip and when none is wanted") {
+  Vivarium v;
+  heaters_off(v);
+  v.in.aux_modes = {AuxMode::ON, AuxMode::OFF, AuxMode::OFF, AuxMode::OFF};
+  v.run(25);
+  REQUIRE(v.aux[0]);
+  v.ctl->trip("test");
+  CHECK_FALSE(v.aux[0]);
+  CHECK_FALSE(v.relay);
+  v.run(30);
+  CHECK_FALSE(v.aux[0]);  // latched: stays off until reset
+  v.ctl->reset_scram();
+  v.run(5);
+  CHECK(v.aux[0]);
+  v.in.aux_modes[0] = AuxMode::OFF;
+  v.run(1.0f);
+  CHECK_FALSE(v.aux[0]);
+  CHECK(v.relay);  // the aux relay drops first...
+  v.run(1.0f);
+  CHECK_FALSE(v.relay);  // ...then SCRAM, with nothing left behind it
+}
+
+TEST_CASE("aux relays: off for the proof test, back after it") {
+  Vivarium v;
+  heaters_off(v);
+  v.in.aux_modes = {AuxMode::ON, AuxMode::OFF, AuxMode::OFF, AuxMode::OFF};
+  v.run(25);
+  REQUIRE(v.aux[0]);
+  v.ctl->request_self_test();
+  v.run(1.5f);
+  CHECK_FALSE(v.aux[0]);
+  v.run(60);
+  CHECK(v.aux[0]);
+  CHECK(v.ctl->self_test_summary() == "All OK");
 }
 
 TEST_CASE("clock battery: a clock that lost time while off is reported once network time arrives") {
@@ -405,4 +455,59 @@ TEST_CASE("controller: as many zones and heaters as configured (well past 8)") {
   v.run(5);
   CHECK(v.ctl->scram_latched());
   CHECK(v.ctl->scram_reason().find("Zone 12") != std::string::npos);
+}
+
+TEST_CASE("self-test schedule: bad text raises an alarm and keeps the last good schedule") {
+  Vivarium v;
+  CHECK(v.ctl->set_test_schedule("30 3 * * 0"));
+  CHECK_FALSE(v.ctl->set_test_schedule("every sunday"));
+  v.run(2);
+  CHECK(v.ctl->alarms().find("Self-test schedule not understood") != std::string::npos);
+  CHECK(v.ctl->alarms().find("still using \"30 3 * * 0\"") != std::string::npos);
+  CHECK(v.ctl->test_schedule().text() == "30 3 * * 0");
+  CHECK(v.ctl->set_test_schedule("0 12 * * *"));
+  v.run(2);
+  CHECK(v.ctl->alarms().find("Self-test schedule") == std::string::npos);
+}
+
+TEST_CASE("tests settings: the lamp check can be turned off, which drops its findings") {
+  Vivarium v(quick());
+  v.blown[0] = true;
+  REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(0) == LampFault::NO_HEAT; }, 600));
+  v.in.tests.lamp_check = false;
+  v.run(2);
+  CHECK(v.ctl->lamp_fault(0) == LampFault::NONE);
+  v.run(600);
+  CHECK(v.ctl->lamp_fault(0) == LampFault::NONE);  // and stays off
+}
+
+TEST_CASE("tests settings: a welded SCRAM relay set to stop holds heaters at 0 and opens the aux relays") {
+  Vivarium v;
+  v.in.aux_modes = {AuxMode::ON, AuxMode::OFF, AuxMode::OFF, AuxMode::OFF};
+  v.in.tests.weld = WeldPolicy::STOP;
+  v.run(300);
+  REQUIRE(v.aux[0]);
+  v.relay_welded = true;
+  v.ctl->request_self_test();
+  REQUIRE(v.run_until([&] { return v.ctl->relay_fault() == RelayFault::STUCK_CLOSED; }, 60));
+  v.run(5);
+  for (int h = 0; h < 4; h++)
+    CHECK(v.ctl->applied(h) == 0.0f);
+  CHECK_FALSE(v.aux[0]);
+  CHECK(v.ctl->alarms().find("heating and aux stopped until it's replaced") != std::string::npos);
+}
+
+TEST_CASE("tests settings: times and limits apply, clamped to their ranges, NAN keeps the default") {
+  Vivarium v;
+  v.in.tests.lamp_watch_min = 30;
+  v.in.tests.runaway_rise = 9;       // above the 5 °C ceiling
+  v.in.tests.probe_lost_min = 0.1f;  // below the 1 min floor
+  v.run(2);
+  CHECK(v.ctl->timing().lamp_watch == 30 * MINUTE_MS);
+  CHECK(v.ctl->timing().runaway_rise == 5.0f);
+  CHECK(v.ctl->timing().probe_lost_trip == MINUTE_MS);
+  CHECK(v.ctl->timing().lamp_off == Timing().lamp_off);
+  v.in.tests.lamp_watch_min = NAN;
+  v.run(2);
+  CHECK(v.ctl->timing().lamp_watch == Timing().lamp_watch);
 }

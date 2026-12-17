@@ -43,7 +43,7 @@ const char *relay_fault_text(RelayFault f) {
 }  // namespace
 
 Controller::Controller(int zones, int heaters, int aux, ControllerIo &io, const Timing &timing)
-    : nz_(zones), nh_(heaters), naux_(aux), io_(io), t_(timing) {
+    : nz_(zones), nh_(heaters), naux_(aux), io_(io), base_(timing), t_(timing) {
   this->last_ok_.assign(this->nz_, 0);
   this->stuck_.assign(this->nz_, StuckProbe());
   for (int z = 0; z < this->nz_; z++)
@@ -156,7 +156,33 @@ std::vector<HeaterMode> Controller::modes_(const Inputs &in) const {
 }
 
 bool Controller::heater_power_ok_(uint32_t now) const {
+  if (this->weld_ == WeldPolicy::STOP && this->relay_.fault() == RelayFault::STUCK_CLOSED)
+    return false;  // "Welded SCRAM relay: stop heating": nothing on until it's replaced
   return this->scram_closed_ && !this->proof_.running() && elapsed(now, this->scram_close_ms_, this->t_.relay_settle);
+}
+
+namespace {
+/// `minutes` (or hours, with `unit`) as milliseconds, clamped to lo..hi; `fallback` if NAN.
+uint32_t setting_ms(float value, float lo, float hi, uint32_t unit, uint32_t fallback) {
+  if (std::isnan(value))
+    return fallback;
+  return static_cast<uint32_t>(std::clamp(value, lo, hi) * static_cast<float>(unit));
+}
+float setting(float value, float lo, float hi, float fallback) {
+  return std::isnan(value) ? fallback : std::clamp(value, lo, hi);
+}
+}  // namespace
+
+void Controller::apply_test_settings_(const TestSettings &s) {
+  this->weld_ = s.weld;
+  this->t_.lamp_watch = setting_ms(s.lamp_watch_min, 5, 120, MINUTE_MS, this->base_.lamp_watch);
+  this->t_.lamp_off = setting_ms(s.lamp_off_min, 2, 15, MINUTE_MS, this->base_.lamp_off);
+  this->t_.lamp_retry = setting_ms(s.lamp_retry_h, 1, 24, HOUR_MS, this->base_.lamp_retry);
+  this->t_.lamp_shortfall = setting(s.lamp_shortfall, 0.5f, 3.0f, this->base_.lamp_shortfall);
+  this->t_.runaway = setting_ms(s.runaway_min, 2, 30, MINUTE_MS, this->base_.runaway);
+  this->t_.runaway_rise = setting(s.runaway_rise, 1.0f, 5.0f, this->base_.runaway_rise);
+  this->t_.probe_stuck = setting_ms(s.probe_stuck_min, 15, 240, MINUTE_MS, this->base_.probe_stuck);
+  this->t_.probe_lost_trip = setting_ms(s.probe_lost_min, 1, 30, MINUTE_MS, this->base_.probe_lost_trip);
 }
 
 void Controller::set_relay_(bool on) {
@@ -270,11 +296,14 @@ void Controller::step_supervisor(const Inputs &in) {
     any_active |= in.heaters[h].mode != HeaterMode::OFF;
   }
 
+  this->apply_test_settings_(in.tests);
   this->guard_zones_(in);
   this->check_lamps_(in);
   this->close_scram_if_safe_(in);
-  // No heater active: open SCRAM (not a trip, not latched).
-  if (this->scram_closed_ && !any_active) {
+  // No heater active and no aux relay wanted or still closed: open SCRAM (not a trip, not
+  // latched). The aux relays are fed through SCRAM too, so it waits for the last one to drop
+  // rather than breaking its load itself.
+  if (this->scram_closed_ && !any_active && !aux_wanted(in) && !this->any_aux_closed_()) {
     this->set_relay_(false);
     this->scram_closed_ = false;
   }
@@ -349,6 +378,11 @@ void Controller::guard_zones_(const Inputs &in) {
 
 /// Lamp and dimmer checks, from the heat.
 void Controller::check_lamps_(const Inputs &in) {
+  if (!in.tests.lamp_check) {
+    for (auto &lamp : this->lamp_)
+      lamp.disable();
+    return;
+  }
   const bool heat_settled =
       this->scram_closed_ && !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.lamp_settle);
   for (int h = 0; h < this->nh_; h++) {
@@ -422,12 +456,13 @@ bool Controller::links_reporting_(const Inputs &in, int h) const {
 }
 
 void Controller::close_scram_if_safe_(const Inputs &in) {
-  // Close when safe: not latched, booted a while, every active heater linked to at least one
-  // zone, all those zones reporting, outputs at 0, and the watcher (if fitted) allowing it.
-  if (this->persist_.scram_latched || this->scram_closed_ ||
+  // Close when safe, for an active heater or a wanted aux relay (both are fed through SCRAM):
+  // not latched, booted a while, every active heater linked to at least one zone, all those
+  // zones reporting, outputs at 0, aux relays open, and the watcher (if fitted) allowing it.
+  if (this->persist_.scram_latched || this->scram_closed_ || this->any_aux_closed_() ||
       !elapsed(in.now, this->boot_ms_, this->t_.boot_close_delay))
     return;
-  bool any_active = false;
+  bool any_active = aux_wanted(in);
   for (int h = 0; h < this->nh_; h++) {
     if (this->out_[h].applied() > 0.0f)
       return;
@@ -452,8 +487,8 @@ void Controller::run_proof_test_(const Inputs &in) {
   pi.scram_latched = this->persist_.scram_latched;
   pi.tuning = std::any_of(this->tuning_.begin(), this->tuning_.end(), [](bool b) { return b; });
   pi.clock_valid = in.time_valid;
-  pi.hour = in.hour;
-  pi.day_of_year = in.day_of_year;
+  pi.when = in.when;
+  pi.schedule = &this->test_schedule_;
   pi.relay_fault = this->relay_.fault();
   pi.watcher_fitted = in.watcher_fitted;
   pi.watcher_ok = in.watcher_ok;
@@ -496,21 +531,31 @@ void Controller::update_alarms_(const Inputs &in) {
     if (lamp != nullptr)
       items.push_back(format("Heater %d %s", h + 1, lamp));
   }
-  const char *relay = relay_fault_text(this->relay_.fault());
-  if (relay != nullptr)
-    items.emplace_back(relay);
-  if (in.watcher_fitted && !in.watcher_ok && !this->watcher_test_)
-    items.emplace_back("Watcher not allowing heating");
-  if (!in.job_faults.empty())
-    items.push_back(in.job_faults);
-  if (this->clock_battery_fault_)
-    items.emplace_back("Clock battery");
+  this->device_alarms_(in, items);
 
   this->alarms_ = join(items);
   const bool any = !this->alarms_.empty();
   if (any != this->alarm_logged_)
     this->log_(any ? "Alarm raised: " + this->alarms_ : std::string("All alarms cleared"));
   this->alarm_logged_ = any;
+}
+
+/// The alarms that aren't about a zone or heater: relays, watcher, jobs, clock, schedule.
+void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &items) const {
+  const char *relay = relay_fault_text(this->relay_.fault());
+  if (relay != nullptr) {
+    const bool stopped = this->weld_ == WeldPolicy::STOP && this->relay_.fault() == RelayFault::STUCK_CLOSED;
+    items.push_back(std::string(relay) + (stopped ? ": heating and aux stopped until it's replaced" : ""));
+  }
+  if (in.watcher_fitted && !in.watcher_ok && !this->watcher_test_)
+    items.emplace_back("Watcher not allowing heating");
+  if (!in.job_faults.empty())
+    items.push_back(in.job_faults);
+  if (this->clock_battery_fault_)
+    items.emplace_back("Clock battery");
+  if (!this->test_schedule_.error().empty())
+    items.push_back("Self-test schedule not understood (" + this->test_schedule_.error() + "), still using \"" +
+                    this->test_schedule_.text() + "\"");
 }
 
 /// The alarm for zone `z` ("" if none).
@@ -549,16 +594,39 @@ std::string Controller::self_test_summary() const {
 // ---------------------------------------------------------------------------
 // Auxiliary relays: Off, On, or switched by jobs
 // ---------------------------------------------------------------------------
-void Controller::step_aux(const Inputs &in) {
-  for (int a = 0; a < this->naux_; a++) {
-    const AuxMode mode = a < static_cast<int>(in.aux_modes.size()) ? in.aux_modes[a] : AuxMode::JOBS;
-    const bool demand = a < static_cast<int>(in.aux_job_demand.size()) && in.aux_job_demand[a];
-    const bool want = mode == AuxMode::ON || (mode == AuxMode::JOBS && demand);
-    if (this->aux_state_[a] != static_cast<int8_t>(want)) {
-      this->aux_state_[a] = static_cast<int8_t>(want);
-      this->io_.set_aux(a, want);
-    }
+bool Controller::aux_wanted(const Inputs &in, int a) {
+  const AuxMode mode = a < static_cast<int>(in.aux_modes.size()) ? in.aux_modes[a] : AuxMode::JOBS;
+  const bool demand = a < static_cast<int>(in.aux_job_demand.size()) && in.aux_job_demand[a];
+  return mode == AuxMode::ON || (mode == AuxMode::JOBS && demand);
+}
+
+bool Controller::aux_wanted(const Inputs &in) {
+  const int n = static_cast<int>(in.aux_modes.size());
+  for (int a = 0; a < n; a++) {
+    if (aux_wanted(in, a))
+      return true;
   }
+  return false;
+}
+
+bool Controller::any_aux_closed_() const {
+  return std::any_of(this->aux_state_.begin(), this->aux_state_.end(), [](int8_t s) { return s == 1; });
+}
+
+void Controller::set_aux_(int a, bool on) {
+  if (this->aux_state_[a] != static_cast<int8_t>(on)) {
+    this->aux_state_[a] = static_cast<int8_t>(on);
+    this->io_.set_aux(a, on);
+  }
+}
+
+// The aux relays are fed through SCRAM (and the watcher), so they can switch any load, heat
+// included. Each one closes only once SCRAM has closed and settled, so SCRAM never makes onto an
+// aux load, and opens before SCRAM does: on a trip, for the proof test, and when it isn't wanted.
+void Controller::step_aux(const Inputs &in) {
+  const bool powered = this->heater_power_ok_(in.now);
+  for (int a = 0; a < this->naux_; a++)
+    this->set_aux_(a, powered && aux_wanted(in, a));
 }
 
 // ---------------------------------------------------------------------------
@@ -699,11 +767,13 @@ void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, con
 // Commands
 // ---------------------------------------------------------------------------
 void Controller::trip(const std::string &reason) {
-  // Outputs to zero first, then open the relay.
+  // Outputs and aux relays off first, then open the relay.
   for (int h = 0; h < this->nh_; h++) {
     this->out_[h].cut();
     this->io_.set_dimmer(h, 0.0f);
   }
+  for (int a = 0; a < this->naux_; a++)
+    this->set_aux_(a, false);
   this->set_relay_(false);
   const bool first = !this->persist_.scram_latched;
   this->scram_closed_ = false;

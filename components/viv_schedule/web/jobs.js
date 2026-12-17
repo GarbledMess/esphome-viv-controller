@@ -288,12 +288,13 @@ function jobRow(job, i) {
   const runNow = job.def && !error && h('button', {
     class: 'btn x go', title: 'Run once now', 'aria-label': `Run job ${i + 1} once now`, onclick: () => postJob(i, { run: 1 }),
   }, '▶');
-  const edit = h('button', { class: 'btn x plain', onclick: () => openEditor(i) }, 'Edit');
+  const edit = h('button', { class: 'btn x plain', 'aria-label': `Edit job ${i + 1}`, onclick: () => openEditor(i) },
+    job.def ? 'Edit' : 'Set up');
   return h('tr', {},
-    h('td', {}, String(i + 1)),
-    h('td', {}, jobName(job)),
-    h('td', { class: statusClass(job, error) }, job.status),
-    h('td', {}, enabled),
+    h('td', { class: 'num jobno' }, String(i + 1)),
+    h('td', { dataset: { label: `Job ${i + 1}` }, class: 'jobname' }, jobName(job)),
+    h('td', { class: `jobstatus ${statusClass(job, error)}` }, job.def ? job.status : ''),
+    h('td', { class: 'jobon' }, enabled || null),
     h('td', { class: 'actions' }, runNow, runNow ? ' ' : null, edit));
 }
 

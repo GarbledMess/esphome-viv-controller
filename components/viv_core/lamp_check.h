@@ -17,14 +17,13 @@
 
 namespace esphome::viv_core {
 
-static constexpr float LAMP_CHECK_POWER = 0.8f;      ///< checked from this output up
-static constexpr float LAMP_CHECK_RELEASE = 0.7f;    ///< watching stops below this
-static constexpr float LAMP_CHECK_SHORTFALL = 1.0f;  ///< this far under target
-static constexpr float LAMP_WARMING = 0.3f;          ///< a rise this big counts as warming
-static constexpr float LAMP_EXTRA_DROP = 0.3f;       ///< "works" if it fell this much more with it off
-static constexpr float LAMP_RECOVER_RISE = 1.0f;     ///< "no heat" clears on this rise with it on
-static constexpr float LAMP_RECOVER_POWER = 0.3f;    ///< ... at this output or more
-static constexpr float LAMP_REACHED = 0.5f;          ///< "can't reach target" clears this close
+static constexpr float LAMP_CHECK_POWER = 0.8f;    ///< checked from this output up
+static constexpr float LAMP_CHECK_RELEASE = 0.7f;  ///< watching stops below this
+static constexpr float LAMP_WARMING = 0.3f;        ///< a rise this big counts as warming
+static constexpr float LAMP_EXTRA_DROP = 0.3f;     ///< "works" if it fell this much more with it off
+static constexpr float LAMP_RECOVER_RISE = 1.0f;   ///< "no heat" clears on this rise with it on
+static constexpr float LAMP_RECOVER_POWER = 0.3f;  ///< ... at this output or more
+static constexpr float LAMP_REACHED = 0.5f;        ///< "can't reach target" clears this close
 
 class LampCheck {
  public:
@@ -45,6 +44,13 @@ class LampCheck {
   LampFault fault() const { return this->fault_; }
   /// The runaway rule named this heater as stuck on.
   void set_stuck_on() { this->fault_ = LampFault::STUCK_ON; }
+  /// The lamp check is turned off: stop any check and forget its findings (a stuck-on channel,
+  /// found by the runaway rule, stays).
+  void disable() {
+    this->phase_ = Phase::WATCHING;
+    if (this->fault_ != LampFault::STUCK_ON)
+      this->fault_ = LampFault::NONE;
+  }
 
  protected:
   enum class Phase : uint8_t { WATCHING, FULL_NOT_WARMING, OFF_CHECK };

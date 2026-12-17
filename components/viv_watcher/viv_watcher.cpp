@@ -1,6 +1,7 @@
 #include "viv_watcher.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -36,6 +37,15 @@ void VivWatcher::setup() {
   bool tripped = false;
   if (this->pref_.load(&tripped))
     this->logic_.set_tripped(tripped);
+  if (this->box_sensor_ != nullptr) {
+    this->box_sensor_->add_on_state_callback([this](float t) {
+      if (std::isnan(t))
+        return;  // a failed read: let the last good one age
+      this->box_temp_ = t;
+      const uint32_t now = millis();
+      this->box_last_ms_ = now == 0 ? 1 : now;
+    });
+  }
 }
 
 void VivWatcher::save_tripped_(bool tripped) {
@@ -106,6 +116,13 @@ void VivWatcher::decide_(uint32_t now) {
     in.push_back({z.watched == nullptr || z.watched->state, this->age_ms_(z, now), z.temp,
                   z.cut_off != nullptr ? z.cut_off->state : NAN});
   }
+  if (this->box_sensor_ != nullptr) {
+    WatchedZone box{this->box_watched_ == nullptr || this->box_watched_->state,
+                    this->box_last_ms_ == 0 ? NEVER : now - this->box_last_ms_, this->box_temp_,
+                    this->box_cut_off_ != nullptr ? this->box_cut_off_->state : NAN};
+    box.name = "Controller box";
+    in.push_back(box);
+  }
   const uint32_t bus_age = this->bus_last_ms_ == 0 ? NEVER : now - this->bus_last_ms_;
   const bool test = this->test_line_ != nullptr && this->test_line_->state;
   const bool was_tripped = this->logic_.tripped();
@@ -129,7 +146,8 @@ void VivWatcher::decide_(uint32_t now) {
 }
 
 void VivWatcher::dump_config() {
-  ESP_LOGCONFIG(TAG, "RS485 watcher (receive only): %d probes", (int) this->zones_.size());
+  ESP_LOGCONFIG(TAG, "RS485 watcher (receive only): %d probes, controller box sensor: %s", (int) this->zones_.size(),
+                YESNO(this->box_sensor_ != nullptr));
   for (auto &z : this->zones_)
     ESP_LOGCONFIG(TAG, "  probe address %u", z.address);
 }

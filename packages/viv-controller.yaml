@@ -25,6 +25,7 @@ esphome:
 packages:
   hardware: !include hardware/lolin-s3-pro.yaml
   vivarium: !include controller/vivarium.yaml
+  tests: !include controller/tests.yaml
 
 logger:
   level: INFO

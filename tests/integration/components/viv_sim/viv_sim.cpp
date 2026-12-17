@@ -39,6 +39,8 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
     this->shorted_[h] = flag;
   else if (what == "wtrip")
     this->watcher_trip_ = flag;
+  else if (what == "box")
+    this->box_temp_ = static_cast<float>(heater);
   ESP_LOGW(TAG, ">>> fake %s %d = %d", what.c_str(), (int) heater, (int) flag);
 }
 
@@ -74,6 +76,8 @@ void VivSim::loop() {
       if (this->humidity_sensors_[z] != nullptr)
         this->humidity_sensors_[z]->publish_state(60.0f);
     }
+    if (this->box_sensor_ != nullptr)
+      this->box_sensor_->publish_state(this->box_temp_);
   }
 }
 

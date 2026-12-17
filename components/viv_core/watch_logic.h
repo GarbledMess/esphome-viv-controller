@@ -2,8 +2,9 @@
 // The independent watcher's decisions (pure C++, unit-tested on the PC).
 //
 // It cuts heater power if a watched zone reaches its cut-off, a watched probe hasn't answered
-// for a while, or the bus goes quiet (the main controller has stopped polling). A cut latches
-// (and survives restarts) until reset.
+// for a while, or the bus goes quiet (the main controller has stopped polling). The controller
+// box's own sensor, when fitted, is watched the same way as a named zone. A cut latches (and
+// survives restarts) until reset.
 
 #include <cmath>
 #include <cstdint>
@@ -24,6 +25,7 @@ struct WatchedZone {
   uint32_t age_ms;  ///< since its probe last answered, NEVER if not yet
   float temp;       ///< NAN if unknown
   float cut_off;
+  const char *name = nullptr;  ///< e.g. "Controller box"; nullptr: "Zone <n>" with its probe
 };
 
 struct WatchDecision {
@@ -34,7 +36,7 @@ struct WatchDecision {
 class WatchLogic {
  public:
   explicit WatchLogic(const WatchTiming &t = WatchTiming()) : t_(t) {}
-  /// `test`: the main controller asks for the relay to open (daily proof test).
+  /// `test`: the main controller asks for the relay to open (scheduled proof test).
   /// Returns the decision; `cut` receives the reason when a new cut happens.
   WatchDecision update(const std::vector<WatchedZone> &zones, uint32_t bus_age_ms, bool test, std::string *cut);
 

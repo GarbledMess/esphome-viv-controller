@@ -36,6 +36,22 @@ switch:
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
 
+# When the relay self-test runs: a cron schedule (minute hour day-of-month month day-of-week).
+# The default is 12:00 every day; "30 3 * * 0" is 03:30 on Sundays. The minute must be a single
+# number. Easiest set from the picker on /schedule; text the controller can't read raises an alarm
+# and the last good schedule stays in use.
+text:
+  - platform: template
+    id: test_schedule
+    name: "Self-test schedule"
+    icon: mdi:calendar-clock
+    entity_category: config
+    mode: text
+    max_length: 64
+    initial_value: "0 12 * * *"
+    optimistic: true
+    restore_value: true
+
 select:
   - platform: template
     id: buzzer_mode
@@ -104,6 +120,7 @@ viv_schedule:
   id: sched
   time_id: rtc_time
   update_interval: 60s
+  test_schedule: test_schedule
   relays:
     - name: "SCRAM"
       switch: scram_relay
@@ -157,5 +174,6 @@ viv_control:
       entity_category: diagnostic
     alarms:
       name: "Alarms"
+    test_schedule: test_schedule
     run_self_test:
       name: "Run self-test"

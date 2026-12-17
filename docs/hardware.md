@@ -1,23 +1,52 @@
 # Hardware and wiring
 
-LOLIN S3 PRO pin map, verified against sch_s3_pro_v1.0.0. Every pin is a substitution in
-`packages/hardware/lolin-s3-pro.yaml`; set any of them in your device config to change it.
+LOLIN S3 PRO pin map, verified against sch_s3_pro_v1.0.0 and the board itself. The board labels
+each pin with its GPIO number on the underside, so "pin 4" below means the pin printed **4**.
+Everything that switches mains (the dimmer and all five relays) is on the 3V3…VIN header and the
+low-voltage parts (DS3231, RS485 board, watcher) on the other, to keep the wiring apart. Pins 9 and
+10 are printed "SDA" and "SCL" but that is only a label: here they drive Aux 3 and Aux 4,
+and the DS3231 is on 1 and 2.
+Every pin is a substitution in `packages/hardware/lolin-s3-pro.yaml`; set any of them in your
+device config to change it.
 
-| Function | GPIO | Header pin | Connects to |
-|---|---|---|---|
-| Dimmer Z-C | 4 | J3-3 | Dimmer Z-C |
-| Dimmer D1–D4 (heaters 1–4) | 5, 6, 7, 15 | J3-4, 5, 6, 7 | Dimmer D1–D4 |
-| RS485 TX / RX | 17 / 18 | J3-9 / J3-10 | RS485 board RXD / TXD |
-| RS485 DE/RE | 16 | J3-8 | Only if your board has it; uncomment `flow_control_pin` |
-| I²C SDA / SCL (DS3231) | 9 / 10 | J3-13 / J3-14 | DS3231 SDA / SCL |
-| SCRAM relay (on the dimmer's live feed) | 1 | J4-2 | DFR0251 #1 |
-| Aux 1–4 | 2, 8, 40, 41 | J4-3, J3-11, J4-8, J4-7 | DFR0251 #2–#5 |
-| Watcher "allows heating" (optional) | 39 (input) | J4-9 | Watcher C3 GPIO6 |
-| Watcher proof-test request (optional) | 42 | J4-6 | Watcher C3 GPIO7 |
-| Piezo buzzer (optional) | 3 | J3-12 | PS1240, other leg to GND |
-| 5 V in | VIN | J3-16 | IRM-20-5 +5 V |
+| Function | Pin printed on the LOLIN | Connects to (as printed on that module) |
+|---|---|---|
+| Dimmer zero-cross | 4 | Dimmer **Z-C** |
+| Dimmer channels (heaters 1–4) | 5, 6, 7, 15 | Dimmer **D1**, **D2**, **D3**, **D4** |
+| SCRAM relay (on the dimmer's live feed) | 16 | DFR0251 #1 **D** |
+| Aux 1–4 | 17, 8, SDA 9, SCL 10 | DFR0251 #2–#5 **D** |
+| Box fan 3 (optional, box-fans.yaml) | 18 | Fan control wire. Glitches high at power-up, so a fan here may blip on for a moment; nothing else goes on it |
+| RS485 TX / RX | 40 / 41 | RS485 board **RXD** / **TXD** |
+| I²C SDA / SCL (DS3231) | 1 / 2 | DS3231 **D** / **C** |
+| Watcher "allows heating" (optional) | 39 (input) | C3 SuperMini **6** |
+| Watcher proof-test request (optional) | 42 | C3 SuperMini **7** |
+| Box fans 1 and 2 (optional, box-fans.yaml) | TXD0 43, RXD0 44 | Fan control wires (fan + to 5 V, − to GND) |
+| Box sensor (optional, box-fans.yaml) | 1 / 2 (shared with the DS3231) | AHT20 module **SDA** / **SCL**, its power from 3V3 |
+| Piezo buzzer (optional) | 3 | PS1240, other leg to GND (3 is a strapping pin, so nothing with a pull resistor goes on it) |
+| 5 V in | VIN | IRM-20-5 **+V** |
+| 3.3 V out | 3V3 | Dimmer **VCC**, DS3231 **+**, RS485 board **Vin**, box sensor (if fitted) |
 
-Mains: supply live → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → dimmer AC-IN live. If your dimmer board has more than one AC-IN terminal, feed them all from the SCRAM relay's NO. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
+Module pin order, as printed:
+
+| Module | Pins, end to end | Orientation |
+|---|---|---|
+| LOLIN S3 PRO | GND, 1, 2, TXD0 43, RXD0 44, 42, 41, 40, 39, 38 RGB, 0, 13 MISO, 12 SCK, 11 MOSI, GND, GND / 3V3, EN, 4, 5, 6, 7, 15, 16, 17, 18, 8, 3, SDA 9, SCL 10, 3V3, VIN | Labels on the underside; GND and 3V3 at the LOLIN logo end, USB-C at the other. From above with USB-C towards you, the 3V3…VIN header is on the left |
+| RobotDyn 4-ch dimmer (logic) | VCC, GND, Z-C, D1, D2, D3, D4 | VCC at the end beside the "AC Dimmer - 4 channels" text |
+| RS485 board (isolated) | TTL: Vin, TXD, RXD, GND · bus: A+, B+, ⏚ | Vin beside the "power" LED; A+ beside the mounting hole |
+| DS3231 (Pi type) | +, −, D, C, NC | + on the square pad |
+| DFR0251 relay | D, +, − · COM, NO, NC | |
+| ESP32-C3 SuperMini (watcher) | 5V, G, 3.3, 4, 3, 2, 1, 0 / 5, 6, 7, 8, 9, 10, 20, 21 | Labels on the underside; 5V and 5 at the USB-C end. From above with USB-C away from you, the 5V, G … 0 row is on the right |
+| IRM-20-5 | AC/L, AC/N (mains) · +V, −V (5 V) | Marked on the case |
+| XY-MD02 probe | +, −, A+, B− | |
+| AHT20+BMP280 module (box sensor) | VCC, GND, SCL, SDA (as printed: the order varies between makers) | |
+| Pi Hut 30 mm 5 V fan | 5 V, GND, control (the listing doesn't give the wire colours: check yours) | |
+
+The RS485 board is **isolated**: its bus-side ⏚ is not connected to its TTL-side GND. Wire ⏚
+to the GND rail so the bus shares a reference with the probes (they take their 5 V and GND from
+the controller). Keep its Vin on 3V3, so its TXD (into the LOLIN and the watcher) is 3.3 V. Its
+"B+" is the B line (B− on most boards).
+
+Mains: supply live → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → **switched live**. The switched live feeds the dimmer's AC-IN live and every aux relay's COM, so a SCRAM trip or a watcher cut removes power from the heaters and all four aux outputs: any aux can run a heat source. If your dimmer board has more than one AC-IN terminal, feed them all from the switched live. Only the IRM-20-5 (through F1) and the watcher relay take the unswitched live. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
 
 Probe ports: four GX16-4 panel connectors (pins on the box), all on the one RS485 bus.
 
@@ -39,3 +68,56 @@ Power rails:
 - Common ground throughout.
 - Relays use the **NO** contacts.
 - **Don't use the LOLIN I²C socket with a STEMMA QT/Qwiic cable.** Its pin order is different.
+
+## Controller box fans and sensor (optional)
+
+`packages/hardware/box-fans.yaml` on the main board, and `packages/watcher-box-sensor.yaml` on the
+watcher. Leave either out and nothing else changes. Add them in your device's file next to the main
+package:
+
+```yaml
+packages:
+  viv: github://GarbledMess/esphome-viv-controller/packages/viv-controller.yaml@main
+  box_fans: github://GarbledMess/esphome-viv-controller/packages/hardware/box-fans.yaml@main
+```
+
+and on the watcher:
+
+```yaml
+packages:
+  watcher: github://GarbledMess/esphome-viv-controller/packages/viv-watcher.yaml@main
+  box_sensor: github://GarbledMess/esphome-viv-controller/packages/watcher-box-sensor.yaml@main
+```
+
+**Sensor.** An AHT20 (an AHT20+BMP280 module is fine; the BMP280 isn't used). The AHT20's I²C
+address is fixed at 0x38, so it can share the DS3231's bus (0x68); the BMP280 sits at 0x76 or
+0x77, also clear. Power it from 3.3 V so its pull-ups hold SDA and SCL at 3.3 V. Anywhere inside
+the box will do.
+
+**Fans.** 5 V fans with their own control wire, such as the Pi Hut 30 mm "software controllable"
+fan (0.2 A max each): + to 5 V, − to GND, control wire to pin 43 (and 44, 18 for a second and
+third). All the fan pins switch together. Before relying on it, measure what the control wire
+draws at 3.3 V: the listing doesn't say, and a LOLIN pin is only meant for a few mA.
+
+| Setting (main board) | Default | What it does |
+|---|---|---|
+| Box fans on at | 40 °C | Fans on at this temperature, off 3 °C below it |
+| Box fans always on | off | Runs them regardless |
+| Box SCRAM at | 60 °C (40–70) | The box at or above this trips SCRAM, latched like any other trip |
+
+The fans fail on: no reading from the sensor for 2 minutes and they run. A silent sensor doesn't
+trip the main board's SCRAM; the watcher covers that.
+
+| Setting (watcher) | Default | What it does |
+|---|---|---|
+| Controller box watcher cut-off | 65 °C (40–70) | The watcher cuts heater power at this box temperature |
+| Controller box watched | on | Off: the watcher ignores the box sensor |
+
+The watcher treats its box sensor like a watched zone: it waits for a first reading before
+allowing heating, and cuts if it hears nothing for 10 minutes. Its sensor goes on the C3
+SuperMini's pins 3 (SDA) and 4 (SCL), which sit next to its 3.3 and G pins, so the module's four
+wires go to four adjacent pins.
+
+70 °C is the ceiling for both cut-offs because the DS3231 (commercial grade) and the IRM-20-5 are
+both rated to 70 °C. Keep "Box SCRAM at" above "Box fans on at", and the watcher's cut-off above
+"Box SCRAM at", so the fans act first, then the controller, then the watcher.

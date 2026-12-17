@@ -11,7 +11,7 @@ the vivariums are still controlled and protected.
 - **Control:** 3 zones and 4 heaters, linked any-to-any; self-tuning PI per heater; per-zone
   schedules with ramp styles; min/max limits.
 - **Safety:** SCRAM on over-temperature, lost or stuck probes, a dimmer channel stuck on, or the
-  watcher; daily proof test of the relays; lamp checks from the heat itself.
+  watcher; scheduled proof test of the relays (cron, daily by default); lamp checks from the heat itself.
 
 ## Quick start
 

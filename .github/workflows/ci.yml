@@ -107,7 +107,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        config: [viv-controller.yaml, viv-watcher.yaml, probe-readdress.yaml]
+        # The standalone configs, and the controller and watcher with every optional package.
+        config:
+          - packages/standalone/viv-controller.yaml
+          - packages/standalone/viv-watcher.yaml
+          - packages/standalone/probe-readdress.yaml
+          - tests/ci/viv-controller-options.yaml
+          - tests/ci/viv-watcher-options.yaml
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -125,11 +131,13 @@ jobs:
       - name: Install ESPHome
         run: pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)"
       - name: Dummy secrets
-        run: cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml
+        run: |
+          cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml
+          cp tests/ci/ci-secrets.yaml tests/ci/secrets.yaml
       - name: Validate
-        run: esphome config packages/standalone/${{ matrix.config }} > /dev/null
+        run: esphome config ${{ matrix.config }} > /dev/null
       - name: Compile
-        run: esphome compile packages/standalone/${{ matrix.config }}
+        run: esphome compile ${{ matrix.config }}
 
   integration:
     name: End-to-end (host platform)

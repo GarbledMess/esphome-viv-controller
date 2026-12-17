@@ -1,108 +1,151 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en-GB">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <title>Viv Climate Controller</title>
+  <link rel="preload" href="/schedule/atkinson-hyperlegible-next.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/schedule/style.css">
   <script type="module" src="/schedule/main.js"></script>
 </head>
 <body>
-  <header>
-    <h1>Viv Climate Controller</h1>
-    <span class="st" id="clock"></span>
-    <span class="sp"></span>
-    <button class="btn" id="theme" aria-pressed="false">Light mode</button>
-    <a href="/">All settings &amp; controls →</a>
+  <header class="top">
+    <div class="bar">
+      <div class="brand">
+        <h1>Viv Climate Controller</h1>
+        <span class="st num" id="clock">Connecting…</span>
+      </div>
+      <span class="sp"></span>
+      <span class="status offline" id="status" role="status">Connecting</span>
+      <div class="tools">
+        <button class="btn icon" id="theme" aria-pressed="false">Light mode</button>
+        <a class="btn icon" href="/" id="devsettings">All entities</a>
+      </div>
+    </div>
+    <nav class="views" aria-label="Views">
+      <a href="#zones" data-view="zones">Zones</a>
+      <a href="#jobs" data-view="jobs">Jobs</a>
+      <a href="#tests" data-view="tests">Tests</a>
+      <a href="#logs" data-view="logs">Logs</a>
+    </nav>
   </header>
+
+  <div class="banner" id="banner" hidden>
+    <div>
+      <b id="bannertitle">SCRAM tripped</b>
+      <p id="bannertext"></p>
+      <button class="btn danger" id="bannerreset">Reset SCRAM</button>
+    </div>
+  </div>
+
   <main>
-    <section aria-labelledby="zonehead">
-      <h2 class="section" id="zonehead">Zones</h2>
-      <div class="tabs" id="tabs"></div>
-      <div class="card"><div class="kpis" id="kpis"></div></div>
+    <!-- Zones ------------------------------------------------------------------------------>
+    <section data-view="zones" aria-labelledby="zonehead">
+      <div class="view-head">
+        <h2 id="zonehead">Zones</h2>
+        <p>Pick a zone to see its day and edit its schedule.</p>
+      </div>
+      <div class="zones" id="tabs"></div>
 
-      <div class="card">
-        <h2>Today: schedule, target and actual</h2>
-        <canvas id="cday"></canvas>
-        <div class="legend">
-          <span><i class="sw acc"></i>Schedule (as edited)</span>
-          <span><i class="sw warn"></i>Actual temperature</span>
-          <span><i class="sw mute"></i>Recorded target</span>
-          <span><i class="sw cool thin"></i>Min / max</span>
+      <div class="grid zone">
+        <div class="card">
+          <h3 id="dayhead">Today</h3>
+          <canvas id="cday" role="img" aria-label="Today: schedule, temperature and target"></canvas>
+          <div class="legend">
+            <span><i class="sw ink"></i>Schedule</span>
+            <span><i class="sw acc"></i>Temperature</span>
+            <span><i class="sw mute"></i>Target it held</span>
+            <span><i class="sw cool thin"></i>Min and max</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Lamps</h3>
+          <div class="lamps" id="kpis"></div>
+          <div class="figures" id="figures"></div>
+        </div>
+
+        <div class="card wide">
+          <div class="card-head">
+            <h3>Schedule</h3>
+            <span class="sp"></span>
+            <span class="msg" id="msg"></span>
+          </div>
+          <table class="stack sched">
+            <thead>
+              <tr>
+                <th><span class="tip" tabindex="0" data-tip="When this step starts.">From</span></th>
+                <th><span class="tip" tabindex="0" data-tip="The target it moves to. Targets always stay between the zone's min and 1 °C below its max.">Move to (°C)</span></th>
+                <th><span class="tip" tabindex="0" data-tip="Step: at once. Linear: a straight line. Smooth: an S-curve. Ease-in: starts slowly, like a sunrise. Ease-out: settles gently.">Ramp style</span></th>
+                <th><span class="tip" tabindex="0" data-tip="How long the move takes. 0 is at once.">Ramp (min)</span></th>
+                <th><span class="vh">Remove</span></th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div class="btns">
+            <button class="btn" id="add">Add step</button>
+            <button class="btn" id="copy">Copy to all zones</button>
+            <span class="sp"></span>
+            <button class="btn" id="revert">Revert</button>
+            <button class="btn pri" id="save">Save schedule</button>
+          </div>
         </div>
       </div>
 
-      <div class="card">
-        <h2>Schedule</h2>
-        <table>
-          <thead>
-            <tr>
-              <th><span class="tip" tabindex="0" data-tip="When this step starts.">From</span></th>
-              <th><span class="tip" tabindex="0" data-tip="The target it moves to. Targets always stay between the zone's min and 1 °C below its max.">Move to (°C)</span></th>
-              <th><span class="tip" tabindex="0" data-tip="Step: at once. Linear: a straight line. Smooth: an S-curve. Ease-in: starts slowly, like a sunrise. Ease-out: settles gently.">Ramp style</span></th>
-              <th><span class="tip" tabindex="0" data-tip="How long the move takes. 0 is at once.">Ramp (min)</span></th>
-              <th><span class="vh">Remove</span></th>
-            </tr>
-          </thead>
-          <tbody id="rows"></tbody>
-        </table>
-        <div class="btns">
-          <button class="btn" id="add">Add step</button>
-          <button class="btn" id="copy">Copy to all zones</button>
-          <span class="sp"></span>
-          <span class="msg" id="msg"></span>
-          <button class="btn" id="revert">Revert</button>
-          <button class="btn pri" id="save">Save schedule</button>
+      <div class="grid two zone-history">
+        <div class="card">
+          <h3 id="histhead">Last 24 hours</h3>
+          <canvas id="chist" role="img" aria-label="Temperature and target, last 24 hours"></canvas>
+          <div class="legend">
+            <span><i class="sw acc"></i>Temperature</span>
+            <span><i class="sw mute"></i>Target</span>
+          </div>
+          <canvas id="cout" role="img" aria-label="Lamp outputs, last 24 hours"></canvas>
+          <div class="legend" id="outleg"></div>
         </div>
-      </div>
 
-      <div class="card">
-        <h2>Last 24 hours</h2>
-        <canvas id="chist"></canvas>
-        <div class="legend">
-          <span><i class="sw warn"></i>Temperature</span>
-          <span><i class="sw mute"></i>Target</span>
+        <div class="card">
+          <h3 id="longhead">Long-term history</h3>
+          <div class="btns tight">
+            <select id="lr" aria-label="Period">
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+              <option value="90">Last 90 days (daily min and max)</option>
+              <option value="366">Last year (daily min and max)</option>
+            </select>
+            <span class="st" id="longmsg"></span>
+            <a href="#zones" id="lback" hidden>Back to the range</a>
+          </div>
+          <canvas id="clong" role="img" aria-label="Long-term history"></canvas>
+          <div class="legend" id="longleg"></div>
+          <h4><span class="tip" tabindex="0" data-tip="Finds the days a reading went above or below a value. Open a day to see it minute by minute.">Search the last year</span></h4>
+          <div class="btns tight">
+            <select id="qn" aria-label="Reading"></select>
+            <select id="qop" aria-label="Above or below"><option value="&gt;">above</option><option value="&lt;">below</option></select>
+            <input type="number" id="qv" step="0.5" value="40" aria-label="Value">
+            <button class="btn" id="qgo">Search</button>
+          </div>
+          <div id="qres" class="msg"></div>
+          <div id="qspan" class="msg"></div>
         </div>
-        <canvas id="cout"></canvas>
-        <div class="legend" id="outleg"></div>
-      </div>
-
-      <div class="card">
-        <h2>Long-term history <span class="st">(SD card)</span></h2>
-        <div class="btns tight">
-          <select id="lr" aria-label="Period">
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-            <option value="90">Last 90 days (daily min / max)</option>
-            <option value="366">Last year (daily min / max)</option>
-          </select>
-          <span class="st" id="longmsg"></span>
-          <a href="#" id="lback" hidden>back to the range</a>
-        </div>
-        <canvas id="clong"></canvas>
-        <div class="legend" id="longleg"></div>
-        <h3><span class="tip" tabindex="0" data-tip="Finds the days a reading went above or below a value. Open a day to see it minute by minute.">Search the last year</span></h3>
-        <div class="btns tight">
-          <select id="qn" aria-label="Reading"></select>
-          <select id="qop" aria-label="Above or below"><option value="&gt;">above</option><option value="&lt;">below</option></select>
-          <input type="number" id="qv" step="0.5" value="40" aria-label="Value">
-          <button class="btn" id="qgo">Search</button>
-        </div>
-        <div id="qres" class="msg"></div>
-        <div id="qspan" class="msg"></div>
       </div>
     </section>
 
-    <section aria-labelledby="jobhead">
-      <h2 class="section" id="jobhead"><span class="tip" tabindex="0" data-tip="Lights, foggers, rain, watering, fans and alerts, on a timer or a reading. Jobs on an aux relay run on the controller itself, with or without Home Assistant: use those for anything that mustn't be left running.">Jobs</span></h2>
+    <!-- Jobs ------------------------------------------------------------------------------->
+    <section data-view="jobs" aria-labelledby="jobhead" hidden>
+      <div class="view-head">
+        <h2 id="jobhead">Jobs</h2>
+        <p>Lights, foggers, rain, watering, fans and alerts, on a timer or a reading. Jobs on an aux relay run on the controller with or without Home Assistant.</p>
+      </div>
       <div class="card">
-        <table>
+        <table class="stack joblist">
           <thead><tr><th>#</th><th>Job</th><th>Status</th><th>On</th><th><span class="vh">Actions</span></th></tr></thead>
           <tbody id="jobs"></tbody>
         </table>
         <div id="jed" hidden>
-          <h2 id="jtitle">Job</h2>
+          <h3 id="jtitle">Job</h3>
           <fieldset>
             <legend>When it runs</legend>
             <div class="jg">
@@ -171,7 +214,7 @@
             <textarea id="jraw" rows="2" maxlength="255"></textarea></label>
           <div class="btns">
             <button class="btn" id="jcancel">Cancel</button>
-            <button class="btn" id="jclear">Clear this job</button>
+            <button class="btn danger" id="jclear">Clear this job</button>
             <span class="sp"></span>
             <span class="msg" id="jmsg"></span>
             <button class="btn pri" id="jsave">Save job</button>
@@ -180,18 +223,69 @@
       </div>
     </section>
 
-    <section aria-labelledby="loghead">
-      <h2 class="section" id="loghead">Logging, relays and events</h2>
-      <div class="card">
-        <div class="kpis" id="sdk"></div>
-        <table>
-          <thead><tr><th>Relay</th><th>State</th><th>Switch-ons</th><th>On-time (h)</th></tr></thead>
-          <tbody id="relays"></tbody>
-        </table>
-        <h3>Log files on the SD card</h3>
-        <div id="files" class="msg">–</div>
-        <h3>Recent events</h3>
-        <div id="events" class="msg"></div>
+    <!-- Tests ------------------------------------------------------------------------------>
+    <section data-view="tests" aria-labelledby="testshead" hidden>
+      <div class="view-head">
+        <h2 id="testshead">Tests</h2>
+        <p>The checks the controller runs on itself, what each one does, and its settings. Changes save as you make them.</p>
+      </div>
+      <div class="grid two" id="testcards">
+        <div class="card" id="selftest">
+          <div class="card-head">
+            <h3>Relay self-test</h3>
+            <span class="chip" id="proofchip">–</span>
+          </div>
+          <p class="what">Sets the lamps to 0, opens the SCRAM relay (and the watcher's, if fitted), checks mains really goes, then closes them. Heat and aux outputs are off for 10–25 s, so pick a quiet time.</p>
+          <div class="jg">
+            <label>How often
+              <select id="tmode">
+                <option value="daily">Every day</option>
+                <option value="weekly">On chosen days</option>
+                <option value="custom">Custom (cron)</option>
+              </select>
+            </label>
+            <label id="ltime">At<input type="time" id="ttime" step="60"></label>
+            <div class="field wide" id="ldays"><span>On</span>
+              <span class="days" id="tdays"></span>
+            </div>
+            <label id="lcron"><span class="tip" tabindex="0" data-tip="minute hour day-of-month month day-of-week, e.g. 30 3 * * 0 for 03:30 on Sundays, or 0 12 1 * * for noon on the 1st of each month. The minute must be a single number.">Cron</span><input type="text" id="tcron" maxlength="64" placeholder="0 12 * * *"></label>
+          </div>
+          <div class="btns">
+            <span class="msg" id="tdesc"></span>
+            <span class="sp"></span>
+            <span class="msg" id="tmsg"></span>
+            <button class="btn" id="trun">Run now</button>
+            <button class="btn pri" id="tsave">Save schedule</button>
+          </div>
+          <div class="result" id="proofresult"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Logs ------------------------------------------------------------------------------->
+    <section data-view="logs" aria-labelledby="logshead" hidden>
+      <div class="view-head">
+        <h2 id="logshead">Logs</h2>
+        <p>The SD card, how much each relay has been used, and what the controller has done.</p>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <h3>SD card</h3>
+          <div class="kpis" id="sdk"></div>
+          <h4>Log files</h4>
+          <div id="files" class="files msg">–</div>
+        </div>
+        <div class="card">
+          <h3>Relays</h3>
+          <table>
+            <thead><tr><th>Relay</th><th>State</th><th class="num">Switch-ons</th><th class="num">On-time (h)</th></tr></thead>
+            <tbody id="relays"></tbody>
+          </table>
+        </div>
+        <div class="card wide-two">
+          <h3>Recent events</h3>
+          <pre id="events"></pre>
+        </div>
       </div>
     </section>
   </main>

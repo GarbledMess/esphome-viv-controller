@@ -16,6 +16,7 @@
 #include "esphome/components/viv_schedule/viv_schedule.h"
 #include "esphome/components/rtttl/rtttl.h"
 #include "esphome/components/select/select.h"
+#include "esphome/components/text/text.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
@@ -147,6 +148,22 @@ class VivControl : public Component,
   void set_scram_relay(switch_::Switch *s) { this->scram_relay_ = s; }
   void set_scram_margin(number::Number *n) { this->scram_margin_ = n; }
   void set_lost_probe(select::Select *s) { this->lost_probe_ = s; }
+  /// "Self-test schedule" (cron text).
+  void set_test_schedule(text::Text *t) { this->test_schedule_ = t; }
+  /// The Tests settings (packages/controller/tests.yaml); any may be nullptr.
+  struct TestEntities {
+    switch_::Switch *lamp_check{nullptr};
+    select::Select *weld{nullptr};
+    number::Number *lamp_watch{nullptr};
+    number::Number *lamp_off{nullptr};
+    number::Number *lamp_retry{nullptr};
+    number::Number *lamp_shortfall{nullptr};
+    number::Number *runaway_time{nullptr};
+    number::Number *runaway_rise{nullptr};
+    number::Number *probe_stuck{nullptr};
+    number::Number *probe_lost{nullptr};
+  };
+  void set_test_entities(const TestEntities &e) { this->tests_ = e; }
   void set_auto_tune(switch_::Switch *s) { this->auto_tune_ = s; }
   void set_watcher(switch_::Switch *fitted, binary_sensor::BinarySensor *ok, switch_::Switch *test) {
     this->watcher_fitted_ = fitted;
@@ -180,6 +197,11 @@ class VivControl : public Component,
   }
 
   Controller &controller() { return *this->ctl_; }
+  /// SCRAM from another component (e.g. the controller box over-temperature in viv_box).
+  void trip(const std::string &reason) {
+    if (this->ctl_ != nullptr)
+      this->ctl_->trip(reason);
+  }
   void press(VivButton::Kind kind, int index);
 
   // --- ControllerIo ---
@@ -204,6 +226,7 @@ class VivControl : public Component,
   void read_inputs_(uint32_t now);
   void publish_(uint32_t now);
   void read_time_(Inputs &in);
+  void read_tests_(TestSettings &t) const;
   void publish_zones_heaters_(uint32_t now);
   void publish_slow_();
   BuzzerMode buzzer_mode_now_() const;
@@ -232,6 +255,8 @@ class VivControl : public Component,
   switch_::Switch *scram_relay_{nullptr};
   number::Number *scram_margin_{nullptr};
   select::Select *lost_probe_{nullptr};
+  text::Text *test_schedule_{nullptr};
+  TestEntities tests_;
   switch_::Switch *auto_tune_{nullptr};
   switch_::Switch *watcher_fitted_{nullptr};
   binary_sensor::BinarySensor *watcher_ok_{nullptr};

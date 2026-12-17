@@ -61,11 +61,11 @@ Set them up on the `/schedule` page, in the **Jobs** card: pick what triggers th
 
 **Aux relays:** each has a mode, "Off", "On" or **"Jobs"** (the default). In "Jobs", the relay is on while any job that switches it is running.
 
-**Which to use:** aux relay jobs run on the controller with or without Home Assistant or Wi-Fi. Home Assistant jobs need both, and if the connection drops mid-run, HA can't be told to switch off until it's back. Put anything that must never be left running (water, foggers) or that matters for safety (a cooling fan) on an aux relay.
+**Which to use:** aux relay jobs run on the controller with or without Home Assistant or Wi-Fi. Home Assistant jobs need both, and if the connection drops mid-run, HA can't be told to switch off until it's back. Put anything that must never be left running (water, foggers) on an aux relay. The aux relays are fed through SCRAM, so any of them can switch a heat source, and every aux output goes off on a SCRAM trip or watcher cut, and for 10–25 s during each relay self-test (12:00 daily by default; see "Self-test schedule" in [safety.md](safety.md)).
 
 ## Buzzer (optional)
 
-A TDK PS1240 piezo (The Pi Hut, about £1.30) between GPIO3 (J3-12) and GND, with a small hole in the enclosure in front of it. It's off until you set **"Buzzer"**:
+A TDK PS1240 piezo (The Pi Hut, about £1.30) between the LOLIN pin printed 3 and GND, with a small hole in the enclosure in front of it. It's off until you set **"Buzzer"**:
 
 | Buzzer setting | Sounds |
 |---|---|

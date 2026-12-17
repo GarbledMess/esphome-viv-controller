@@ -34,6 +34,7 @@ CONF_ENABLED = "enabled"
 CONF_RUNNING = "running"
 CONF_STATUS = "status"
 CONF_HA_ACTION_STATUS = "ha_action_status"
+CONF_TEST_SCHEDULE = "test_schedule"
 
 
 CONF_CS_PIN = "cs_pin"
@@ -114,6 +115,8 @@ CONFIG_SCHEMA = cv.Schema(
         # Ask Home Assistant to confirm each action, so a mistyped action or entity is reported.
         cv.Optional(CONF_HA_ACTION_STATUS, default=True): cv.boolean,
         cv.Optional(CONF_WEB_UI, default=True): cv.boolean,
+        # "Self-test schedule" (cron text), shown and set from the page's picker.
+        cv.Optional(CONF_TEST_SCHEDULE): cv.use_id(text.Text),
     }
 ).extend(cv.polling_component_schema("60s"))
 
@@ -186,6 +189,8 @@ async def to_code(config):
     for relay in config[CONF_RELAYS]:
         cg.add(var.add_relay(relay[CONF_NAME], await cg.get_variable(relay[CONF_SWITCH])))
     await _add_jobs(var, config)
+    if CONF_TEST_SCHEDULE in config:
+        cg.add(var.set_test_schedule(await cg.get_variable(config[CONF_TEST_SCHEDULE])))
     if sd := config.get(CONF_SD_CARD):
         await _add_sd_card(var, sd)
     if config[CONF_WEB_UI] and "web_server_base" in CORE.loaded_integrations:
@@ -194,7 +199,9 @@ async def to_code(config):
 
 
 WEB_DIR = Path(__file__).parent / "web"
-CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+# Served from web/. The font is Atkinson Hyperlegible Next (SIL Open Font License, the licence
+# text is web/OFL-atkinson-hyperlegible-next.txt).
+CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
 
 
 def _add_web_assets(var):

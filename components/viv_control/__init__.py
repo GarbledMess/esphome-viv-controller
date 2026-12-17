@@ -15,6 +15,7 @@ from esphome.components import (
     select,
     sensor,
     switch,
+    text,
     text_sensor,
     time,
 )
@@ -93,6 +94,21 @@ CONF_REASON = "reason"
 CONF_RESET = "reset"
 CONF_TEST_TRIP = "test_trip"
 CONF_RUN_SELF_TEST = "run_self_test"
+CONF_TEST_SCHEDULE = "test_schedule"
+CONF_TESTS = "tests"
+# The Tests settings (packages/controller/tests.yaml): key -> (C++ field, entity kind)
+TEST_SETTINGS = {
+    "lamp_check": ("lamp_check", switch.Switch),
+    "welded_relay": ("weld", select.Select),
+    "lamp_watch": ("lamp_watch", number.Number),
+    "lamp_off": ("lamp_off", number.Number),
+    "lamp_retry": ("lamp_retry", number.Number),
+    "lamp_shortfall": ("lamp_shortfall", number.Number),
+    "runaway_time": ("runaway_time", number.Number),
+    "runaway_rise": ("runaway_rise", number.Number),
+    "probe_stuck": ("probe_stuck", number.Number),
+    "probe_lost": ("probe_lost", number.Number),
+}
 CONF_TIMING = "timing"
 
 # YAML key -> Timing field. Milliseconds, except retune_days.
@@ -229,6 +245,7 @@ STATUS_SCHEMA = cv.Schema(
         cv.Optional(CONF_SELF_TEST): text_sensor.text_sensor_schema(icon="mdi:clipboard-check-outline"),
         cv.Optional(CONF_ALARMS): text_sensor.text_sensor_schema(icon="mdi:alert-outline"),
         cv.Optional(CONF_RUN_SELF_TEST): _button("mdi:clipboard-check-outline", "diagnostic"),
+        cv.Optional(CONF_TEST_SCHEDULE): cv.use_id(text.Text),
     }
 )
 
@@ -261,6 +278,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_WATCHER): WATCHER_SCHEMA,
             cv.Optional(CONF_BUZZER): BUZZER_SCHEMA,
             cv.Optional(CONF_STATUS, default={}): STATUS_SCHEMA,
+            cv.Optional(CONF_TESTS): cv.Schema(
+                {cv.Optional(k): cv.use_id(kind) for k, (_, kind) in TEST_SETTINGS.items()}
+            ),
             # Dimmer zero-cross pin, also used by ac_dimmer: counted in the hardware pulse counter
             # without touching its interrupt, to check mains reaches the dimmer (relay self-tests).
             cv.Optional(CONF_ZERO_CROSS_PIN): _gpio_number,
@@ -385,6 +405,18 @@ async def _add_safety(var, config):
 
     tests = "Self-tests and logging"
     self_test = await entity(text_sensor.new_text_sensor, st, CONF_SELF_TEST, tests)
+    if tests_cfg := config.get(CONF_TESTS):
+        entities = cg.StructInitializer(
+            VivControl.struct("TestEntities"),
+            *[
+                (field, await ref(tests_cfg, key, tests))
+                for key, (field, _) in TEST_SETTINGS.items()
+                if key in tests_cfg
+            ],
+        )
+        cg.add(var.set_test_entities(entities))
+    if CONF_TEST_SCHEDULE in st:
+        cg.add(var.set_test_schedule(await ref(st, CONF_TEST_SCHEDULE, tests)))
     if CONF_RUN_SELF_TEST in st:
         await _new_button(var, st[CONF_RUN_SELF_TEST], ButtonKind.SELF_TEST, tests)
     if CONF_TEST_TRIP in scram:

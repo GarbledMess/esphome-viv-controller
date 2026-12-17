@@ -6,11 +6,14 @@
 | Probe lost (or stuck) 5 min on a zone linked to an active heater | Depends on **Lost probe response** (below). Default: SCRAM trip |
 | Every heater linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one heater serves the zone) |
 | Independent watcher (if fitted) cuts power | SCRAM trip here too |
+| Any SCRAM trip or watcher cut | The aux relays lose power too: they're fed through the SCRAM relay (and the watcher's), so any aux can switch a heat source |
+| Controller box at or above "Box SCRAM at" (box sensor fitted) | SCRAM trip. Box fans run from "Box fans on at" and whenever the box sensor isn't reading ([hardware.md](hardware.md#controller-box-fans-and-sensor-optional)) |
 | A linked probe not reporting | That heater's output forced to 0 immediately |
 | Zone within 1 °C of max | Linked heaters throttle to 0 |
 | Auto heater at 80 %+ for 20 min, 1 °C under target and not warming | It's switched off for 5 min to check its lamp: "gives no heat" or "can't reach target" alarm |
 | Heater active with no zone linked | Alarm; the heater never runs |
-| Boot | Everything off; SCRAM closes after 15 s, only when the linked probes report |
+| Boot | Everything off; SCRAM closes after 15 s, for an active heater (once its linked probes report) or a wanted aux relay |
+| Aux relay wanted | SCRAM closes for it (heaters off is fine); the aux relay closes 2 s after SCRAM, and opens before SCRAM does: on a trip, for the proof test, and when nothing needs SCRAM |
 
 - A SCRAM trip latches and survives reboots, including a power cut straight after the trip (the latch is written to flash at once, not at the next periodic save). Only "SCRAM reset" clears it. The watcher's own cut is saved the same way.
 - A probe that no active heater is linked to never trips anything: it raises "probe not reporting", and any job using it stops.
@@ -37,7 +40,7 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 
 | Check | When | On failure |
 |---|---|---|
-| SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no heater is active, after every trip, and a daily proof test at 12:00 | "SCRAM relay fault" alarm. Heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced |
+| SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no heater is active and no aux relay is on, after every trip, and a proof test on the **Self-test schedule** (12:00 daily by default) | "SCRAM relay fault" alarm. By default heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced; the **Welded SCRAM relay** setting can stop heating and aux instead |
 | Watcher relay stuck closed or bypassed (if fitted): the watcher has opened, but mains still reaches the dimmer | Daily proof test, and whenever the watcher is open | "SCRAM relay fault" alarm, "Watcher relay stuck closed" |
 | No mains at the dimmer with the relay on: relay not closing, blown fuse, loose wire | Continuously while the relay is on | "SCRAM relay fault" alarm |
 | Stuck probe: reading unchanged by even 0.1 °C for an hour while its lamps' output swung by 30 points or more | Continuously | Treated as a failed probe: its heaters go to 0 (then SCRAM after 5 min if they stay active) |
@@ -45,6 +48,38 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 | Lamp or dimmer channel gives no heat: an Auto heater at 80 %+ for 20 min, 1 °C or more under target, and its zone not warming | Whenever that happens (at most every 2 h per heater) | The heater is switched off for 5 min. If its zone cools faster than it already was, the lamp works but can't keep up: "Heater N can't reach target". If nothing changes, the lamp gives no heat: "Heater N lamp or dimmer fault" (blown or unplugged lamp, or dead channel). Clears once the zone warms 1 °C with the heater on |
 | Dimmer channel stuck on: every heater on a zone at 0 for 5 min, yet the zone rose 2 °C and is above target | Continuously | SCRAM trip, naming the heater when it's the only one on that zone |
 
-- **Daily proof test:** lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 10–25 s with heat interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
+- **Proof test** (on the [Self-test schedule](#self-test-schedule), 12:00 daily by default): lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 10–25 s with heat and the aux outputs interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
 - **Lamp checks use the heat itself**, so they need nothing extra but take time: a blown lamp shows up within about 25 minutes of its zone falling below target, a stuck channel within about 5 minutes of its zone overshooting.
 - **Results:** every result goes to the event log. "Self-test" in HA shows "All OK" or lists the faults, and every fault counts as an alarm ("Alarms", "Any alarm", and the jobs' "any alarm" trigger).
+
+## Self-test schedule
+
+The relay proof test runs on **Self-test schedule**, a cron schedule: 12:00 every day by default.
+Set it on /schedule under **Relay self-test** (every day, chosen days at a time, or custom cron), or
+as the "Self-test schedule" text entity in Home Assistant. The fields are minute, hour,
+day-of-month, month, day-of-week (0 or 7 is Sunday); `30 3 * * 0` is 03:30 on Sundays and
+`0 12 1 * *` is noon on the 1st of each month. The minute must be a single number, so it runs at
+most once an hour. Text the controller can't read is refused on the page; set from Home Assistant,
+it raises an alarm saying why, and the last good schedule stays in use. **Run self-test** still runs
+it at once. Each test takes the lamps and aux outputs off for 10–25 s, so pick a quiet time.
+
+## The Tests settings
+
+On the **Tests** view of `/schedule` (and as config entities in Home Assistant, from
+`packages/controller/tests.yaml`). The ranges are limited on purpose: nothing here can turn off a
+check that trips SCRAM.
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| Welded SCRAM relay | Keep heating, raise an alarm | or: Stop heating and aux, raise an alarm | What a welded SCRAM relay does. "Stop" holds every heater at 0 and opens every aux relay until the relay is replaced |
+| Lamp check | on | on / off | Off stops the lamp check and clears what it found (a stuck-on channel from the stuck-on check stays) |
+| Lamp check: full power for | 20 min | 5–120 | How long a lamp at full power may go without warming its zone before it's checked |
+| Lamp check: under target by | 1 °C | 0.5–3 | Only checked while the zone is at least this far under target |
+| Lamp check: off for | 5 min | 2–15 | How long the lamp is switched off for the check |
+| Lamp check: at most every | 2 h | 1–24 | At most one off-check per heater this often |
+| Stuck-on check: heaters off for | 5 min | 2–30 | Every heater on a zone at 0 this long … |
+| Stuck-on check: rise of | 2 °C | 1–5 | … while the zone rises this much above where it was: SCRAM |
+| Stuck probe check: unchanged for | 60 min | 15–240 | A probe that doesn't change this long while its lamps' output swings is treated as failed |
+| Lost probe: respond after | 5 min | 1–30 | How long a used probe can be lost before the **Lost probe response** applies |
+
+The relay self-test's own setting, **Self-test schedule**, is above.

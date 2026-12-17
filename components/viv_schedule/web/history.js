@@ -53,9 +53,9 @@ async function detailedRange(days, temperature, target) {
   return {
     series: [
       { pts: gaps(targ, limit), c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
-      { pts: gaps(temp, limit), c: cssVar('--warn'), w: 1.6 },
+      { pts: gaps(temp, limit), c: cssVar('--heat'), w: 1.6 },
     ],
-    legend: [['warn', 'Temperature'], ['mute', 'Target']],
+    legend: [['acc', 'Temperature'], ['mute', 'Target']],
     x0: temp[0][0],
     x1: temp[temp.length - 1][0],
     message: `${temp.length} points, every ${reply.step} min`,
@@ -86,10 +86,10 @@ async function dailyRange(days, temperature, target) {
   return {
     series: [
       { pts: gaps(targets, DAILY_GAP), c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
-      { pts: gaps(highs, DAILY_GAP), c: cssVar('--warn'), w: 1.8 },
+      { pts: gaps(highs, DAILY_GAP), c: cssVar('--heat'), w: 1.8 },
       { pts: gaps(lows, DAILY_GAP), c: cssVar('--cool'), w: 1.8 },
     ],
-    legend: [['warn', 'Daily max'], ['cool', 'Daily min'], ['mute', 'Highest target']],
+    legend: [['acc', 'Daily max'], ['cool', 'Daily min'], ['mute', 'Highest target']],
     x0: highs[0][0] - HALF_DAY,
     x1: highs[highs.length - 1][0] + HALF_DAY,
     message: `${highs.length} days`,
@@ -174,9 +174,9 @@ async function showDay(day, name, above, threshold) {
     ymax: hi,
     xticks: hourTicks(x0, x1),
     hlines: [{ y: threshold, c: cssVar('--ink') }],
-    series: [{ pts: gaps(points, MERGE_GAP), c: cssVar('--warn'), w: 1.6 }],
+    series: [{ pts: gaps(points, MERGE_GAP), c: cssVar('--heat'), w: 1.6 }],
   });
-  legend([['warn', `${name}, ${dayLabel(ymd(day))}`], ['ink', 'Threshold']]);
+  legend([['acc', `${name}, ${dayLabel(ymd(day))}`], ['ink', 'Threshold']]);
   $('#longmsg').textContent = `Minute-by-minute view of ${dayLabel(ymd(day))} ·`;
   show($('#lback'), true);
   app.dayView = true;

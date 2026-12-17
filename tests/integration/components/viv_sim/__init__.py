@@ -28,6 +28,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required("scram_relay"): cv.use_id(switch.Switch),
         cv.Required("watcher_test"): cv.use_id(switch.Switch),
         cv.Required("watcher_ok"): cv.use_id(binary_sensor.BinarySensor),
+        cv.Optional("box_temperature"): cv.use_id(sensor.Sensor),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -48,3 +49,5 @@ async def to_code(config):
             await cg.get_variable(config["watcher_ok"]),
         )
     )
+    if "box_temperature" in config:
+        cg.add(var.set_box(await cg.get_variable(config["box_temperature"])))

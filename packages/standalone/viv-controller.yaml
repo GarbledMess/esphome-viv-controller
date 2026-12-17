@@ -18,4 +18,6 @@ external_components:
 
 packages:
   controller: !include ../viv-controller.yaml
+  # Optional controller box fans, sensor and box SCRAM (docs/hardware.md):
+  # box_fans: !include ../hardware/box-fans.yaml
   network: !include {file: network.yaml, vars: {api_key: !secret api_encryption_key}}
