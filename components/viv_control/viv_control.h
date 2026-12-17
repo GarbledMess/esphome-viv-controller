@@ -30,6 +30,10 @@
 #include "esphome/components/api/custom_api_device.h"
 #endif
 
+#ifdef VIV_PROBE_POLL
+#include "esphome/components/modbus_controller/modbus_controller.h"
+#endif
+
 #include "esphome/components/viv_core/controller.h"
 #include "zero_cross.h"
 
@@ -177,6 +181,10 @@ class VivControl : public Component,
     this->buzzer_mode_ = mode;
     this->buzzer_volume_ = volume;
   }
+#ifdef VIV_PROBE_POLL
+  /// The Modbus probe for a zone (0-based): tried less often while unanswering if no heater uses it.
+  void add_probe(int zone, modbus_controller::ModbusController *c) { this->probes_.push_back({zone, c}); }
+#endif
   void set_zero_cross_pin(int pin) { this->zc_.set_pin(pin); }
   void set_zero_cross_sensor(sensor::Sensor *s) { this->zc_sensor_ = s; }
   /// Tests: mains detection from a simulation instead of the zero-cross pin.
@@ -230,6 +238,9 @@ class VivControl : public Component,
   void read_time_(Inputs &in);
   void read_tests_(TestSettings &t) const;
   void publish_zones_heaters_(uint32_t now);
+#ifdef VIV_PROBE_POLL
+  void update_probe_polling_();
+#endif
   void publish_slow_();
   BuzzerMode buzzer_mode_now_() const;
   static void publish_bs_(binary_sensor::BinarySensor *b, bool v) {
@@ -269,6 +280,13 @@ class VivControl : public Component,
   ZeroCrossMonitor zc_;
   sensor::Sensor *zc_sensor_{nullptr};
   std::function<float()> mains_source_;
+#ifdef VIV_PROBE_POLL
+  struct Probe {
+    int zone;
+    modbus_controller::ModbusController *ctl;
+  };
+  std::vector<Probe> probes_;
+#endif
 
   binary_sensor::BinarySensor *bs_scram_tripped_{nullptr};
   binary_sensor::BinarySensor *bs_heater_power_{nullptr};

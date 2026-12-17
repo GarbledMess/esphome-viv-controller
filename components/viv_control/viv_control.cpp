@@ -7,6 +7,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/components/viv_core/probe_poll.h"
 #include "esphome/components/viv_core/text.h"
 
 namespace esphome {
@@ -164,8 +165,23 @@ void VivControl::loop() {
   if (now - this->published_ms_ >= PUBLISH_PERIOD_MS) {
     this->published_ms_ = now;
     this->publish_(now);
+#ifdef VIV_PROBE_POLL
+    this->update_probe_polling_();
+#endif
   }
 }
+
+#ifdef VIV_PROBE_POLL
+/// An unanswering probe whose zone no heater uses is only tried every probe_unused_retry (empty
+/// slots stay quiet); one a heater uses is tried on every poll, so it recovers well within probe_fresh.
+void VivControl::update_probe_polling_() {
+  const uint32_t retry = this->ctl_->timing().probe_unused_retry;
+  for (const Probe &p : this->probes_) {
+    const bool used = zone_in_use(this->in_.heaters, p.zone);
+    p.ctl->set_offline_skip_updates(offline_skip_updates(used, p.ctl->get_update_interval(), retry));
+  }
+}
+#endif
 
 void VivControl::read_inputs_(uint32_t now) {
   Inputs &in = this->in_;
@@ -324,6 +340,10 @@ void VivControl::dump_config() {
                 (unsigned) this->heaters_.size(), (unsigned) this->aux_.size());
   ESP_LOGCONFIG(TAG, "  Watcher input: %s, buzzer: %s, zero-cross: %s", YESNO(this->watcher_ok_ != nullptr),
                 YESNO(this->rtttl_ != nullptr), YESNO(this->zc_.configured() || this->mains_source_));
+#ifdef VIV_PROBE_POLL
+  ESP_LOGCONFIG(TAG, "  Modbus probes: %u (unused ones retried every %us)", (unsigned) this->probes_.size(),
+                (unsigned) (this->ctl_->timing().probe_unused_retry / 1000));
+#endif
 }
 
 // ---------------------------------------------------------------------------

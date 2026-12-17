@@ -68,6 +68,7 @@ add_executable(unit_tests
   test_modbus_sniff.cpp
   test_output_stage.cpp
   test_power_curve.cpp
+  test_probe_poll.cpp
   test_relay_check.cpp
   test_rlog.cpp
   test_schedule.cpp

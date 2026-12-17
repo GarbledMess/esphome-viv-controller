@@ -39,6 +39,7 @@ AuxEntities = viv_ns.struct("AuxEntities")
 Timing = cg.esphome_ns.namespace("viv_core").struct("Timing")
 VivSchedule = cg.esphome_ns.namespace("viv_schedule").class_("VivSchedule")
 PIDClimate = cg.esphome_ns.namespace("pid").class_("PIDClimate", climate.Climate)
+ModbusController = cg.esphome_ns.namespace("modbus_controller").class_("ModbusController")
 
 CONF_MIN = "min"
 CONF_MAX = "max"
@@ -80,6 +81,9 @@ CONF_RTTTL = "rtttl"
 CONF_VOLUME = "volume"
 CONF_SILENCE = "silence"
 CONF_ZERO_CROSS_PIN = "zero_cross_pin"
+CONF_PROBES = "probes"
+CONF_ZONE = "zone"
+CONF_CONTROLLER = "controller"
 CONF_ZERO_CROSS_RATE = "zero_cross_rate"
 CONF_STATUS = "status"
 CONF_TRIPPED = "tripped"
@@ -117,6 +121,7 @@ TIMING_FIELDS = [
     "probe_lost_trip",
     "probe_stuck",
     "alarm_boot_grace",
+    "probe_unused_retry",
     "boot_close_delay",
     "relay_settle",
     "relay_judge",
@@ -255,6 +260,22 @@ TIMING_SCHEMA = cv.Schema(
 )
 
 
+PROBE_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ZONE): cv.int_range(min=1),
+        cv.Required(CONF_CONTROLLER): cv.use_id(ModbusController),
+    }
+)
+
+
+def _probes_match_zones(config):
+    n = len(config[CONF_ZONES])
+    for p in config[CONF_PROBES]:
+        if p[CONF_ZONE] > n:
+            raise cv.Invalid(f"probes: zone {p[CONF_ZONE]} doesn't exist (there are {n})")
+    return config
+
+
 def _links_match_zones(config):
     n = len(config[CONF_ZONES])
     for i, h in enumerate(config[CONF_HEATERS]):
@@ -290,11 +311,15 @@ CONFIG_SCHEMA = cv.All(
                 icon="mdi:sine-wave",
                 entity_category="diagnostic",
             ),
+            # Modbus probes, by zone: an unanswering one that no heater uses is tried only every
+            # probe_unused_retry, so empty slots don't fill the log.
+            cv.Optional(CONF_PROBES, default=[]): cv.ensure_list(PROBE_SCHEMA),
             # Shorter delays for tests. Leave out on a real controller.
             cv.Optional(CONF_TIMING): TIMING_SCHEMA,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _links_match_zones,
+    _probes_match_zones,
 )
 
 
@@ -475,6 +500,10 @@ async def to_code(config):
         await _add_buzzer(var, config[CONF_BUZZER])
     if CONF_ZERO_CROSS_PIN in config and CORE.is_esp32:
         await _add_zero_cross(var, config)
+    if config[CONF_PROBES]:
+        cg.add_define("VIV_PROBE_POLL")
+        for p in config[CONF_PROBES]:
+            cg.add(var.add_probe(p[CONF_ZONE] - 1, await cg.get_variable(p[CONF_CONTROLLER])))
 
     if t := config.get(CONF_TIMING):
         # Designated initialisers must follow the struct's order (timing.h).

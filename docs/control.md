@@ -6,6 +6,7 @@
   - a **schedule** (up to 12 points per day)
   - a **min temperature**
   - a **max temperature**
+  - **An empty or unused probe slot:** a probe that isn't answering is asked again on every 5 s poll while a heater that isn't Off is linked to its zone, so a glitch clears well before the probe counts as lost (30 s). Otherwise it's only asked about once a minute, so an empty slot doesn't fill the log with Modbus timeouts. A probe that answers is always read every 5 s.
 - **Heaters 1–4** are the four dimmer channels.
   - **Linking:** each heater can be linked to **any combination of zones**, and a zone can be linked to several heaters. Use the "Heater N linked to zone M" switches. The default is heater 1 ↔ zone 1, 2 ↔ 2 and 3 ↔ 3, with heater 4 unlinked.
   - **Mode:** Off, Auto or Manual.

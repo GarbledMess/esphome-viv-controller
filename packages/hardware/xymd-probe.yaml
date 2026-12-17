@@ -35,3 +35,10 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 0.1
+
+# While this probe isn't answering and no heater that's on (Auto or Manual) is linked to its
+# zone, the controller tries it only about once a minute, so an empty slot doesn't fill the log.
+viv_control:
+  probes:
+    - zone: ${n}
+      controller: probe${n}

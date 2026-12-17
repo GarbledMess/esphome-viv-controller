@@ -17,6 +17,7 @@ struct Timing {
   uint32_t probe_lost_trip = 5 * MINUTE_MS;  ///< lost this long with an active heater: SCRAM
   uint32_t probe_stuck = HOUR_MS;            ///< unchanged this long while its heaters swing: stuck
   uint32_t alarm_boot_grace = MINUTE_MS;     ///< probes get this long to report after boot
+  uint32_t probe_unused_retry = MINUTE_MS;   ///< an unanswering probe no heater uses is tried this often
 
   // SCRAM relay
   uint32_t boot_close_delay = 15 * SECOND_MS;  ///< earliest the relay closes after boot
