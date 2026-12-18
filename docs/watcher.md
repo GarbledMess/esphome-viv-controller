@@ -27,7 +27,10 @@ The card also shows the watcher's state ("Allowing heating", "Waiting for Hot en
 
 - **Up to date:** it holds exactly what the controller would send now.
 - **Waiting for the watcher to take them:** sent (or being sent), not yet confirmed.
-- **No reply from the watcher: check the wire to pin 18:** nothing has come back over the wire for 10 seconds.
+- **Nothing comes back from the watcher on pin 18:** not a single byte has come back over the wire for 10 seconds. The wire from its pin 10 to pin 18 is missing or broken, the watcher has no power, or it runs firmware from before the wire (which never answers on it).
+- **Something comes back on pin 18, but not a valid answer:** bytes arrive, but none is a valid answer: usually the watcher's firmware doesn't match the controller's, or the wire goes to the wrong pin on the watcher.
+
+The watcher's own log (its USB-C port) says every minute when it has heard nothing valid from the controller (on its pin 7), and how many bytes came anyway, so the two ends can be checked apart.
 
 If the watcher hasn't taken the latest settings 10 minutes after they changed (or after start-up, or after "Fitted" was turned on), the controller raises the alarm **"Watcher hasn't taken the latest settings"** (on the page and in HA's "Alarms" and "Any alarm"). It doesn't stop heating: the watcher goes on with the settings it has.
 

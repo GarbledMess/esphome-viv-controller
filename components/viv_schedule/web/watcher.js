@@ -16,7 +16,8 @@ const fmt = (v) => (typeof v === 'number' ? `${v.toFixed(1)} °C` : '–');
 const SYNC_TEXT = {
   in_step: ['Up to date', 'ok'],
   waiting: ['Waiting for the watcher to take them', ''],
-  unreachable: ['No reply from the watcher: check the wire to pin 18', 'err'],
+  unreachable: ['Nothing comes back from the watcher on pin 18. Check the wire from its pin 10 to pin 18, that it\'s powered, and that it runs this version\'s firmware (older ones never answer on the wire)', 'err'],
+  garbled: ['Something comes back on pin 18, but not a valid answer. Check that the watcher runs this version\'s firmware, and that the wire goes to its pin 10', 'err'],
   off: ['Not sent: the watcher isn\'t fitted', ''],
   none: ['Not sent: this build has no link to the watcher', ''],
 };
