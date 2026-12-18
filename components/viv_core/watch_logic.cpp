@@ -1,6 +1,6 @@
 #include "watch_logic.h"
 
-#include <cctype>
+#include <algorithm>
 #include <cstdio>
 
 namespace esphome::viv_core::watch {
@@ -13,58 +13,60 @@ void WatchLogic::trip_(const std::string &why, std::string &first_cut) {
   this->tripped_ = true;
 }
 
-namespace {
-/// "Zone 2" (watched by its probe), or a named zone such as "Controller box" (by its sensor).
-void zone_name(const WatchedZone &z, size_t i, char *out, size_t size) {
-  if (z.name != nullptr)
-    snprintf(out, size, "%s", z.name);
-  else
-    snprintf(out, size, "Zone %d", static_cast<int>(i) + 1);
+/// One watched zone: cuts if it's past its cut-off or silent too long; adds it to `waiting` if it
+/// hasn't been heard since start-up. A held probe (dropped from the settings, and likely no longer
+/// polled) counts only for its cut-off.
+void WatchLogic::check_zone_(const WatchedZone &z, std::string &waiting, std::string &first_cut) {
+  const char *what = z.probe ? "probe" : "sensor";
+  char b[112];
+  const bool silent = z.age_ms != NEVER && z.age_ms > this->t_.probe_silent;
+  if (z.age_ms == NEVER) {
+    if (!z.held)
+      waiting += (waiting.empty() ? "" : ", ") + z.name + " " + what;
+  } else if (silent && !z.held) {
+    snprintf(b, sizeof(b), "%s %s silent for %u minutes", z.name.c_str(), what,
+             static_cast<unsigned>(this->t_.probe_silent / 60000));
+    this->trip_(b, first_cut);
+  } else if (!silent && !std::isnan(z.temp) && z.temp >= z.cut_off) {
+    snprintf(b, sizeof(b), "%s at %.1f C (watcher cut-off %.1f C)", z.name.c_str(), z.temp, z.cut_off);
+    this->trip_(b, first_cut);
+  }
 }
-}  // namespace
 
-/// Cuts for any watched zone past its cut-off or silent too long. Returns the zones not heard
-/// from since start ("" if every watched zone has been heard).
+/// Checks every watched zone. Returns the ones not heard from since start ("" if none).
 std::string WatchLogic::check_zones_(const std::vector<WatchedZone> &zones, std::string &first_cut) {
   std::string waiting;
-  char b[112];
-  for (size_t i = 0; i < zones.size(); i++) {
-    const WatchedZone &z = zones[i];
-    if (!z.watched)
-      continue;
-    char name[48];
-    zone_name(z, i, name, sizeof(name));
-    const char *what = z.name != nullptr ? "sensor" : "probe";
-    if (z.age_ms == NEVER) {  // not heard since start
-      snprintf(b, sizeof(b), "%s%c%s %s", waiting.empty() ? "" : ", ",
-               static_cast<char>(tolower(static_cast<unsigned char>(name[0]))), name + 1, what);
-      waiting += b;
-    } else if (z.age_ms > this->t_.probe_silent) {
-      snprintf(b, sizeof(b), "%s %s silent for %u minutes", name, what,
-               static_cast<unsigned>(this->t_.probe_silent / 60000));
-      this->trip_(b, first_cut);
-    } else if (!std::isnan(z.temp) && z.temp >= z.cut_off) {
-      snprintf(b, sizeof(b), "%s at %.1f C (watcher cut-off %.1f C)", name, z.temp, z.cut_off);
-      this->trip_(b, first_cut);
-    }
-  }
+  for (const WatchedZone &z : zones)
+    this->check_zone_(z, waiting, first_cut);
   return waiting;
+}
+
+/// The bus: once a probe is watched it must have been heard (start-up) and keep going. With none
+/// (no heater linked anywhere) there's nothing on it to protect, so heating isn't held up waiting
+/// for it. Returns false while it's still awaited.
+bool WatchLogic::check_bus_(const std::vector<WatchedZone> &zones, uint32_t bus_age_ms, std::string &waiting,
+                            std::string &first_cut) {
+  const bool needs_bus = std::any_of(zones.begin(), zones.end(), [](const WatchedZone &z) { return z.probe; });
+  this->had_probe_ = this->had_probe_ || needs_bus;
+  if (bus_age_ms == NEVER) {
+    if (needs_bus && waiting.empty())
+      waiting = "the bus";
+    return !needs_bus;
+  }
+  if (bus_age_ms > this->t_.bus_quiet && this->had_probe_)
+    this->trip_("Bus quiet: the main controller has stopped polling", first_cut);
+  return true;
 }
 
 WatchDecision WatchLogic::update(const std::vector<WatchedZone> &zones, uint32_t bus_age_ms, bool test,
                                  std::string *cut) {
   std::string first_cut;
   std::string waiting = this->check_zones_(zones, first_cut);
-  bool ready = waiting.empty();
-  if (bus_age_ms == NEVER) {
-    ready = false;
-    if (waiting.empty())
-      waiting = "the bus";
-  } else if (bus_age_ms > this->t_.bus_quiet) {
-    this->trip_("Bus quiet: the main controller has stopped polling", first_cut);
-  }
+  const bool bus_ready = this->check_bus_(zones, bus_age_ms, waiting, first_cut);
+  const bool ready = waiting.empty() && bus_ready;
   if (cut != nullptr)
     *cut = first_cut;
+  this->running_ = this->running_ || ready;
 
   WatchDecision d;
   d.allow = !this->tripped_ && ready && !test;
@@ -79,6 +81,92 @@ WatchDecision WatchLogic::update(const std::vector<WatchedZone> &zones, uint32_t
     d.status = "Allowing heating";
   }
   return d;
+}
+
+// ---------------------------------------------------------------------------
+// WatchSet
+// ---------------------------------------------------------------------------
+WatchEntry *WatchSet::find_(uint8_t address) {
+  const auto it = std::find_if(this->entries_.begin(), this->entries_.end(),
+                               [address](const WatchEntry &e) { return e.probe.address == address; });
+  return it == this->entries_.end() ? nullptr : &*it;
+}
+
+bool WatchSet::recently_heard_(const WatchEntry &e, uint32_t now) const {
+  return e.heard && now - e.last_ms <= this->t_.probe_silent;
+}
+
+void WatchSet::load(const WatchConfig &c) {
+  this->config_ = sanitised(c);
+  this->entries_.clear();
+  for (const WatchProbe &p : this->config_.probes) {
+    WatchEntry e;
+    e.probe = p;
+    this->entries_.push_back(e);
+  }
+}
+
+void WatchSet::apply(const WatchConfig &c, uint32_t now, bool running) {
+  this->config_ = sanitised(c);
+  std::vector<WatchEntry> next;
+  for (const WatchProbe &p : this->config_.probes) {
+    const WatchEntry *had = this->find_(p.address);
+    WatchEntry e = had != nullptr ? *had : WatchEntry{};
+    e.probe = p;
+    e.held = false;
+    if (had == nullptr && running) {
+      e.counting = true;
+      e.last_ms = now;
+    }
+    next.push_back(e);
+  }
+  // Probes no longer in the settings: one heard recently stays watched for the hold-off (one
+  // already held keeps its original end), the rest are dropped.
+  for (WatchEntry e : this->entries_) {
+    const bool listed =
+        std::any_of(next.begin(), next.end(), [&e](const WatchEntry &n) { return n.probe.address == e.probe.address; });
+    if (listed || !(e.held || this->recently_heard_(e, now)))
+      continue;
+    if (!e.held)
+      e.held_until = now + this->t_.hold_off;
+    e.held = true;
+    next.push_back(e);
+  }
+  this->entries_ = std::move(next);
+}
+
+bool WatchSet::heard(uint8_t address, float temp, float humidity, uint32_t now) {
+  WatchEntry *e = this->find_(address);
+  if (e == nullptr)
+    return false;
+  e->heard = true;
+  e->counting = true;
+  e->last_ms = now;
+  e->temp = temp;
+  e->humidity = humidity;
+  return true;
+}
+
+void WatchSet::expire(uint32_t now) {
+  this->entries_.erase(
+      std::remove_if(this->entries_.begin(), this->entries_.end(),
+                     [now](const WatchEntry &e) { return e.held && static_cast<int32_t>(now - e.held_until) >= 0; }),
+      this->entries_.end());
+}
+
+std::vector<WatchedZone> WatchSet::zones(uint32_t now) const {
+  std::vector<WatchedZone> out;
+  out.reserve(this->entries_.size());
+  for (const WatchEntry &e : this->entries_) {
+    WatchedZone z;
+    z.name = e.probe.zone;
+    z.held = e.held;
+    z.age_ms = e.counting ? now - e.last_ms : NEVER;
+    z.temp = e.temp;
+    z.cut_off = e.probe.cut_off;
+    out.push_back(z);
+  }
+  return out;
 }
 
 }  // namespace esphome::viv_core::watch

@@ -19,10 +19,12 @@ using viv_core::ZONE_NAME_MAX;
 using viv_core::ZoneDef;
 
 static constexpr uint32_t ZONE_INDEX_MAGIC = 0x565A4931;  // "VZI1"
-static constexpr uint32_t ZONE_MAGIC = 0x565A5231;        // "VZR1"
+static constexpr uint32_t ZONE_MAGIC_V1 = 0x565A5231;     // "VZR1"
+static constexpr uint32_t ZONE_MAGIC = 0x565A5232;        // "VZR2"
 static constexpr uint32_t LINKS_MAGIC = 0x564C4B31;       // "VLK1"
 static const char *const ZONE_INDEX_KEY = "viv_zones_v1";
-static const char *const ZONE_KEY = "viv_zone_v1_";           // + zone id
+static const char *const ZONE_KEY_V1 = "viv_zone_v1_";        // + zone id: before the watcher cut-off
+static const char *const ZONE_KEY = "viv_zone_v2_";           // + zone id
 static const char *const LINKS_KEY = "viv_links_v1_h";        // + heater number
 static const char *const SCHEDULE_KEY = "viv_schedule_v3_z";  // + zone id (the zone number, before)
 static const char *const FALLBACK_SCHEDULE = "08:00=30/smooth/60;20:00=24/smooth/60";
@@ -35,6 +37,15 @@ struct __attribute__((packed)) ZoneIndexRecord {
   uint16_t ids[MAX_ZONES];
 };
 
+/// One zone, under its own key, as the firmware before the watcher's cut-offs moved here kept it.
+struct __attribute__((packed)) ZoneRecordV1 {
+  uint32_t magic;
+  uint8_t address;
+  float min;
+  float max;
+  char name[ZONE_NAME_MAX + 1];
+};
+
 /// One zone, under its own key.
 struct __attribute__((packed)) ZoneRecord {
   uint32_t magic;
@@ -42,6 +53,7 @@ struct __attribute__((packed)) ZoneRecord {
   float min;
   float max;
   char name[ZONE_NAME_MAX + 1];
+  float watch_cut;  ///< NAN: the default
 };
 
 /// The zones one heater heats.
@@ -132,9 +144,28 @@ bool VivSchedule::read_zone_list_() {
   return true;
 }
 
+/// Zone `id`'s record, or (once, after an update) the one the firmware before kept, with the
+/// default watcher cut-off; that's then stored as a new record and the old one freed.
+bool VivSchedule::load_zone_record_(uint16_t id, ZoneRecord &rec) {
+  if (this->pref_(id_key(ZONE_KEY, id), sizeof(rec)).load(&rec) && rec.magic == ZONE_MAGIC)
+    return true;
+  ZoneRecordV1 old{};
+  if (!this->pref_(id_key(ZONE_KEY_V1, id), sizeof(old)).load(&old) || old.magic != ZONE_MAGIC_V1)
+    return false;
+  rec.magic = ZONE_MAGIC;
+  rec.address = old.address;
+  rec.min = old.min;
+  rec.max = old.max;
+  memcpy(rec.name, old.name, sizeof(rec.name));
+  rec.watch_cut = NAN;
+  this->pref_(id_key(ZONE_KEY, id), sizeof(rec)).save(&rec);
+  this->forget_record_(id_key(ZONE_KEY_V1, id));
+  return true;
+}
+
 void VivSchedule::read_zone_(uint16_t id) {
   ZoneRecord rec{};
-  if (!this->pref_(id_key(ZONE_KEY, id), sizeof(rec)).load(&rec) || rec.magic != ZONE_MAGIC) {
+  if (!this->load_zone_record_(id, rec)) {
     ESP_LOGW(TAG, "Zone %u: its record is missing", id);
     return;
   }
@@ -145,6 +176,7 @@ void VivSchedule::read_zone_(uint16_t id) {
   z.address = rec.address;
   z.min = rec.min;
   z.max = rec.max;
+  z.watch_cut = rec.watch_cut;
   const std::string err = this->zones_.add(z);
   if (!err.empty())
     ESP_LOGW(TAG, "Zone %u not loaded: %s", id, err.c_str());
@@ -235,6 +267,7 @@ void VivSchedule::save_zone_(uint16_t id) {
   rec.min = z->min;
   rec.max = z->max;
   strncpy(rec.name, z->name.c_str(), ZONE_NAME_MAX);
+  rec.watch_cut = z->watch_cut;
   this->pref_(id_key(ZONE_KEY, id), sizeof(rec)).save(&rec);
   global_preferences->sync();
 }

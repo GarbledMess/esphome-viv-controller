@@ -17,6 +17,7 @@ import { app } from './state.js';
 import { route, selectTab, wireTablist } from './tabs.js';
 import { initTestList, openTest } from './testlist.js';
 import { initTests, showTests } from './tests.js';
+import { initWatcher, renderWatcher } from './watcher.js';
 import { initTheme } from './theme.js';
 import { initZoneEditor } from './zoneedit.js';
 import { renderZones, showZones, zoneTab } from './zoneview.js';
@@ -63,6 +64,7 @@ function renderLists() {
   renderHeaters(view() === 'heaters' ? parts[1] : '');
   renderAux(view() === 'aux' ? parts[1] : '');
   renderSettings(view() === 'settings' ? parts[1] : '');
+  renderWatcher(view() === 'tests' && parts[1] === 'test-watcher' ? parts[2] || '' : '');
 }
 
 function render() {
@@ -170,6 +172,7 @@ function redraw() {
 initTheme(redraw);
 initScheduleEditor({ render, reload: loadState });
 initZoneEditor({ reload: loadState });
+initWatcher({ reload: loadState });
 initHistory();
 initJobs(renderLists);
 initSelfTest();

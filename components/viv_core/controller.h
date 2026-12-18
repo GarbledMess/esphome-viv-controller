@@ -106,7 +106,8 @@ struct Inputs {
   // Hardware feedback
   bool watcher_fitted{false};
   bool watcher_ok{false};
-  float mains_hz{NAN};  ///< zero-cross pulse rate at the dimmer, NAN if unknown
+  bool watcher_behind{false};  ///< the watcher hasn't taken the latest settings (watch_sync.h)
+  float mains_hz{NAN};         ///< zero-cross pulse rate at the dimmer, NAN if unknown
   BuzzerMode buzzer{BuzzerMode::OFF};
   std::string job_faults;  ///< jobs whose Home Assistant device didn't respond, "" if none
 };

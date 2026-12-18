@@ -589,7 +589,7 @@ def saved_says(page, card: str, text: str):
 def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
     _, device = mock
     go(page, "tests")
-    titles = page.locator("#testcards > .item:not([hidden]) .item-name").all_inner_texts()
+    titles = page.locator("#testcards > .item:not([hidden]) > .item-head .item-name").all_inner_texts()
     assert titles == [
         "Relay self-test",
         "Welded SCRAM relay",
@@ -640,6 +640,76 @@ def test_tests_view_shows_what_a_check_has_found(page, mock):
     device.entities[("binary_sensor", "Clock battery fault")]["value"] = False
 
 
+def open_watcher(page):
+    visit(page, "tests/test-watcher", "#test-watcher-body:not([hidden]) #wzones .item")
+
+
+def test_watcher_card_lists_the_probes_it_watches_by_zone(page, mock):
+    """Automatic: the probe of every zone a heater heats, by zone name, with how it is."""
+    _, device = mock
+    open_watcher(page)
+    assert page.locator("#wzones .item-name").all_inner_texts() == ["Hot end", "Cool end", "Basking"]
+    assert page.inner_text("#wstate") == "Allowing heating"
+    assert page.inner_text("#wsync") == "Up to date"
+    page.wait_for_function("document.querySelector('#wallows').textContent === 'Yes'")
+    sub = page.inner_text("#wz-1 .item-sub")
+    assert sub == "Probe 1 · cut-off 54.0 °C (default) · 30.1 °C"  # max 42 + margin 10 + 2
+    assert page.is_hidden("#wnone")
+    # A zone no heater heats isn't watched; with none, there's nothing to watch.
+    device.state["heaters"][1]["links"] = []
+    page.evaluate("location.hash = 'tests/test-watcher/1'")
+    page.wait_for_function("document.querySelectorAll('#wzones .item').length === 2")
+    for heater in device.state["heaters"]:
+        heater["links"] = []
+    page.evaluate("location.hash = 'tests/test-watcher'")
+    page.wait_for_selector("#wnone:not([hidden])")
+    assert page.locator("#wzones .item").count() == 0
+    restore_zones(device)
+
+
+def test_watcher_cut_off_is_set_per_zone(page, mock):
+    _, device = mock
+    open_watcher(page)
+    visit(page, "tests/test-watcher/1", "#wz-1-body:not([hidden])")
+    cut = page.get_by_label("Watcher cut-off for Hot end")
+    assert cut.input_value() == ""  # the default
+    assert cut.get_attribute("placeholder") == "54"
+    assert cut.get_attribute("max") == "58"
+    assert "Default 54.0 °C" in page.inner_text("#wz-1-body")
+    cut.fill("40")
+    cut.press("Enter")
+    page.wait_for_selector("#wz-1-body .msg.err")
+    assert "above the zone's max (42.0 °C)" in page.inner_text("#wz-1-body .msg.err")
+    cut.fill("50")
+    cut.press("Enter")
+    page.wait_for_selector("#wz-1-body .msg.ok")
+    assert device.posts[-1] == ("/api/watcher", {"op": "cut", "zone": "1", "cut": "50"})
+    page.wait_for_function("document.querySelector('#wz-1 .item-sub').textContent.includes('cut-off 50.0 °C ·')")
+    page.click("#wz-1-body button:text('Use the default')")
+    page.wait_for_function("document.querySelector('#wz-1 .item-sub').textContent.includes('(default)')")
+    assert device.posts[-1] == ("/api/watcher", {"op": "cut", "zone": "1", "cut": ""})
+    assert device.watch_cuts == {}
+
+
+def test_watcher_says_when_it_is_behind_or_away_and_relays_reset(page, mock):
+    _, device = mock
+    device.watcher.update(sync="unreachable", behind=True, state="Cut: Bus quiet (press Reset watcher)", tripped=True)
+    device.entities[("binary_sensor", "Watcher allows heating")]["value"] = False
+    device.entities[("text_sensor", "Alarms")]["value"] = "Watcher hasn't taken the latest settings"
+    open_watcher(page)
+    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('Can')")
+    assert page.inner_text("#wsync") == "Can't reach the watcher at viv-watcher.local (for over 10 minutes)"
+    page.wait_for_function("document.querySelector('#test-watcher .chip').textContent === 'Found a fault'")
+    page.wait_for_function("document.querySelector('#wallows').textContent === 'No'")
+    page.click("#wreset")
+    page.wait_for_selector("#wmsg.ok")
+    assert device.posts[-1] == ("/api/watcher", {"op": "reset"})
+    page.wait_for_function("document.querySelector('#wstate').textContent === 'Allowing heating'")
+    device.watcher.update(sync="in_step", behind=False)
+    device.entities[("binary_sensor", "Watcher allows heating")]["value"] = True
+    device.entities[("text_sensor", "Alarms")]["value"] = ""
+
+
 # Checks every element against its card; kept in its own file (no JavaScript inside Python).
 OVERFLOW_CHECK = (Path(__file__).parent / "overflow-check.js").read_text()
 
@@ -656,6 +726,7 @@ OVERFLOW_VIEWS = [
     "jobs",
     "tests/selftest",
     "tests/test-lamp",
+    "tests/test-watcher/1",
     "settings/settings",
     "logs/events",
     "logs/device",

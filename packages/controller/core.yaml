@@ -90,6 +90,20 @@ number:
     initial_value: 100
     optimistic: true
     restore_value: true
+  # The independent watcher's own controller box sensor (if it has one) cuts heater power at this.
+  # Sent to the watcher with the rest of its settings; set it on the page (Tests).
+  - platform: template
+    id: watcher_box_cut
+    name: "Watcher box cut-off"
+    icon: mdi:thermometer-alert
+    entity_category: config
+    unit_of_measurement: "°C"
+    min_value: 40
+    max_value: 70
+    step: 0.5
+    initial_value: 65
+    optimistic: true
+    restore_value: true
   - platform: template
     id: scram_margin
     name: "SCRAM margin above zone max"

@@ -9,6 +9,8 @@ a PC under the unit tests (tests/unit) exactly as it does on the device.
   jobs                                   -> esphome::viv_core::jobs     (used by viv_schedule)
   rlog                                   -> esphome::viv_core::rlog     (used by viv_schedule)
   watch_logic, modbus_sniff              -> esphome::viv_core::watch    (used by viv_watcher)
+  watch_config                           -> esphome::viv_core::watch    (both: what the watcher watches)
+  watch_sync                             -> esphome::viv_core::watch    (used by viv_schedule)
   box_cooling                            -> esphome::viv_core::box      (used by viv_box)
 
 Not configured from YAML: the other components load it. It also holds the code-generation helpers

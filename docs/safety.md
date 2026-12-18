@@ -6,6 +6,7 @@
 | Probe lost (or stuck) 5 min on a zone linked to an active heater | Depends on **Lost probe response** (below). Default: SCRAM trip |
 | Every heater linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one heater serves the zone) |
 | Independent watcher (if fitted) cuts power | SCRAM trip here too |
+| Watcher hasn't taken the latest settings for 10 min (if fitted) | Alarm only: the watcher goes on with the settings it has |
 | Any SCRAM trip or watcher cut | The aux relays lose power too: they're fed through the SCRAM relay (and the watcher's), so any aux can switch a heat source |
 | Controller box at or above "Box SCRAM at" (box sensor fitted) | SCRAM trip. Box fans run from "Box fans on at" and whenever the box sensor isn't reading ([hardware.md](hardware.md#controller-box-fans-and-sensor-optional)) |
 | A linked probe not reporting | That heater's output forced to 0 immediately |
@@ -33,7 +34,7 @@ With Stepped or Only its own heaters off, the event log notes the lost probe onc
 
 Stepped only helps where a heater has a second probe linked to it (for example a basking lamp linked to the basking probe and the cool-end probe, regulating on the hottest). A heater with only its own probe has nothing to confirm it's off, so Stepped trips SCRAM for it, just like the default.
 
-With the independent watcher fitted, it still cuts the heat if a *watched* probe is silent for 10 minutes. Turn its "watched" switch off for any probe no heater uses.
+With the independent watcher fitted, it still cuts the heat if a *watched* probe is silent for 10 minutes. It watches only the probes of zones a heater heats, worked out by the controller and sent to it, so a probe no heater uses never stops the heat there either (see [watcher.md](watcher.md)).
 
 ## Self-tests
 

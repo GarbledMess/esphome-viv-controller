@@ -37,6 +37,7 @@
 #include "esphome/components/text/text.h"
 #endif
 #include "sd_logger.h"
+#include "watcher_link.h"
 
 #ifdef VIV_SCHEDULE_WEB
 #include "esphome/components/web_server_base/web_server_base.h"
@@ -106,6 +107,7 @@ struct HeaterConfig {
 };
 
 class VivSchedule;
+struct ZoneRecord;  // a zone as kept in flash (zones_glue.cpp)
 
 /// What the firmware before this one stored for an entity it no longer has: a template switch's
 /// state, or a template text's value (as job.yaml's "Job N" had it). False if nothing's stored.
@@ -127,6 +129,7 @@ class ScheduleWebHandler : public AsyncWebHandler {
   void post_links_(AsyncWebServerRequest *request);
   void post_self_test_(AsyncWebServerRequest *request);
   void post_schedule_(AsyncWebServerRequest *request);
+  void post_watcher_(AsyncWebServerRequest *request);
 #ifdef VIV_SD
   void serve_file_(AsyncWebServerRequest *request, const std::string &name, bool csv);
   void serve_raw_(AsyncWebServerRequest *request, const std::string &path, const std::string &name, const char *type);
@@ -329,6 +332,23 @@ class VivSchedule : public PollingComponent
   /// The jobs list for the web page (JSON). Thread-safe.
   std::string jobs_json();
 
+  // --- The independent watcher's settings, sent to it over Wi-Fi (watcher_link.h) ---
+  /// `fitted`: "Independent watcher fitted"; `margin`: the SCRAM margin (for the default cut-offs);
+  /// `box_cut_off`: the watcher's controller box cut-off (optional).
+  void set_watcher(WatcherLink *link, switch_::Switch *fitted, number::Number *margin, number::Number *box_cut_off) {
+    this->watcher_ = link;
+    this->watcher_fitted_ = fitted;
+    this->scram_margin_ = margin;
+    this->watcher_box_cut_ = box_cut_off;
+  }
+  /// The watcher hasn't taken the latest settings for 10 min: an alarm (viv_control).
+  bool watcher_behind();
+  /// Thread-safe: zone `id`'s watcher cut-off (NAN: the default), set on the main loop. Returns
+  /// "" or why not.
+  std::string queue_watch_cut(uint16_t id, float cut);
+  /// Thread-safe: passes "Reset watcher" on to the watcher. Returns "" or why not.
+  std::string watcher_reset();
+
   // Before viv_control (LATE), which reads the zone list at its setup.
   float get_setup_priority() const override { return setup_priority::LATE + 1.0f; }
 
@@ -414,6 +434,7 @@ class VivSchedule : public PollingComponent
   void load_zones_();
   bool read_zone_list_();
   void read_zone_(uint16_t id);
+  bool load_zone_record_(uint16_t id, ZoneRecord &rec);
   void read_links_(int h);
   /// Zone `id`'s runtime entry, or nullptr; fresh_zone_: only if its probe is reporting.
   const ZoneRuntime *zone_rt_(uint16_t id) const;
@@ -501,6 +522,10 @@ class VivSchedule : public PollingComponent
   void record_history_();
   void add_zone_json_(JsonObject o, int z) const;
   void add_heaters_json_(JsonArray heaters) const;
+  void watcher_tick_(uint32_t now);
+  float scram_margin_now_() const;
+  void add_watcher_json_(JsonObject o);
+  void add_watcher_zone_json_(JsonObject o, const viv_core::ZoneDef &z, const WatcherStatus &s) const;
   void add_history_row_(JsonArray row, const float *values) const;
   void relay_switched_(size_t i, bool state);
 #ifdef VIV_SD
@@ -543,6 +568,12 @@ class VivSchedule : public PollingComponent
   int hist_series_{0};
   int hist_head_{0};
   int hist_count_{0};
+
+  WatcherLink *watcher_{nullptr};
+  switch_::Switch *watcher_fitted_{nullptr};
+  number::Number *scram_margin_{nullptr};
+  number::Number *watcher_box_cut_{nullptr};
+  uint32_t watcher_tick_ms_{0};
 
   std::vector<WebAsset> web_assets_;
 #ifdef VIV_SCHEDULE_WEB

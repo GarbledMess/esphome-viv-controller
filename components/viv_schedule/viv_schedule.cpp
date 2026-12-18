@@ -69,6 +69,7 @@ void VivSchedule::loop() {
     this->jobs_tick_ms_ = now;
     this->jobs_tick_();
   }
+  this->watcher_tick_(now);
 }
 
 void VivSchedule::setup() {
@@ -99,6 +100,9 @@ void VivSchedule::setup() {
   this->register_service(&VivSchedule::api_remove_job, "remove_job", {"name"});
   this->register_service(&VivSchedule::api_run_job, "run_job", {"name"});
 #endif
+
+  if (this->watcher_ != nullptr)
+    this->watcher_->start();
 
 #ifdef VIV_SCHEDULE_WEB
   this->handler_ = new ScheduleWebHandler(this);  // NOLINT(cppcoreguidelines-owning-memory)
@@ -453,6 +457,7 @@ std::string VivSchedule::state_json() {
   ha["items"] = this->ha_items_;
   ha["behind"] = this->ha_items_ && this->lists_fingerprint() != this->built_lists_;
   this->add_heaters_json_(doc["heaters"].to<JsonArray>());
+  this->add_watcher_json_(doc["watcher"].to<JsonObject>());
 
   JsonArray relays = doc["relays"].to<JsonArray>();
   for (int i = 0; i < static_cast<int>(this->relays_.size()); i++) {
@@ -638,7 +643,8 @@ bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
   if (request->method() == HTTP_GET)
     return is_api_get(u);
   if (request->method() == HTTP_POST)
-    return u == "/api/schedule" || u == "/api/jobs" || u == "/api/zones" || u == "/api/links" || u == "/api/selftest";
+    return u == "/api/schedule" || u == "/api/jobs" || u == "/api/zones" || u == "/api/links" || u == "/api/selftest" ||
+           u == "/api/watcher";
   return false;
 }
 
@@ -655,6 +661,8 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
       this->post_links_(request);
     else if (u == "/api/selftest")
       this->post_self_test_(request);
+    else if (u == "/api/watcher")
+      this->post_watcher_(request);
     else
       this->post_schedule_(request);
     return;
@@ -765,6 +773,23 @@ void ScheduleWebHandler::post_zone_(AsyncWebServerRequest *request) {
 void ScheduleWebHandler::post_links_(AsyncWebServerRequest *request) {
   const int heater = atoi(arg(request, "heater").c_str()) - 1;
   reply(request, this->parent_->queue_links(heater, id_list(arg(request, "zones"))));
+}
+
+// POST /api/watcher: op=cut & zone=<zone id> & cut=°C ("" for the default)
+//                   op=reset (passes "Reset watcher" on to the watcher)
+void ScheduleWebHandler::post_watcher_(AsyncWebServerRequest *request) {
+  const std::string op = arg(request, "op");
+  if (op == "reset") {
+    reply(request, this->parent_->watcher_reset());
+    return;
+  }
+  if (op != "cut") {
+    send_error(request, "op must be cut or reset");
+    return;
+  }
+  const std::string cut = arg(request, "cut");
+  const float value = cut.empty() ? NAN : strtof(cut.c_str(), nullptr);
+  reply(request, this->parent_->queue_watch_cut(id_arg(request, "zone"), value));
 }
 
 // POST /api/selftest: s=cron text for "Self-test schedule"

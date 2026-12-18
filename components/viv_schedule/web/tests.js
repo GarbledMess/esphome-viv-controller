@@ -6,6 +6,7 @@
 
 import { $, fill, h } from './dom.js';
 import { getEntity, press, setNumber, setSelect, setSwitch } from './entities.js';
+import { refreshWatcherLine, watcherPanel } from './watcher.js';
 
 const REFRESH_EVERY = 15000;
 
@@ -91,9 +92,13 @@ export const TESTS = [
   {
     id: 'watcher',
     title: 'Independent watcher',
-    what: 'A separate small controller with its own relay. It listens to the probes and cuts power itself if a zone overheats, a probe goes silent or this controller stops polling. Its relay is checked in the relay self-test.',
+    what: 'A separate small controller with its own relay. It listens to the probes and cuts power itself if a zone overheats, a probe goes silent or this controller stops polling. Its relay is checked in the relay self-test. This controller tells it what to watch over Wi-Fi.',
     fault: /Watcher/,
-    settings: [toggle('Independent watcher fitted', 'Fitted')],
+    settings: [
+      toggle('Independent watcher fitted', 'Fitted'),
+      number('Watcher box cut-off', 'Controller box cut-off', 'if the watcher has its own box sensor'),
+    ],
+    extra: watcherPanel,
   },
 ];
 
@@ -181,6 +186,7 @@ function buildCard(test) {
     h('div', { class: 'card-head' }, h('h3', {}, test.title), chip),
     h('p', { class: 'what' }, test.what),
     rows.size ? h('div', { class: 'settings' }, [...rows.values()].map((r) => r.el)) : null,
+    test.extra ? test.extra() : null,
     test.note ? h('p', { class: 'note' }, test.note) : null);
   cards.set(test.id, { card, chip, rows, faulty: false });
   return card;
@@ -259,7 +265,7 @@ let visible = false;
 export async function refreshTests() {
   if (!visible) return;
   alarms = (await getEntity('text_sensor', 'Alarms'))?.value || '';
-  await Promise.all([refreshProof(), ...TESTS.map(refreshTest)]);
+  await Promise.all([refreshProof(), refreshWatcherLine(), ...TESTS.map(refreshTest)]);
 }
 
 /** Called when the Tests view is shown or hidden. */

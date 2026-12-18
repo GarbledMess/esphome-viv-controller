@@ -22,7 +22,7 @@ and opens to show or change the rest.
 - **Aux relays**: a list of the relays (on or off, mode, which jobs use it). Open one to set its mode, switch it by hand and see how much it has been used.
 - **Jobs**: the jobs, by name, each with what it does, its status, an on switch and **Run now**. Open one to edit it; **Add job** and **Remove job** (see [jobs.md](jobs.md)).
 - When zones or jobs have changed since the firmware was built, the Zones and Jobs tabs say "Home Assistant doesn't have these changes yet: rebuild and install from ESPHome" (below).
-- **Tests**: every check the controller runs on itself, whether it has found anything; open one for its explanation and settings, which save as you change them (see [safety.md](safety.md#the-tests-settings)).
+- **Tests**: every check the controller runs on itself, whether it has found anything; open one for its explanation and settings, which save as you change them (see [safety.md](safety.md#the-tests-settings)). The **Independent watcher** item also lists the probes the watcher watches (one per heated zone, by name, each opening to its cut-off and what the watcher last read), the watcher's state, whether it has the latest settings, and **Reset watcher** (see [watcher.md](watcher.md)).
 - **Settings**: every other group of the controller's entities (general settings, self-tests and logging, the controller box if fitted, and the rest), one item per group.
 - **Logs**, in four tabs: **Events** (what the controller has done, newest first, with a filter), **Device log** (ESPHome's log, live since the page was opened, newest first, filtered by level and text, with pause and clear; the last 500 lines), **SD card** (the card and its log files) and **Relay use** (switch-ons and on-time of every relay). Each log is a box of its own that scrolls.
 - It works from a phone: on narrow screens the tabs wrap onto two rows, tables become stacked rows, and nothing runs off the side (a page test checks every tab at 320–1440 px wide).
@@ -30,6 +30,8 @@ and opens to show or change the rest.
 A dotted underline means there's an explanation: hover over it, or tap or tab to it. The type is Atkinson Hyperlegible Next (SIL Open Font License), stored on the controller.
 
 **Login:** every page and API on the device (`/`, `/?entities`, `/ui/*`, `/api/*`, `/events`, `/logs`) asks for the username and password set as `web_username` / `web_password` in your secrets (the ESPHome instance's, or `packages/standalone/secrets.yaml`). It uses digest authentication, so the password is never sent over the network in plain form. Home Assistant uses its own encrypted API key and isn't affected. The fallback Wi-Fi access point has its own password.
+
+The controller also uses that login to reach the independent watcher's web server (the same two secrets on both), to send it what to watch and pass on a reset.
 
 The graphs use the last 24 h, kept in RAM at 1-minute resolution, so they reset on reboot. Long-term records go to the SD card (see [logging.md](logging.md)).
 

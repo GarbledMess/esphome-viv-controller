@@ -81,9 +81,9 @@ another probe address, or change its min and max.
 - **Ids are stable:** zones keep their ids when others come and go, so heater links, jobs
   (`z4t`), each zone's stored schedule and each heater's self-tune record stay with the right zone.
   A heater retunes only when the zones it heats change, not when another zone is added or removed.
-- **The independent watcher** watches probes by its own YAML list (see [watcher.md](watcher.md)):
-  add a new probe there too, and turn off a removed probe's watching there before removing the
-  zone, or the watcher cuts heater power after 10 minutes of silence from it.
+- **The independent watcher** follows the list by itself (see [watcher.md](watcher.md)): it
+  watches the probe of every zone a heater heats, sent to it over Wi-Fi when the zones or links
+  change. A probe it stops watching is kept watched for 15 minutes first.
 - **The SD card log's columns** are the zones at start-up: a zone added since is logged from the
   next restart, and a removed one logs blanks until then.
 

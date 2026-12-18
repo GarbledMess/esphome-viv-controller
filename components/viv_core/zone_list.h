@@ -9,6 +9,7 @@
 // Pure C++ (no ESPHome headers): the rules are unit-tested on a PC. Storing the list in flash
 // is the ESPHome side's job (viv_schedule).
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -38,6 +39,9 @@ struct ZoneDef {
   uint8_t address{0};  ///< the probe's Modbus address
   float min{20.0f};
   float max{40.0f};
+  /// The independent watcher's cut-off for its probe; NAN: the default (watch_config.h), which
+  /// follows the max and SCRAM margin. Only used while a heater heats the zone.
+  float watch_cut{NAN};
 };
 
 class ZoneList {
@@ -59,8 +63,11 @@ class ZoneList {
   /// Adds `z` with the next free id (or its own, if it has one that's free: used when loading
   /// from flash). Returns "" and sets `id`, or why not.
   std::string add(ZoneDef z, uint16_t *id = nullptr);
-  /// Changes zone `z.id`'s name, address, min and max. Returns "" or why not.
+  /// Changes zone `z.id`'s name, address, min and max (its watcher cut-off stays). Returns "" or
+  /// why not.
   std::string update(const ZoneDef &z);
+  /// Sets zone `id`'s watcher cut-off (NAN: the default). Returns "" or why not.
+  std::string set_watch_cut(uint16_t id, float cut);
   /// Removes zone `id` and every heater's link to it. `unlinked` gets the heaters (0-based) that
   /// were linked to it. Returns "" or why not.
   std::string remove(uint16_t id, std::vector<int> *unlinked = nullptr);
@@ -88,6 +95,10 @@ class ZoneList {
   uint16_t next_id_{1};
   std::vector<ListPublisher *> publishers_;
 };
+
+/// Why `cut` can't be a zone's own watcher cut-off ("" if it can): it must be within the
+/// watcher's range (watch_config.h) and above the zone's `max`. NAN (the default) always can.
+std::string check_watch_cut(float cut, float max);
 
 /// `name` trimmed; "" if it holds nothing but spaces.
 std::string trimmed_name(const std::string &name);

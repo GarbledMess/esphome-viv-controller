@@ -647,6 +647,8 @@ void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &item
   }
   if (in.watcher_fitted && !in.watcher_ok && !this->watcher_test_)
     items.emplace_back("Watcher not allowing heating");
+  if (in.watcher_fitted && in.watcher_behind)
+    items.emplace_back("Watcher hasn't taken the latest settings");
   if (!in.job_faults.empty())
     items.push_back(in.job_faults);
   if (this->clock_battery_fault_)

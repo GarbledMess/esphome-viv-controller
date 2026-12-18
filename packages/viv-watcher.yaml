@@ -1,11 +1,16 @@
 # Independent watcher: an optional second controller (ESP32-C3) with its own
 # relay in series with the SCRAM relay. It only listens to the RS485 probe bus
-# (it never transmits), so it needs no probes of its own, and it applies its
-# own fixed cut-off temperatures. It cuts heater power if:
-#   - any watched zone reaches its watcher cut-off,
+# (it never transmits), so it needs no probes of its own. It cuts heater power if:
+#   - a watched zone reaches its watcher cut-off,
 #   - a watched probe hasn't answered for 10 minutes,
 #   - the bus goes quiet for 2 minutes (the main controller has stopped polling).
 # A cut latches (survives restarts) until "Reset watcher" is pressed.
+#
+# What it watches is automatic: the main controller sends it the probe of every zone a heater
+# heats, with each one's cut-off, over Wi-Fi (its web server, with the same login as the
+# controller's page: web_username and web_password). It keeps them in flash, so it goes on
+# watching after a restart with no Wi-Fi. Everything is set on the controller's page (Tests,
+# Independent watcher); see docs/watcher.md.
 #
 # It covers what the main controller can't check in itself: a firmware bug or a
 # wrong setting that leaves the SCRAM relay closed while a zone overheats.
@@ -32,9 +37,6 @@ substitutions:
   pin_relay: GPIO5
   pin_ok: GPIO6
   pin_test: GPIO7
-  probe1_address: "1"
-  probe2_address: "2"
-  probe3_address: "3"
 
 esphome:
   min_version: 2026.11.0
@@ -53,6 +55,8 @@ api:
 wifi:
   reboot_timeout: 0s   # works with no Wi-Fi
 
+# Its own page (state, reset) and the controller's way in (/api/watch): both behind this login,
+# which must match the controller's (the same two secrets).
 web_server:
   port: 80
   version: 3
@@ -79,22 +83,6 @@ viv_watcher:
   relay: watcher_relay
   ok_line: ok_line
   test_line: test_line
-  zones:
-    - address: ${probe1_address}
-      cut_off: z1_cut
-      watched: z1_watched
-      temperature:
-        name: "Zone 1 temperature (watcher)"
-    - address: ${probe2_address}
-      cut_off: z2_cut
-      watched: z2_watched
-      temperature:
-        name: "Zone 2 temperature (watcher)"
-    - address: ${probe3_address}
-      cut_off: z3_cut
-      watched: z3_watched
-      temperature:
-        name: "Zone 3 temperature (watcher)"
   allowing_heating:
     name: "Watcher allows heating"
   tripped:
@@ -104,63 +92,7 @@ viv_watcher:
   reset:
     name: "Reset watcher"
 
-number:
-  - platform: template
-    id: z1_cut
-    name: "Zone 1 watcher cut-off"
-    icon: mdi:thermometer-alert
-    entity_category: config
-    unit_of_measurement: "°C"
-    min_value: 25
-    max_value: 60
-    step: 0.5
-    initial_value: 57
-    optimistic: true
-    restore_value: true
-  - platform: template
-    id: z2_cut
-    name: "Zone 2 watcher cut-off"
-    icon: mdi:thermometer-alert
-    entity_category: config
-    unit_of_measurement: "°C"
-    min_value: 25
-    max_value: 60
-    step: 0.5
-    initial_value: 52
-    optimistic: true
-    restore_value: true
-  - platform: template
-    id: z3_cut
-    name: "Zone 3 watcher cut-off"
-    icon: mdi:thermometer-alert
-    entity_category: config
-    unit_of_measurement: "°C"
-    min_value: 25
-    max_value: 60
-    step: 0.5
-    initial_value: 48
-    optimistic: true
-    restore_value: true
-
 switch:
-  - platform: template
-    id: z1_watched
-    name: "Zone 1 watched"
-    entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
-  - platform: template
-    id: z2_watched
-    name: "Zone 2 watched"
-    entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
-  - platform: template
-    id: z3_watched
-    name: "Zone 3 watched"
-    entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
   - platform: gpio
     id: watcher_relay
     pin: ${pin_relay}

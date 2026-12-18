@@ -107,7 +107,7 @@ function removeWarning(z) {
   const lines = [`Remove ${z.name}?`];
   if (heaters.length) lines.push(`${heaters.join(', ')} heat${heaters.length === 1 ? 's' : ''} it: set to 0 at once and unlinked. A heater left with no zone stays at 0.`);
   lines.push('Its schedule and history go with it.');
-  lines.push(`If the independent watcher watches probe ${z.address}, turn that off on the watcher first, or it cuts heater power once the probe has been quiet for 10 minutes.`);
+  if (heaters.length && app.state.watcher?.fitted) lines.push(`The independent watcher stops watching probe ${z.address} by itself, 15 minutes later.`);
   return lines.join('\n\n');
 }
 

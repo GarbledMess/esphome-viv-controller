@@ -5,10 +5,10 @@ import gzip
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import binary_sensor, button, sensor, switch, text, text_sensor, time
+from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time
 from esphome.components.viv_core import entity, web_section
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_ID, CONF_NAME, CONF_TIME_ID
+from esphome.const import CONF_ADDRESS, CONF_ID, CONF_NAME, CONF_PASSWORD, CONF_TIME_ID, CONF_USERNAME
 from esphome.core import CORE
 
 from . import ha_items
@@ -32,6 +32,12 @@ CONF_FIRST_BOOT = "first_boot"
 CONF_OLD_JOB_SLOTS = "old_job_slots"
 CONF_HA_ACTION_STATUS = "ha_action_status"
 CONF_TEST_SCHEDULE = "test_schedule"
+CONF_WATCHER = "watcher"
+CONF_HOST = "host"
+CONF_FITTED = "fitted"
+CONF_MARGIN = "margin"
+CONF_BOX_CUT_OFF = "box_cut_off"
+CONF_LINK_ID = "link_id"
 
 
 CONF_CS_PIN = "cs_pin"
@@ -50,6 +56,7 @@ JobEnableSwitch = viv_schedule_ns.class_("JobEnableSwitch", switch.Switch)
 JobRunButton = viv_schedule_ns.class_("JobRunButton", button.Button)
 HA_ZONE_SCHEMA, HA_JOB_SCHEMA = ha_items.entity_schemas(JobEnableSwitch, JobRunButton)
 WebEntry = viv_schedule_ns.class_("WebEntry", cg.Component)
+WatcherLink = viv_schedule_ns.class_("WatcherLink")
 CONF_WEB_ENTRY_ID = "web_entry_id"
 
 # Matches viv_core/zone_list.h and job_list.h.
@@ -120,6 +127,23 @@ SD_SCHEMA = cv.Schema(
     }
 )
 
+# The independent watcher's settings: worked out from the zones and heater links and sent to it
+# over Wi-Fi while "Independent watcher fitted" is on (watcher_link.h).
+WATCHER_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(CONF_LINK_ID): cv.declare_id(WatcherLink),
+        cv.Required(CONF_FITTED): cv.use_id(switch.Switch),
+        # The SCRAM margin: a zone's default watcher cut-off is max + margin + 2 °C (at most 58 °C).
+        cv.Required(CONF_MARGIN): cv.use_id(number.Number),
+        # The cut-off for the watcher's own controller box sensor, if it has one.
+        cv.Optional(CONF_BOX_CUT_OFF): cv.use_id(number.Number),
+        # The watcher's address (its <name>.local, or an IP address) and its web server's login.
+        cv.Optional(CONF_HOST, default="viv-watcher.local"): cv.string_strict,
+        cv.Required(CONF_USERNAME): cv.string_strict,
+        cv.Required(CONF_PASSWORD): cv.string_strict,
+    }
+)
+
 BASE_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(VivSchedule),
@@ -136,6 +160,7 @@ BASE_SCHEMA = cv.Schema(
         cv.Optional(CONF_WEB_UI, default=True): cv.boolean,
         # "Self-test schedule" (cron text), shown and set from the page's picker.
         cv.Optional(CONF_TEST_SCHEDULE): cv.use_id(text.Text),
+        cv.Optional(CONF_WATCHER): WATCHER_SCHEMA,
         # Home Assistant entities for each zone and job, made at build time from the running
         # controller's lists (ha_items.py): host, and the page's login.
         cv.Optional(ha_items.CONF_HA_ENTITIES_FROM): ha_items.SOURCE_SCHEMA,
@@ -221,6 +246,8 @@ async def to_code(config):
         cg.add(var.add_relay(relay[CONF_NAME], await cg.get_variable(relay[CONF_SWITCH])))
     if CONF_TEST_SCHEDULE in config:
         cg.add(var.set_test_schedule(await cg.get_variable(config[CONF_TEST_SCHEDULE])))
+    if w := config.get(CONF_WATCHER):
+        await _add_watcher(var, w)
     if ha_items.CONF_BUILT_LISTS in config:
         await _add_ha_entities(var, config)
     if sd := config.get(CONF_SD_CARD):
@@ -229,6 +256,25 @@ async def to_code(config):
         cg.add_define("VIV_SCHEDULE_WEB")
         _add_web_assets(var)
         await cg.register_component(cg.new_Pvariable(config[CONF_WEB_ENTRY_ID], var), {})
+
+
+async def _add_watcher(var, w):
+    link = cg.new_Pvariable(w[CONF_LINK_ID])
+    cg.add(link.set_server(w[CONF_HOST], w[CONF_USERNAME], w[CONF_PASSWORD]))
+    box = cg.nullptr
+    if CONF_BOX_CUT_OFF in w:
+        box = await cg.get_variable(w[CONF_BOX_CUT_OFF])
+        await web_section(box, "Self-tests and logging")  # beside "Independent watcher fitted"
+    fitted = await cg.get_variable(w[CONF_FITTED])
+    cg.add(var.set_watcher(link, fitted, await cg.get_variable(w[CONF_MARGIN]), box))
+    if not CORE.is_esp32:
+        return  # no link (the host build): the page says so
+    # Imported here: the esp32 component only loads on ESP32 builds.
+    from esphome.components.esp32 import add_idf_sdkconfig_option, request_http_client  # noqa: PLC0415
+
+    request_http_client()
+    # The watcher's web server only takes digest authentication, which IDF leaves out by default.
+    add_idf_sdkconfig_option("CONFIG_ESP_HTTP_CLIENT_ENABLE_DIGEST_AUTH", True)
 
 
 async def _add_ha_entities(var, config):

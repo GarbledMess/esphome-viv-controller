@@ -484,7 +484,7 @@ th.num, td.num { text-align: right; }
 .setting .value { font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 .item-on { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--mute); }
 .item-body { padding: 4px 16px 16px; border-top: 1px solid var(--line); }
-#testcards .item.open .item-sub { display: none; }  /* the body starts with the whole explanation */
+#testcards > .item.open > .item-head .item-sub { display: none; }  /* the body starts with the whole explanation */
 .item-body > #jed { margin-top: 0; border-top: 0; padding-top: 12px; }
 
 /* ---------------------------------------------------------------------------------------
@@ -533,6 +533,13 @@ label.raw { margin-top: 12px; }
 .setting .saved:empty { min-width: 0; }
 .setting .saved.err { color: var(--danger); }
 .setting select { max-width: 17em; }
+
+/* The watcher card: what it reports can be long, so its rows give the value the room. */
+.watcher .wstatus .setting { grid-template-columns: auto minmax(0, 1fr); }
+.watcher .wstatus .value { justify-self: end; text-align: right; min-width: 0; }
+.watcher .value.ok { color: var(--ok); }
+.watcher h4 { margin: 18px 0 8px; font-size: 15px; font-weight: 700; }
+.watcher .item-body .setting .control { flex-wrap: wrap; }
 
 @media (width <= 520px) {
   .setting:not(.ro) { grid-template-columns: minmax(0, 1fr); }

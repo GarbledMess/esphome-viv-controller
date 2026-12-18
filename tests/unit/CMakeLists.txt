@@ -40,7 +40,9 @@ add_library(viv_core STATIC
   ${COMPONENTS}/viv_core/schedule.cpp
   ${COMPONENTS}/viv_core/self_tune.cpp
   ${COMPONENTS}/viv_core/text.cpp
+  ${COMPONENTS}/viv_core/watch_config.cpp
   ${COMPONENTS}/viv_core/watch_logic.cpp
+  ${COMPONENTS}/viv_core/watch_sync.cpp
   ${COMPONENTS}/viv_core/zone_guard.cpp
   ${COMPONENTS}/viv_core/zone_list.cpp
   ${COMPONENTS}/viv_core/zone_math.cpp
@@ -78,7 +80,9 @@ add_executable(unit_tests
   test_schedule.cpp
   test_self_tune.cpp
   test_text.cpp
+  test_watch_config.cpp
   test_watch_logic.cpp
+  test_watch_sync.cpp
   test_zone_guard.cpp
   test_zone_list.cpp
   test_zone_math.cpp

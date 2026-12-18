@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+
+#include "watch_config.h"
 
 namespace esphome::viv_core {
 
@@ -29,6 +32,21 @@ std::string check_limits(const ZoneDef &z) {
 }
 
 }  // namespace
+
+std::string check_watch_cut(float cut, float max) {
+  if (std::isnan(cut))
+    return "";
+  char b[80];
+  if (cut < watch::CUT_OFF_MIN || cut > watch::CUT_OFF_MAX) {
+    snprintf(b, sizeof(b), "the watcher cut-off must be %.0f–%.0f °C", watch::CUT_OFF_MIN, watch::CUT_OFF_MAX);
+    return b;
+  }
+  if (cut <= max) {
+    snprintf(b, sizeof(b), "the watcher cut-off must be above the zone's max (%.1f °C)", max);
+    return b;
+  }
+  return "";
+}
 
 std::string trimmed_name(const std::string &name) {
   const auto first = name.find_first_not_of(' ');
@@ -76,9 +94,15 @@ std::string ZoneList::check_add(const ZoneDef &z) const {
 }
 
 std::string ZoneList::check_update(const ZoneDef &z) const {
-  if (this->find(z.id) == nullptr)
+  const ZoneDef *now = this->find(z.id);
+  if (now == nullptr)
     return "there's no such zone";
-  return this->check_fields_(z, z.id);
+  std::string err = this->check_fields_(z, z.id);
+  if (!err.empty() || std::isnan(now->watch_cut) || now->watch_cut > z.max)
+    return err;
+  char b[96];
+  snprintf(b, sizeof(b), "max must be below its watcher cut-off (%.1f °C): change that first", now->watch_cut);
+  return b;
 }
 
 std::string ZoneList::add(ZoneDef z, uint16_t *id) {
@@ -87,6 +111,8 @@ std::string ZoneList::add(ZoneDef z, uint16_t *id) {
     err = "zone id " + std::to_string(z.id) + " is in use";
   if (!err.empty())
     return err;
+  if (!check_watch_cut(z.watch_cut, z.max).empty())
+    z.watch_cut = NAN;  // a stored cut-off that no longer fits: back to the default
   if (z.id == 0)
     z.id = this->next_id_;
   if (z.id == 0)
@@ -105,9 +131,24 @@ std::string ZoneList::update(const ZoneDef &z) {
   if (!err.empty())
     return err;
   ZoneDef &mine = this->zones_[static_cast<size_t>(this->index_of(z.id))];
+  const float cut = mine.watch_cut;
   mine = z;
   mine.name = trimmed_name(z.name);
+  mine.watch_cut = cut;
   this->notify_(&ListPublisher::changed, z.id);
+  return "";
+}
+
+std::string ZoneList::set_watch_cut(uint16_t id, float cut) {
+  const int i = this->index_of(id);
+  if (i < 0)
+    return "there's no such zone";
+  ZoneDef &z = this->zones_[static_cast<size_t>(i)];
+  std::string err = check_watch_cut(cut, z.max);
+  if (!err.empty())
+    return err;
+  z.watch_cut = cut;
+  this->notify_(&ListPublisher::changed, id);
   return "";
 }
 

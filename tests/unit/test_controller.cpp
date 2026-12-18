@@ -253,6 +253,20 @@ TEST_CASE("the watcher cutting power on its own trips SCRAM") {
   CHECK(v.ctl->alarms().find("Watcher not allowing heating") != std::string::npos);
 }
 
+TEST_CASE("an alarm when the watcher hasn't taken the latest settings, only while it's fitted") {
+  Vivarium v;
+  v.watcher_fitted_hw = true;
+  v.in.watcher_fitted = true;
+  v.in.watcher_behind = true;
+  v.run(5);
+  CHECK(v.ctl->alarms().find("Watcher hasn't taken the latest settings") != std::string::npos);
+  CHECK_FALSE(v.ctl->scram_latched());
+  v.in.watcher_fitted = false;
+  v.watcher_fitted_hw = false;
+  v.run(5);
+  CHECK(v.ctl->alarms().find("Watcher hasn't") == std::string::npos);
+}
+
 TEST_CASE("SCRAM doesn't close while a fitted watcher isn't allowing heating") {
   Vivarium v;
   v.watcher_fitted_hw = true;

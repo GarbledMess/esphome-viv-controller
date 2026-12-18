@@ -1,0 +1,153 @@
+// The independent watcher, on the Tests view's watcher card: how it is, whether it has the
+// latest settings, and the probes it watches (one item per zone, by name) with each one's cut-off.
+// What it watches is worked out by the controller (every zone a heater heats) and sent to the
+// watcher; only the cut-offs are set here (/api/watcher).
+
+import { postForm } from './api.js';
+import { $, fill, h } from './dom.js';
+import { getEntity } from './entities.js';
+import { makeItem, syncList } from './lists.js';
+import { app } from './state.js';
+
+let hooks = { reload: () => {} };
+
+const fmt = (v) => (typeof v === 'number' ? `${v.toFixed(1)} °C` : '–');
+
+const SYNC_TEXT = {
+  in_step: ['Up to date', 'ok'],
+  waiting: ['Waiting for the watcher to take them', ''],
+  unreachable: ['Can\'t reach the watcher', 'err'],
+  off: ['Not sent: the watcher isn\'t fitted', ''],
+  none: ['Not sent: this build has no link to the watcher', ''],
+};
+
+function heard(age) {
+  if (typeof age !== 'number') return 'not heard yet';
+  return age < 120 ? `heard ${age} s ago` : `heard ${Math.round(age / 60)} min ago`;
+}
+
+/** `callbacks.reload`: reads the device's state again (after a change). */
+export function initWatcher(callbacks) {
+  hooks = callbacks;
+}
+
+/** The card's own part, made once (tests.js puts it in the card). */
+export function watcherPanel() {
+  const row = (label, id) => h('div', { class: 'setting' },
+    h('span', { class: 'label' }, label),
+    h('span', { class: 'control value', id }));
+  return h('div', { class: 'watcher', id: 'watcher' },
+    h('div', { class: 'settings wstatus' },
+      row('State', 'wstate'),
+      row('Allows heating', 'wallows'),
+      row('Settings', 'wsync')),
+    h('div', { class: 'btns' },
+      h('span', { class: 'msg', id: 'wmsg', role: 'status' }),
+      h('span', { class: 'sp' }),
+      h('button', { class: 'btn', id: 'wreset', onclick: resetWatcher }, 'Reset watcher')),
+    h('h4', {}, 'Watched probes'),
+    h('p', { class: 'note', id: 'wnone', hidden: true },
+      'No heater heats a zone, so there is nothing to watch: the watcher allows heating.'),
+    h('ul', { class: 'items', id: 'wzones', 'aria-label': 'Watched probes' }),
+    h('p', { class: 'note', id: 'wheld', hidden: true }),
+    h('p', { class: 'note' },
+      'The watcher watches the probe of every zone a heater heats, and nothing else. A probe dropped from the list stays watched for 15 minutes, so a wrong change can\'t blind it at once.'));
+}
+
+async function resetWatcher() {
+  const msg = $('#wmsg');
+  const { ok, data } = await postForm('/api/watcher', { op: 'reset' });
+  msg.textContent = ok ? 'Reset sent' : data.error || 'Not sent';
+  msg.className = ok ? 'msg ok' : 'msg err';
+  if (ok) hooks.reload();
+}
+
+async function saveCut(item, z, value) {
+  const { ok, data } = await postForm('/api/watcher', { op: 'cut', zone: z.id, cut: value });
+  item.msg.textContent = ok ? 'Saved' : data.error || 'Not saved';
+  item.msg.className = ok ? 'msg ok' : 'msg err';
+  if (ok) hooks.reload();
+}
+
+function makeZone(z) {
+  const item = makeItem(`wz-${z.id}`, `tests/test-watcher/${z.id}`, 'tests/test-watcher');
+  item.input = h('input', {
+    type: 'number',
+    step: 0.5,
+    'aria-label': `Watcher cut-off for ${z.name}`,
+    onkeydown: (ev) => {
+      if (ev.key === 'Enter') item.input.blur();
+    },
+    onchange: () => saveCut(item, item.zone, item.input.value),
+  });
+  item.msg = h('span', { class: 'msg', role: 'status' });
+  item.def = h('span', { class: 'hint' });
+  item.useDefault = h('button', {
+    class: 'btn',
+    onclick: () => {
+      item.input.value = '';
+      saveCut(item, item.zone, '');
+    },
+  }, 'Use the default');
+  item.read = h('span', { class: 'control value' });
+  item.body.append(h('div', { class: 'settings' },
+    h('div', { class: 'setting' },
+      h('span', { class: 'label' }, 'Cut-off'),
+      item.def,
+      h('span', { class: 'control' }, item.input, h('span', { class: 'unit' }, '°C'))),
+    h('div', { class: 'setting' }, h('span', { class: 'label' }, 'Watcher reads'), item.read)),
+  h('div', { class: 'btns' }, item.msg, h('span', { class: 'sp' }), item.useDefault));
+  return item;
+}
+
+function updateZone(item, z, open, w) {
+  item.zone = z;
+  item.name.textContent = z.name;
+  item.sub.textContent = `Probe ${z.address} · cut-off ${fmt(z.cut_off)}${z.own ? '' : ' (default)'} · ${typeof z.temp === 'number' ? fmt(z.temp) : heard(z.age)}`;
+  item.setOpen(String(z.id) === open);
+  item.input.min = w.cut_off_min;
+  item.input.max = w.cut_off_max;
+  item.input.placeholder = String(z.default);
+  if (document.activeElement !== item.input) item.input.value = z.own ? String(z.cut_off) : '';
+  item.def.textContent = `Default ${fmt(z.default)}: 2 °C above where this controller trips SCRAM for it. Above the zone's max (${fmt(z.max)}), at most ${w.cut_off_max} °C.`;
+  item.useDefault.disabled = !z.own;
+  const applied = typeof z.applied === 'number' && z.applied !== z.cut_off ? `, cut-off there ${fmt(z.applied)}` : '';
+  item.read.textContent = `${fmt(z.temp)}, ${heard(z.age)}${applied}`;
+}
+
+function syncText(w) {
+  const [text, cls] = SYNC_TEXT[w.sync] || SYNC_TEXT.waiting;
+  const where = w.sync === 'unreachable' ? ` at ${w.host}` : '';
+  return [text + where + (w.behind ? ' (for over 10 minutes)' : ''), cls];
+}
+
+/** Brings the card up to date from /api/state; `open`: the zone item open (its id), or ''. */
+export function renderWatcher(open) {
+  const w = app.state?.watcher;
+  const panel = $('#watcher');
+  if (!w || !panel) return;
+  $('#wstate').textContent = w.state || (w.fitted ? 'Not known' : 'Not fitted');
+  const [text, cls] = syncText(w);
+  $('#wsync').textContent = text;
+  $('#wsync').className = `control value ${cls}`;
+  $('#wreset').disabled = !w.fitted || w.sync === 'none';
+  const zones = w.zones || [];
+  $('#wnone').hidden = zones.length > 0;
+  syncList($('#wzones'), zones.map((z) => [String(z.id), z]), ([, z]) => makeZone(z), (item, [, z]) => updateZone(item, z, open, w));
+  const held = w.held || [];
+  $('#wheld').hidden = held.length === 0;
+  const names = held.map((p) => p.name + ' (probe ' + p.address + ')').join(', ');
+  fill($('#wheld'), held.length ? 'Still watching for a few minutes after they were dropped: ' + names + '.' : '');
+}
+
+/** "Allows heating": the line the controller itself acts on. */
+export async function refreshWatcherLine() {
+  const e = await getEntity('binary_sensor', 'Watcher allows heating');
+  const el = $('#wallows');
+  if (!el) return;
+  const on = e?.value === true;
+  let text = '–';
+  if (e) text = on ? 'Yes' : 'No';
+  el.textContent = text;
+  el.className = on ? 'control value ok' : 'control value';
+}

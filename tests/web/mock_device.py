@@ -215,6 +215,8 @@ def grouped_entities() -> dict[tuple[str, str], dict]:
             ("text_sensor", "Self-test"): {},
             ("button", "Run self-test"): {},
             ("switch", "Independent watcher fitted"): {},
+            ("number", "Watcher box cut-off"): {},
+            ("binary_sensor", "Watcher allows heating"): {},
         },
         "": {
             ("sensor", "WiFi signal"): {"value": -61.0, "uom": "dBm"},
@@ -260,7 +262,9 @@ def initial_entities() -> dict[tuple[str, str], dict]:
                 "Only its own heaters off",
             ],
         },
-        ("switch", "Independent watcher fitted"): {"value": False},
+        ("switch", "Independent watcher fitted"): {"value": True},
+        ("number", "Watcher box cut-off"): num(65, 40, 70, 0.5, "°C"),
+        ("binary_sensor", "Watcher allows heating"): {"value": True},
         ("button", "Run self-test"): {},
         ("button", "SCRAM reset"): {},
     }
@@ -359,6 +363,82 @@ class Device:
             "events": ["2026-11-18 08:00:00,Controller started"],
             "self_test": "0 12 * * *",
         }
+        # The independent watcher: how it last said it was; its zones are worked out per request.
+        self.watcher = {
+            "fitted": True,
+            "sync": "in_step",
+            "behind": False,
+            "host": "viv-watcher.local",
+            "state": "Allowing heating",
+            "tripped": False,
+            "held": [],
+            "box": None,
+        }
+        self.watch_cuts: dict[int, float] = {}  # zone id -> its own cut-off
+
+
+WATCH_CUT_MIN = 25.0
+WATCH_CUT_MAX = 58.0
+SCRAM_MARGIN = 10.0  # the controller's default
+
+
+def default_cut_off(zone_max: float) -> float:
+    """watch_config.cpp default_cut_off(): 2 °C above the zone's SCRAM point, 25 to 58 °C."""
+    return max(WATCH_CUT_MIN, min(WATCH_CUT_MAX, min(zone_max + SCRAM_MARGIN, 58.0) + 2))
+
+
+def watcher_zone(device: Device, z: dict) -> dict:
+    own = device.watch_cuts.get(z["id"])
+    cut = own if own is not None else default_cut_off(z["max"])
+    reading = z["temp"] if z["fresh"] else None
+    return {
+        "id": z["id"],
+        "name": z["name"],
+        "address": z["address"],
+        "cut_off": cut,
+        "default": default_cut_off(z["max"]),
+        "own": own is not None,
+        "max": z["max"],
+        "temp": reading,
+        "applied": cut if reading is not None else None,
+        "age": 3 if reading is not None else None,
+    }
+
+
+def watcher_state(device: Device) -> dict:
+    """/api/state "watcher": the probes of zones a heater heats (watcher_glue.cpp)."""
+    heated = {i for h in device.state["heaters"] for i in h["links"]}
+    zones = [watcher_zone(device, z) for z in device.state["zones"] if z["id"] in heated]
+    return {**device.watcher, "zones": zones, "cut_off_min": WATCH_CUT_MIN, "cut_off_max": WATCH_CUT_MAX}
+
+
+def watch_cut_problem(zone: dict, cut: float) -> str:
+    """zone_list.cpp check_watch_cut(), roughly."""
+    if not WATCH_CUT_MIN <= cut <= WATCH_CUT_MAX:
+        return "the watcher cut-off must be 25–58 °C"
+    if cut <= zone["max"]:
+        return f"the watcher cut-off must be above the zone's max ({zone['max']:.1f} °C)"
+    return ""
+
+
+def post_watcher(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/watcher: op=cut (zone, cut; "" for the default) or op=reset."""
+    if q.get("op") == "reset":
+        if not device.watcher["fitted"]:
+            return {"error": "the watcher isn't fitted (or there's no link to it in this build)"}, 400
+        device.watcher.update(tripped=False, state="Allowing heating")
+        return {"ok": True}, 200
+    zone = next((z for z in device.state["zones"] if str(z["id"]) == q.get("zone")), None)
+    problem = "there's no such zone" if zone is None else ""
+    if zone is not None and q.get("cut", "") != "":
+        problem = watch_cut_problem(zone, float(q["cut"]))
+    if problem:
+        return {"error": problem}, 400
+    if q.get("cut", "") == "":
+        device.watch_cuts.pop(zone["id"], None)
+    else:
+        device.watch_cuts[zone["id"]] = float(q["cut"])
+    return {"ok": True}, 200
 
 
 def history(device: Device) -> dict:
@@ -593,7 +673,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if url.path == "/" or url.path.startswith("/ui/"):
             return self.serve_file(url.path)
         route = {
-            "/api/state": lambda: self.device.state,
+            "/api/state": lambda: {**self.device.state, "watcher": watcher_state(self.device)},
             "/api/history": lambda: history(self.device),
             "/api/logs": log_files,
             "/api/jobs": lambda: {"jobs": self.device.jobs, "limits": job_limits(self.device)},
@@ -653,10 +733,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(length).decode()
         q = {k: v[0] for k, v in urllib.parse.parse_qs(body, keep_blank_values=True).items()}
         self.device.posts.append((url.path, q))
-        posts = {"/api/jobs": post_job, "/api/zones": post_zone, "/api/links": post_links}
+        posts = {"/api/jobs": post_job, "/api/zones": post_zone, "/api/links": post_links, "/api/watcher": post_watcher}
         if url.path in posts:
             reply, code = posts[url.path](self.device, q)
-            if code == 200 and url.path != "/api/links":
+            if code == 200 and url.path in ("/api/jobs", "/api/zones"):
                 self.device.state["ha"]["behind"] = True
             return self.send(reply, code=code)
         if url.path == "/api/schedule":
