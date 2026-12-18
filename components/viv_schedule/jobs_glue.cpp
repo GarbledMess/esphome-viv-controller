@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "esphome/core/log.h"
+#include "esphome/core/version.h"
 
 #if defined(USE_API) && defined(USE_API_HOMEASSISTANT_SERVICES)
 #include "esphome/components/api/api_server.h"
@@ -309,17 +310,21 @@ void fill_ha_data(api::HomeassistantActionRequest &req, const viv_core::jobs::Jo
 #endif
 
 #if defined(VIV_HA_ACTIONS) && defined(USE_API_HOMEASSISTANT_ACTION_RESPONSES)
-/// Asks HA to confirm, so a mistyped action or entity shows up on the job: the request's call id,
+/// A call id for a request HA should confirm, so a mistyped action or entity shows up on the job,
 /// or 0 (no reply wanted). Capped: a Home Assistant that never answers (too old, or actions not
 /// allowed) can't pile up callbacks.
-uint32_t VivSchedule::ask_ha_to_confirm_(int i, const std::string &action) {
+uint32_t VivSchedule::next_confirm_id_() {
   if (this->ha_unanswered_ >= MAX_UNANSWERED)
     return 0;
   static uint32_t next_id = 1;
-  const uint32_t call_id = next_id++;
   this->ha_unanswered_++;
+  return next_id++;
+}
+
+/// Watches for HA's answer to request `call_id` (job `i`'s `action`); `sent`: whether it went out.
+void VivSchedule::ask_ha_to_confirm_(uint32_t call_id, int i, const std::string &action, bool sent) {
   const uint16_t job = this->engine_.ids()[i];  // by id: the list may change before the answer
-  api::global_api_server->register_action_response_callback(call_id, [this, job, action](const api::ActionResponse &r) {
+  api::ActionResponseCallback on_answer = [this, job, action](const api::ActionResponse &r) {
     this->ha_unanswered_ = 0;
     JobRuntime *rt = this->job_runtime_(job);
     if (rt == nullptr)
@@ -331,8 +336,13 @@ uint32_t VivSchedule::ask_ha_to_confirm_(int i, const std::string &action) {
     const StringRef &e = r.get_error_message();
     rt->ha_result = "Home Assistant refused " + action + ": " + std::string(e.c_str(), e.size());
     this->log_event(this->jobs_list_.name(job) + ": " + rt->ha_result);
-  });
-  return call_id;
+  };
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
+  api::global_api_server->register_action_response_callback(call_id, sent, std::move(on_answer));
+#else
+  (void) sent;  // before 2026.12 a failed send isn't reported
+  api::global_api_server->register_action_response_callback(call_id, std::move(on_answer));
+#endif
 }
 #endif
 
@@ -356,9 +366,20 @@ void VivSchedule::ha_send_(int i, bool start) {
   req.service = ProgmemStringRef(StringRef(action));
   fill_ha_data(req, j, values, start);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-  req.call_id = this->ask_ha_to_confirm_(i, action);
+  req.call_id = this->next_confirm_id_();
 #endif
+#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
+  const bool sent = api->send_homeassistant_action(req);
+#else
   api->send_homeassistant_action(req);
+  const bool sent = true;
+#endif
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  if (req.call_id != 0)
+    this->ask_ha_to_confirm_(req.call_id, i, action, sent);
+#else
+  (void) sent;
+#endif
   this->jrt_[i].ha_result.clear();
   if (start)
     this->engine_.level_sent(i, millis());

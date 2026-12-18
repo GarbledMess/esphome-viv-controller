@@ -476,7 +476,8 @@ class VivSchedule : public PollingComponent
   void ha_sync_key_(const std::string &key, int running, int stopper, uint32_t now, bool resync, bool connected);
   void expect_feedback_(const std::string &key, bool on, uint32_t now);
   void ha_send_(int i, bool start);
-  uint32_t ask_ha_to_confirm_(int i, const std::string &action);
+  uint32_t next_confirm_id_();
+  void ask_ha_to_confirm_(uint32_t call_id, int i, const std::string &action, bool sent);
   std::string ha_data_value_(int i, const std::string &text) const;
   void sync_subscription_(HaSubscription &sub, const std::string &entity, const std::string &attribute, bool is_input);
   void register_subscription_(HaSubscription &sub, bool is_input);
