@@ -452,21 +452,33 @@ def finish_scan(device: Device) -> None:
     device.probes["garbled"] = sorted(device.collide)
 
 
+def readdress_problem(device: Device, q: dict) -> str:
+    """probes_glue.cpp readdress_problem_() (and, for op=move, the zone it needs)."""
+    src, dst = int(q.get("from", 0)), int(q.get("to", 0))
+    zones = {z["address"] for z in device.state["zones"]}
+    problems = [
+        (not 1 <= dst <= PROBE_ADDRESS_MAX or src == dst, "addresses are 1 to 247"),
+        (src in device.probes["garbled"], f"more than one probe answers at address {src}"),
+        (dst in zones, f"a zone already uses probe {dst}"),
+        (q["op"] == "move" and src not in zones, f"no zone uses probe {src}"),
+    ]
+    return next((text for bad, text in problems if bad), "")
+
+
 def post_probes(device: Device, q: dict) -> tuple[dict, int]:
-    """POST /api/probes: op=scan, or op=readdress (from, to): the probe takes the address at once
-    here (a real XY-MD02 needs a power cycle)."""
+    """POST /api/probes: op=scan; op=readdress (from, to): the probe takes the address at once here
+    (a real XY-MD02 needs a power cycle); op=move: the same, and the zone using it follows."""
     if q.get("op") == "scan":
         device.probes.update(scanning=True, at=0, found=[], garbled=[])
         return {"ok": True}, 200
-    if q.get("op") != "readdress":
-        return {"error": "op must be scan or readdress"}, 400
-    src, dst = int(q.get("from", 0)), int(q.get("to", 0))
-    if not 1 <= dst <= PROBE_ADDRESS_MAX or src == dst:
-        return {"error": "addresses are 1 to 247"}, 400
-    if src in device.probes["garbled"]:
-        return {"error": f"more than one probe answers at address {src}"}, 400
-    if any(z["address"] == dst for z in device.state["zones"]):
-        return {"error": f"a zone already uses probe {dst}"}, 400
+    if q.get("op") not in ("readdress", "move"):
+        return {"error": "op must be scan, readdress or move"}, 400
+    if problem := readdress_problem(device, q):
+        return {"error": problem}, 400
+    src, dst = int(q["from"]), int(q["to"])
+    for z in device.state["zones"]:
+        if q["op"] == "move" and z["address"] == src:
+            z["address"] = dst
     device.bus[dst] = device.bus.pop(src)
     device.probes["readdress"] = {"state": "done", "from": src, "to": dst}
     finish_scan(device)

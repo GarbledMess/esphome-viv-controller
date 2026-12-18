@@ -258,6 +258,7 @@ class VivSchedule : public PollingComponent
   void add_starting_job(const std::string &text) { this->starting_jobs_.push_back(text); }
   /// How many "Job N" slots the firmware before this one had (their stored text is imported).
   void set_old_job_slots(int n) { this->old_job_slots_ = n; }
+  void set_zones_on_a_new_controller(bool on) { this->zones_on_new_ = on; }
   /// The fixed hardware: how many heaters and aux relays (set by viv_control at its setup).
   void set_hardware(int heaters, int aux);
 
@@ -360,6 +361,9 @@ class VivSchedule : public PollingComponent
   std::string queue_probe_scan();
   /// Thread-safe: ask the probe at `from` to take address `to`. Returns "" or why not.
   std::string queue_readdress(long from, long to);
+  /// The probe of the zone at `from` takes address `to`, and the zone follows it (so a probe never
+  /// has to stay at address 1, where every new probe starts).
+  std::string queue_probe_move(long from, long to);
 
   // Before viv_control (LATE), which reads the zone list at its setup.
   float get_setup_priority() const override { return setup_priority::LATE + 1.0f; }
@@ -453,6 +457,7 @@ class VivSchedule : public PollingComponent
   const ZoneRuntime *fresh_zone_(uint16_t id) const;
   void first_boot_zones_();
   bool add_starting_zone_(size_t k);
+  bool had_zone_(size_t k);
   int starting_links_(size_t k, std::vector<std::vector<uint16_t>> &links);
   ZoneRuntime make_runtime_(uint16_t id, const std::string &schedule);
   void save_zone_(uint16_t id);
@@ -537,6 +542,7 @@ class VivSchedule : public PollingComponent
   void add_heaters_json_(JsonArray heaters) const;
   void watcher_tick_(uint32_t now);
   void probes_tick_();
+  std::string readdress_problem_(long from, long to);
   float scram_margin_now_() const;
   void add_watcher_json_(JsonObject o);
   void add_watcher_zone_json_(JsonObject o, const viv_core::ZoneDef &z, const WatcherStatus &s) const;
@@ -557,6 +563,7 @@ class VivSchedule : public PollingComponent
   viv_core::ZoneList zones_;
   std::vector<ZoneRuntime> zrt_;  // same order as zones_
   std::vector<StartingZone> starting_zones_;
+  bool zones_on_new_{false};  // first_boot: the starting zones even with nothing carried over
   std::function<void(uint16_t)> zone_removing_;
   std::vector<uint16_t> sd_zone_ids_;                 // the zones in the SD log's columns (fixed at boot)
   std::map<std::string, ESPPreferenceObject> prefs_;  // by key, made once each

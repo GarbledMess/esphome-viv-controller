@@ -82,6 +82,15 @@ garble each other. Add them one at a time:
    address filled in.
 5. Repeat for the next probe.
 
+A probe is never left at address 1: a new probe plugged in later would answer together with it.
+A probe found at address 1 offers **Give it address N and add as zone** instead of Add as zone,
+and a zone whose probe is already at 1 offers **Move it and <zone> to address N**: the probe is
+told its new address and the zone follows it at once (its heaters are at 0 until the probe,
+unplugged and plugged back in, answers there).
+
+A new controller starts with no zones. The three in `packages/controller/vivarium.yaml` are only
+carried over from the firmware before zones moved onto the page.
+
 If more than one probe answers at the same address, their replies collide and none can be read.
 **Find probes** (and the zones' own readings) notice a reply that comes back garbled and the page
 says which address it was. Changing the address there is refused, since every probe sharing it

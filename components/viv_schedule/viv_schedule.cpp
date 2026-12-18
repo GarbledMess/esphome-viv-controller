@@ -813,16 +813,19 @@ void ScheduleWebHandler::post_watcher_(AsyncWebServerRequest *request) {
 
 // POST /api/probes: op=scan (find every probe on the bus)
 //                  op=readdress & from=N & to=M (the probe at N takes address M)
+//                  op=move & from=N & to=M (the same, and the zone using N follows it to M)
 void ScheduleWebHandler::post_probes_(AsyncWebServerRequest *request) {
   const std::string op = arg(request, "op");
-  if (op == "scan") {
+  const long from = atol(arg(request, "from").c_str());
+  const long to = atol(arg(request, "to").c_str());
+  if (op == "scan")
     reply(request, this->parent_->queue_probe_scan());
-  } else if (op == "readdress") {
-    reply(request,
-          this->parent_->queue_readdress(atol(arg(request, "from").c_str()), atol(arg(request, "to").c_str())));
-  } else {
-    send_error(request, "op must be scan or readdress");
-  }
+  else if (op == "readdress")
+    reply(request, this->parent_->queue_readdress(from, to));
+  else if (op == "move")
+    reply(request, this->parent_->queue_probe_move(from, to));
+  else
+    send_error(request, "op must be scan, readdress or move");
 }
 
 // POST /api/selftest: s=cron text for "Self-test schedule"

@@ -111,3 +111,5 @@ viv_box:
 # An id for the page's API, so viv_sim can log its /api/state (merged into vivarium.yaml's).
 viv_schedule:
   id: sched
+  first_boot:
+    zones_on_a_new_controller: true  # the scenarios use the three starting zones
