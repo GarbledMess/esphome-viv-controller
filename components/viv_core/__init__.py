@@ -25,7 +25,7 @@ from esphome.core import CORE
 # From 2026.12, ESPHome builds web_server's sorting groups into fixed tables from its own YAML,
 # so a component can no longer add sections while generating code. The controller's own page (at
 # /) doesn't use them; ESPHome's entity list (/?entities) is then simply unsectioned.
-_RUNTIME_SECTIONS = tuple(int(p) for p in ESPHOME_VERSION.split(".")[:2]) < (2026, 12)
+_RUNTIME_SECTIONS = tuple(int(p) for p in __version__.split(".")[:2]) < (2026, 12)
 
 CODEOWNERS = ["@GarbledMess"]
 
