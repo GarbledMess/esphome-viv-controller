@@ -20,7 +20,7 @@ static const char *const TAG = "viv_schedule.names";
 
 namespace {
 
-constexpr uint32_t NAME_MAGIC = 0x4E414D31;  // "NAM1"
+constexpr uint32_t NAME_MAGIC = 0x4E414D31;         // "NAM1"
 constexpr uint32_t PROBE_NAMES_MAGIC = 0x504E4D31;  // "PNM1"
 constexpr size_t MAX_PROBE_NAMES = 32;
 const char *const HEATER_NAME_KEY = "viv_hname_v1_";  // + heater number
@@ -108,9 +108,9 @@ std::string VivSchedule::queue_name(const std::string &kind, long which, const s
 
 /// Main loop: the name set, kept, and passed on (heaters to the controller; all to the jobs).
 void VivSchedule::apply_name_(const std::string &kind, int which, const std::string &name) {
-  const std::pair<std::string, std::string> change =
-      kind == "probe" ? this->rename_probe_(static_cast<uint8_t>(which), name)
-                      : this->rename_output_(kind == "heater", which - 1, name);
+  const std::pair<std::string, std::string> change = kind == "probe"
+                                                         ? this->rename_probe_(static_cast<uint8_t>(which), name)
+                                                         : this->rename_output_(kind == "heater", which - 1, name);
   this->jobs_limits_changed_();
   if (change.first != change.second)
     this->log_event("Renamed: " + change.first + " is now " + change.second);
