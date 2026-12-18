@@ -111,5 +111,9 @@ viv_box:
 # An id for the page's API, so viv_sim can log its /api/state (merged into vivarium.yaml's).
 viv_schedule:
   id: sched
+  # The scenarios' three zones (a real controller starts with none: they're added on the page).
   first_boot:
-    zones_on_a_new_controller: true  # the scenarios use the three starting zones
+    zones:
+      - {name: "Zone 1", address: 1, min: 20, max: 45, heaters: [1], schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"}
+      - {name: "Zone 2", address: 2, min: 20, max: 40, heaters: [2], schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"}
+      - {name: "Zone 3", address: 3, min: 18, max: 36, heaters: [3], schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"}

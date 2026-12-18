@@ -202,8 +202,6 @@ void VivSchedule::read_links_(int h) {
 void VivSchedule::first_boot_zones_() {
   std::vector<std::vector<uint16_t>> links(this->zones_.heaters());
   for (size_t k = 0; k < this->starting_zones_.size(); k++) {
-    if (!this->zones_on_new_ && !this->had_zone_(k))
-      continue;  // a new controller starts with no zones: they're added on the page
     this->add_starting_zone_(k);
     this->starting_links_(k, links);
   }
@@ -214,26 +212,7 @@ void VivSchedule::first_boot_zones_() {
   for (const ZoneDef &z : this->zones_.zones())
     this->save_zone_(z.id);
   this->save_zone_index_();
-  this->log_event(this->zones_.size() > 0 ? "Zones carried over from the previous firmware"
-                                          : "No zones yet: add them on the page");
-}
-
-/// Whether the firmware before this one had starting zone k (0-based): it stored a schedule, a
-/// min or max, or a heater link for it. A new controller has none, and starts with no zones.
-bool VivSchedule::had_zone_(size_t k) {
-  const auto id = static_cast<uint16_t>(k + 1);
-  ZoneScheduleStore sched{};
-  if (this->pref_(id_key(SCHEDULE_KEY, id), sizeof(sched)).load(&sched) && sched.magic == STORE_MAGIC)
-    return true;
-  const std::string label = "Zone " + std::to_string(k + 1);
-  float v = NAN;
-  if (old_number(label + " min temperature", v) || old_number(label + " max temperature", v))
-    return true;
-  bool on = false;
-  for (int h = 0; h < this->zones_.heaters(); h++)
-    if (old_switch("Heater " + std::to_string(h + 1) + " linked to zone " + std::to_string(k + 1), on))
-      return true;
-  return false;
+  this->log_event(this->zones_.size() > 0 ? "Starting zones set up" : "No zones yet: add them on the page");
 }
 
 /// Starting zone k (0-based), id k + 1, with the min and max the old entities stored if they're

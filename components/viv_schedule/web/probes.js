@@ -29,7 +29,7 @@ function summary(p) {
 
 const zoneAddresses = () => (app.state?.zones || []).map((z) => z.address);
 
-/** The lowest address above the factory one that no zone and no probe on the bus uses. */
+/** The lowest address above the one new probes come with that no zone and no probe uses. */
 function nextFree() {
   const used = new Set([...zoneAddresses(), ...(probes?.found || []).map((p) => p.address)]);
   for (let a = FACTORY + 1; a <= ADDRESS_MAX; a++) if (!used.has(a)) return a;
@@ -51,27 +51,12 @@ async function changeAddress(item, from) {
     setMsg(item.msg, `Probe ${to} is already on the bus: pick a free address`, false);
     return;
   }
-  const { ok, data } = await postForm('/api/probes', { op: 'readdress', from, to });
-  setMsg(item.msg, ok ? `Asked probe ${from} to change to ${to}…` : data.error || 'Refused', ok);
+  // A zone's probe takes its zone with it, so the zone never points at an empty address.
+  const op = item.zone ? 'move' : 'readdress';
+  const { ok, data } = await postForm('/api/probes', { op, from, to });
+  const moved = item.zone ? ` (${item.zone} follows it)` : '';
+  setMsg(item.msg, ok ? `Asked probe ${from} to change to ${to}${moved}…` : data.error || 'Refused', ok);
   if (ok) poll();
-}
-
-/** A zone's probe at the factory address: the probe takes `to`, and the zone follows it. */
-async function moveZoneProbe(item, to) {
-  const { ok, data } = await postForm('/api/probes', { op: 'move', from: FACTORY, to });
-  setMsg(item.msg, ok ? `Moving it to ${to}: unplug this probe and plug it back in to finish.` : data.error || 'Refused', ok);
-  if (ok) poll();
-}
-
-/** A new probe at the factory address: it takes `to`, then the new-zone form opens with `to`. */
-async function giveAndAdd(item, to) {
-  const { ok, data } = await postForm('/api/probes', { op: 'readdress', from: FACTORY, to });
-  if (!ok) {
-    setMsg(item.msg, data.error || 'Refused', false);
-    return;
-  }
-  setMsg(item.msg, `Given address ${to}: unplug this probe and plug it back in for it to take it.`, true);
-  addZoneFor(to);
 }
 
 function makeProbe([key]) {
@@ -79,10 +64,7 @@ function makeProbe([key]) {
   item.to = h('input', { type: 'number', min: 1, max: ADDRESS_MAX, step: 1, id: `probe-${key}-to`, inputmode: 'numeric' });
   item.msg = h('p', { class: 'msg', 'aria-live': 'polite' });
   item.add = h('button', { class: 'btn', onclick: () => addZoneFor(Number(key)) }, 'Add as zone');
-  // At the factory address, every new probe would collide with it: it gets an address of its own.
-  item.factory = h('p', { class: 'hint' });
-  item.give = h('button', { class: 'btn pri', onclick: () => giveAndAdd(item, nextFree()) });
-  item.move = h('button', { class: 'btn pri', onclick: () => moveZoneProbe(item, nextFree()) });
+
   item.body.append(
     h('div', { class: 'settings' },
       h('div', { class: 'setting' },
@@ -90,8 +72,7 @@ function makeProbe([key]) {
         h('span', { class: 'hint' }, 'It takes the new address when next powered on: unplug it, plug it back in, then Find probes.'),
         h('div', { class: 'control' }, item.to,
           h('button', { class: 'btn', onclick: () => changeAddress(item, Number(key)) }, 'Change')))),
-    item.factory,
-    h('div', { class: 'actions' }, item.give, item.move, item.add),
+    h('div', { class: 'actions' }, item.add),
     item.msg,
   );
   return item;
@@ -100,18 +81,9 @@ function makeProbe([key]) {
 function updateProbe(item, [key, p]) {
   item.name.textContent = `Probe ${key}`;
   item.sub.textContent = summary(p);
-  const factory = p.address === FACTORY;
-  const free = nextFree();
-  show(item.factory, factory);
-  item.factory.textContent = factory
-    ? 'Address 1 is where every new probe starts, so a new one plugged in would answer together with this one. Give it an address of its own first.'
-    : '';
-  show(item.give, factory && !p.zone);
-  item.give.textContent = `Give it address ${free} and add as zone`;
-  show(item.move, factory && Boolean(p.zone));
-  item.move.textContent = `Move it and ${p.zone || 'its zone'} to address ${free}`;
-  show(item.add, !p.zone && !factory);
-  if (!item.to.value) item.to.value = free || '';
+  show(item.add, !p.zone);
+  item.zone = p.zone;
+  if (!item.to.value) item.to.value = nextFree() || '';
   item.setOpen(open === key);
 }
 
@@ -128,11 +100,10 @@ function readdressText(r) {
 /** The warning for addresses where the replies came back garbled. */
 function garbledText(addresses) {
   if (addresses.length === 0) return '';
-  if (addresses.includes(FACTORY) && zoneAddresses().includes(FACTORY)) {
-    const zone = app.state.zones.find((z) => z.address === FACTORY);
-    return `A new probe is answering at address 1 together with ${zone.name}'s probe, so neither can be read. `
-      + `Unplug the new probe, open Probe 1 here and move ${zone.name}'s probe to an address of its own, `
-      + 'unplug and replug it, then plug the new one back in.';
+  const zoned = app.state?.zones?.find((z) => z.address === FACTORY && addresses.includes(FACTORY));
+  if (zoned) {
+    return `A new probe is answering at address 1 together with ${zoned.name}'s probe, so neither can be read. `
+      + `Unplug ${zoned.name}'s probe, give the new one an address of its own here, then plug ${zoned.name}'s back in.`;
   }
   const where = addresses.length === 1 ? `address ${addresses[0]}` : `addresses ${addresses.join(', ')}`;
   return `More than one probe seems to be answering at ${where}: their replies collide, so none can be read. `

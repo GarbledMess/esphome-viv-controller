@@ -258,7 +258,6 @@ class VivSchedule : public PollingComponent
   void add_starting_job(const std::string &text) { this->starting_jobs_.push_back(text); }
   /// How many "Job N" slots the firmware before this one had (their stored text is imported).
   void set_old_job_slots(int n) { this->old_job_slots_ = n; }
-  void set_zones_on_a_new_controller(bool on) { this->zones_on_new_ = on; }
   /// The fixed hardware: how many heaters and aux relays (set by viv_control at its setup).
   void set_hardware(int heaters, int aux);
 
@@ -457,7 +456,6 @@ class VivSchedule : public PollingComponent
   const ZoneRuntime *fresh_zone_(uint16_t id) const;
   void first_boot_zones_();
   bool add_starting_zone_(size_t k);
-  bool had_zone_(size_t k);
   int starting_links_(size_t k, std::vector<std::vector<uint16_t>> &links);
   ZoneRuntime make_runtime_(uint16_t id, const std::string &schedule);
   void save_zone_(uint16_t id);
@@ -563,7 +561,6 @@ class VivSchedule : public PollingComponent
   viv_core::ZoneList zones_;
   std::vector<ZoneRuntime> zrt_;  // same order as zones_
   std::vector<StartingZone> starting_zones_;
-  bool zones_on_new_{false};  // first_boot: the starting zones even with nothing carried over
   std::function<void(uint16_t)> zone_removing_;
   std::vector<uint16_t> sd_zone_ids_;                 // the zones in the SD log's columns (fixed at boot)
   std::map<std::string, ESPPreferenceObject> prefs_;  // by key, made once each

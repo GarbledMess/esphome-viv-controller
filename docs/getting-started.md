@@ -94,8 +94,9 @@ esphome run viv-controller.yaml           # first time over USB
    - Press **SCRAM reset**: it closes again.
 5. **Bench-test each dimmer channel** with a lamp at 10–15 % in a warm enclosure.
    Then press **Run self-test**: the log should say "Relay self-test: SCRAM relay passed" (and, with a watcher, "watcher back, passed").
-6. **Set up the zones** on the page (**Zones**): a new controller starts with Zone 1–3 on probes
-   1–3; rename them, add or remove zones to match your probes. Then the heaters' **Heats**, each
+6. **Set up the zones** on the page: a new controller has none. **Probes** → **Find probes** lists
+   every probe on the bus; open one and **Add as zone** (or **Zones** → **Add zone**). Then the
+   heaters' **Heats**, each
    zone's min/max and schedule, and the SCRAM margin. Then switch heaters to **Auto**. Build and
    install once more so Home Assistant gets an entity set per zone and job (see
    [interface.md](interface.md#home-assistant)).
@@ -107,19 +108,15 @@ Firmware before zones and jobs moved onto the page had three zones and eight job
 each with its own entities. On its first start the new firmware builds its lists from what that
 firmware stored, once:
 
-- **Zones:** each of Zone 1–3 that the old firmware stored anything for (a schedule, a min or max,
-  or a heater link; a new controller has none, and starts with no zones) becomes a zone (ids 1–3)
-  on the probe addresses in `packages/controller/vivarium.yaml`
-  (`probe1_address`… substitutions, 1–3 by default; if you'd overridden them, keep the overrides),
-  each with its stored min and max ("Zone N min/max temperature"), its schedule (stored by zone
-  number, which is now its id) and the heaters its "Heater M linked to zone N" switches linked.
+- **Zones:** none. The old firmware's three zones came from YAML, not from you: add the zones you
+  want on the page (Probes lists every probe on the bus; Add as zone).
 - **Jobs:** every "Job N" slot that held text becomes a job with id N, on or off as "Job N enabled"
   was; empty slots are dropped. "job3" in another job still means the same job.
 - Heater tuning records, settings and SCRAM's latch are unchanged; no heater retunes because of the
   update.
 
-The event log says "Zones carried over from the previous firmware" and "Jobs carried over from
-the previous firmware: N". The old zone and job entities disappear from Home Assistant; build and
+The event log says "No zones yet: add them on the page" and "Jobs carried over from the previous
+firmware: N". The old zone and job entities disappear from Home Assistant; build and
 install once more (the first build can't read the lists from the old firmware) to get the new
-per-zone and per-job entities. Zones keep their names ("Zone 1" …) until you rename them, so their
-temperature, humidity, target and probe fault entities keep the names they had.
+per-zone and per-job entities. A carried-over job that reads a zone ("z1t") shows an error until
+you add a zone and change the job to use it.

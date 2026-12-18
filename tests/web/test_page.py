@@ -829,26 +829,23 @@ def test_probes_answering_together_are_flagged(page, mock):
     page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)
 
 
-def test_a_zones_probe_at_address_1_is_moved_with_its_zone(page, mock):
+def test_a_zones_probe_takes_its_zone_to_a_new_address(page, mock):
     _, device = mock
     device.collide = {1}  # a new probe plugged in beside Hot end's, both at address 1
     finish_scan(device)
     go(page, "probes")
     page.wait_for_selector("#pgarbled:not([hidden])")
     assert "together with Hot end's probe" in page.inner_text("#pgarbled")
-    device.collide = set()  # the new one unplugged
+    device.collide = set()
     finish_scan(device)
     page.click("#pfind")
     finish_scan(device)
     page.wait_for_selector("#probe-1")
     page.click("#probe-1 .item-toggle")
-    move = page.locator("#probe-1-body button:has-text('Move it and Hot end to address 4')")
-    move.wait_for()
-    assert page.locator("#probe-1-body button:visible").all_inner_texts() == [
-        "Change",
-        "Move it and Hot end to address 4",
-    ]
-    move.click()
+    page.wait_for_selector("#probe-1-body:not([hidden])")
+    assert page.locator("#probe-1-body button:visible").all_inner_texts() == ["Change"]  # in a zone already
+    page.fill("#probe-1-to", "4")
+    page.click("#probe-1-body button:has-text('Change')")
     page.wait_for_selector("#probe-4", timeout=15000)
     assert ("/api/probes", {"op": "move", "from": "1", "to": "4"}) in device.posts
     assert page.locator("#probe-4 .item-sub").inner_text().endswith("used by Hot end")
