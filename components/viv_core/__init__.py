@@ -18,7 +18,8 @@ they share: entity(), ref(), ref_id() and web_section(), which lays out the devi
 """
 
 import esphome.codegen as cg
-from esphome.const import CONF_ID, CONF_VERSION, __version__ as ESPHOME_VERSION
+from esphome.const import CONF_ID, CONF_VERSION
+from esphome.const import __version__ as ESPHOME_VERSION
 from esphome.core import CORE
 
 # From 2026.12, ESPHome builds web_server's sorting groups into fixed tables from its own YAML,
