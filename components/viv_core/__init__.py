@@ -18,8 +18,13 @@ they share: entity(), ref(), ref_id() and web_section(), which lays out the devi
 """
 
 import esphome.codegen as cg
-from esphome.const import CONF_ID, CONF_VERSION
+from esphome.const import CONF_ID, CONF_VERSION, __version__ as ESPHOME_VERSION
 from esphome.core import CORE
+
+# From 2026.12, ESPHome builds web_server's sorting groups into fixed tables from its own YAML,
+# so a component can no longer add sections while generating code. The controller's own page (at
+# /) doesn't use them; ESPHome's entity list (/?entities) is then simply unsectioned.
+_RUNTIME_SECTIONS = tuple(int(p) for p in ESPHOME_VERSION.split(".")[:2]) < (2026, 12)
 
 CODEOWNERS = ["@GarbledMess"]
 
@@ -41,10 +46,10 @@ async def web_section(entity, section, number=None):
     """Shows `entity` in `section` of the device's web page, after what's already there.
 
     Does nothing without web_server version 3 (the only one with sections), e.g. on the host
-    platform used by the end-to-end tests.
+    platform used by the end-to-end tests, or from ESPHome 2026.12 (see _RUNTIME_SECTIONS).
     """
     ws = CORE.config.get("web_server")
-    if ws is None or ws.get(CONF_VERSION) != 3:
+    if not _RUNTIME_SECTIONS or ws is None or ws.get(CONF_VERSION) != 3:
         return
     server = await cg.get_variable(ws[CONF_ID])
     name = section if number is None else f"{section} {number}"
