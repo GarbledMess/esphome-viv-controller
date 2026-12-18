@@ -269,3 +269,17 @@ TEST_CASE("probe poll: a scan flags garbled addresses afresh") {
   p.start_scan();
   CHECK(p.garbled().empty());
 }
+
+TEST_CASE("probe poll: the zones' probes are listed without a scan, with their latest reading") {
+  ProbePoller p;
+  p.set_addresses({1});
+  ProbeAnswer a;
+  REQUIRE_FALSE(p.next_request(0).empty());
+  REQUIRE(feed_all(p, answer(1, 251, 560), 20, a));
+  REQUIRE(p.found().size() == 1);
+  CHECK(p.found()[0].address == 1);
+  REQUIRE_FALSE(p.next_request(5000).empty());
+  REQUIRE(feed_all(p, answer(1, 262, 540), 5020, a));
+  REQUIRE(p.found().size() == 1);
+  CHECK(p.found()[0].temperature == doctest::Approx(26.2f));
+}

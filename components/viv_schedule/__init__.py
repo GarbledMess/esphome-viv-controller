@@ -37,6 +37,7 @@ CONF_SD_CARD = "sd_card"
 CONF_JOBS = "jobs"
 CONF_FIRST_BOOT = "first_boot"
 CONF_OLD_JOB_SLOTS = "old_job_slots"
+CONF_ON_A_NEW_CONTROLLER = "zones_on_a_new_controller"
 CONF_HA_ACTION_STATUS = "ha_action_status"
 CONF_TEST_SCHEDULE = "test_schedule"
 CONF_WATCHER = "watcher"
@@ -103,6 +104,9 @@ FIRST_BOOT_SCHEMA = cv.Schema(
         # The "Job N" slots the firmware before had (packages/controller/job.yaml): their stored
         # text and on/off are imported once. 0 for a device that never had them.
         cv.Optional(CONF_OLD_JOB_SLOTS, default=0): cv.int_range(min=0, max=MAX_JOBS),
+        # The zones above are only carried over from the firmware before (where it stored something
+        # for them): a new controller starts with none. True: a new one gets them too (tests).
+        cv.Optional(CONF_ON_A_NEW_CONTROLLER, default=False): cv.boolean,
     }
 )
 
@@ -216,6 +220,7 @@ def _add_first_boot(var, config):
     for job in first[CONF_JOBS]:
         cg.add(var.add_starting_job(job))
     cg.add(var.set_old_job_slots(first[CONF_OLD_JOB_SLOTS]))
+    cg.add(var.set_zones_on_a_new_controller(first[CONF_ON_A_NEW_CONTROLLER]))
     # Ask Home Assistant to confirm each job's action, so a mistyped action or entity is reported.
     if config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
         cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")

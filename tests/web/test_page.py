@@ -829,6 +829,34 @@ def test_probes_answering_together_are_flagged(page, mock):
     page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)
 
 
+def test_a_zones_probe_at_address_1_is_moved_with_its_zone(page, mock):
+    _, device = mock
+    device.collide = {1}  # a new probe plugged in beside Hot end's, both at address 1
+    finish_scan(device)
+    go(page, "probes")
+    page.wait_for_selector("#pgarbled:not([hidden])")
+    assert "together with Hot end's probe" in page.inner_text("#pgarbled")
+    device.collide = set()  # the new one unplugged
+    finish_scan(device)
+    page.click("#pfind")
+    finish_scan(device)
+    page.wait_for_selector("#probe-1")
+    page.click("#probe-1 .item-toggle")
+    move = page.locator("#probe-1-body button:has-text('Move it and Hot end to address 4')")
+    move.wait_for()
+    assert page.locator("#probe-1-body button:visible").all_inner_texts() == [
+        "Change",
+        "Move it and Hot end to address 4",
+    ]
+    move.click()
+    page.wait_for_selector("#probe-4", timeout=15000)
+    assert ("/api/probes", {"op": "move", "from": "1", "to": "4"}) in device.posts
+    assert page.locator("#probe-4 .item-sub").inner_text().endswith("used by Hot end")
+    device.bus[1] = device.bus.pop(4)
+    device.state["zones"][0]["address"] = 1
+    finish_scan(device)
+
+
 def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
     _, device = mock
     finish_scan(device)
@@ -845,7 +873,7 @@ def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
     assert ("/api/probes", {"op": "readdress", "from": "7", "to": "9"}) in device.posts
     page.wait_for_function("document.querySelector('#pre').textContent.includes('now answers at 9')")
     page.click("#probe-9 .item-toggle")
-    page.click("#probe-9-body button:has-text('Add as zone')")
+    page.click("#probe-9-body button:text-is('Add as zone')")
     page.wait_for_selector("#znew:not([hidden])")
     assert page.input_value("#znaddr") == "9"
     device.bus[7] = device.bus.pop(9)

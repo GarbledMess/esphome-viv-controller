@@ -205,8 +205,7 @@ bool ProbePoller::feed(uint8_t b, uint32_t now, ProbeAnswer &out) {
   const auto temp = static_cast<int16_t>((r.data[0] << 8) | r.data[1]);
   const auto rh = static_cast<uint16_t>((r.data[2] << 8) | r.data[3]);
   out = {r.addr, true, static_cast<float>(temp) / SCALE, static_cast<float>(rh) / SCALE};
-  if (this->scanning_ || this->waiting_for_ != Ask::POLL)
-    this->remember_(out);
+  this->remember_(out);  // the zones' probes are always listed, with their latest reading
   if (this->waiting_for_ == Ask::VERIFY)
     this->re_state_ = Readdress::DONE;
   this->set_garbled_(r.addr, false);

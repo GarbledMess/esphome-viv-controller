@@ -107,7 +107,9 @@ Firmware before zones and jobs moved onto the page had three zones and eight job
 each with its own entities. On its first start the new firmware builds its lists from what that
 firmware stored, once:
 
-- **Zones:** Zone 1–3 (ids 1–3) on the probe addresses in `packages/controller/vivarium.yaml`
+- **Zones:** each of Zone 1–3 that the old firmware stored anything for (a schedule, a min or max,
+  or a heater link; a new controller has none, and starts with no zones) becomes a zone (ids 1–3)
+  on the probe addresses in `packages/controller/vivarium.yaml`
   (`probe1_address`… substitutions, 1–3 by default; if you'd overridden them, keep the overrides),
   each with its stored min and max ("Zone N min/max temperature"), its schedule (stored by zone
   number, which is now its id) and the heaters its "Heater M linked to zone N" switches linked.
@@ -116,7 +118,7 @@ firmware stored, once:
 - Heater tuning records, settings and SCRAM's latch are unchanged; no heater retunes because of the
   update.
 
-The event log says "Zones set up from the previous firmware's settings" and "Jobs carried over from
+The event log says "Zones carried over from the previous firmware" and "Jobs carried over from
 the previous firmware: N". The old zone and job entities disappear from Home Assistant; build and
 install once more (the first build can't read the lists from the old firmware) to get the new
 per-zone and per-job entities. Zones keep their names ("Zone 1" …) until you rename them, so their

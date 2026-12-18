@@ -23,7 +23,8 @@ packages:
 
 viv_schedule:
   # Only for the device's first boot with this firmware, when it has no zone or job list yet.
-  # A device that ran the firmware with fixed zones and jobs keeps its own: each zone's min, max,
+  # A new controller starts with no zones (add them on the page); these are only carried over for
+  # a device that ran the firmware with fixed zones, which keeps its own: each zone's min, max,
   # schedule and heater links, and each "Job N"'s text and on/off, are read from what that
   # firmware stored (docs/getting-started.md, "Updating from fixed zones and jobs").
   first_boot:

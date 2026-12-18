@@ -96,7 +96,8 @@ class ProbePoller {
   bool scanning() const { return this->scanning_; }
   /// The last address asked by the scan (0 before it starts).
   uint8_t scan_position() const { return this->scan_at_; }
-  /// What has answered since the scan started (or that answered the last scan), by address.
+  /// What has answered since the last scan started, by address: the zones' probes always, with
+  /// their latest reading.
   const std::vector<ProbeAnswer> &found() const { return this->found_; }
   /// Asks the probe at `from` to change to `to`. False (nothing done) if either is out of
   /// 1-PROBE_ADDRESS_MAX, they're the same, a change is still going on, or `from` is garbled
