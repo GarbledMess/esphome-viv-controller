@@ -11,6 +11,7 @@ import { startLive, onEntities } from './live.js';
 import { initLogs, loadFiles, renderLog } from './logs.js';
 import { renderAux, renderHeaters } from './outputs.js';
 import { renderOverview } from './overview.js';
+import { initProbes, showProbes } from './probes.js';
 import { initSelfTest, renderSelfTest } from './selftest.js';
 import { renderSettings } from './settings.js';
 import { app } from './state.js';
@@ -27,7 +28,7 @@ const STATE_EVERY = 10000;
 const HISTORY_EVERY = 60000;
 const FILES_EVERY = 120000;
 const LONG_TERM_EVERY = 300000;
-const VIEWS = ['overview', 'zones', 'heaters', 'aux', 'jobs', 'tests', 'settings', 'logs'];
+const VIEWS = ['overview', 'zones', 'probes', 'heaters', 'aux', 'jobs', 'tests', 'settings', 'logs'];
 const LOG_TABS = ['events', 'device', 'sd', 'relays'];
 
 let parts = [];  // the address: [view, …]
@@ -158,6 +159,7 @@ function showRoute() {
   parts = [name, ...found.slice(1)];
   selectTab($('#viewtabs'), name);
   showTests(name === 'tests');
+  showProbes(name === 'probes' ? parts.slice(1) : null);
   ROUTES[name]?.(parts.slice(1));
   renderLists();
   if (name === 'zones') redraw();
@@ -178,6 +180,7 @@ initJobs(renderLists);
 initSelfTest();
 initTests();
 initTestList();
+initProbes();
 initLogs();
 initDeviceLog();
 for (const list of document.querySelectorAll('[role=tablist]')) wireTablist(list);

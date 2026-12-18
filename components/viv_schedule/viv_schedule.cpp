@@ -68,6 +68,7 @@ void VivSchedule::loop() {
   if (now - this->jobs_tick_ms_ >= 1000) {
     this->jobs_tick_ms_ = now;
     this->jobs_tick_();
+    this->probes_tick_();
   }
   this->watcher_tick_(now);
   if (this->watcher_ != nullptr)
@@ -582,7 +583,7 @@ namespace {
 
 bool is_api_get(const std::string &u) {
   return u == "/api/state" || u == "/api/history" || u == "/api/logs" || u == "/logs" || u == "/api/logdata" ||
-         u == "/api/logsummary" || u == "/api/jobs" || u == "/api/lists";
+         u == "/api/logsummary" || u == "/api/jobs" || u == "/api/lists" || u == "/api/probes";
 }
 
 void send_json(AsyncWebServerRequest *request, int code, const JsonDocument &doc) {
@@ -643,7 +644,7 @@ bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
     return is_api_get(u);
   if (request->method() == HTTP_POST)
     return u == "/api/schedule" || u == "/api/jobs" || u == "/api/zones" || u == "/api/links" || u == "/api/selftest" ||
-           u == "/api/watcher";
+           u == "/api/watcher" || u == "/api/probes";
   return false;
 }
 
@@ -662,6 +663,8 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
       this->post_self_test_(request);
     else if (u == "/api/watcher")
       this->post_watcher_(request);
+    else if (u == "/api/probes")
+      this->post_probes_(request);
     else
       this->post_schedule_(request);
     return;
@@ -683,6 +686,8 @@ void ScheduleWebHandler::get_api_(AsyncWebServerRequest *request, const std::str
     json(this->parent_->jobs_json());
   } else if (u == "/api/lists") {
     json(this->parent_->lists_json());
+  } else if (u == "/api/probes") {
+    json(this->parent_->probes_json());
 #ifdef VIV_SD
   } else if (u == "/logs") {
     const std::string name = request->hasArg("f") ? request->arg("f") : "";
@@ -789,6 +794,20 @@ void ScheduleWebHandler::post_watcher_(AsyncWebServerRequest *request) {
   const std::string cut = arg(request, "cut");
   const float value = cut.empty() ? NAN : strtof(cut.c_str(), nullptr);
   reply(request, this->parent_->queue_watch_cut(id_arg(request, "zone"), value));
+}
+
+// POST /api/probes: op=scan (find every probe on the bus)
+//                  op=readdress & from=N & to=M (the probe at N takes address M)
+void ScheduleWebHandler::post_probes_(AsyncWebServerRequest *request) {
+  const std::string op = arg(request, "op");
+  if (op == "scan") {
+    reply(request, this->parent_->queue_probe_scan());
+  } else if (op == "readdress") {
+    reply(request,
+          this->parent_->queue_readdress(atol(arg(request, "from").c_str()), atol(arg(request, "to").c_str())));
+  } else {
+    send_error(request, "op must be scan or readdress");
+  }
 }
 
 // POST /api/selftest: s=cron text for "Self-test schedule"

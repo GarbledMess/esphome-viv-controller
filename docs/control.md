@@ -65,11 +65,38 @@ Format: `HH:MM=temperature/style/ramp-minutes`, with points separated by `;`.
 
 If the clock isn't set, each zone uses the **coolest temperature in its schedule**.
 
+## Finding probes and giving them addresses
+
+**Probes** on the page lists every probe on the bus, with its reading and the zone that uses it.
+**Find probes** asks every address from 1 to 247 once, in between the zones' own readings (which
+carry on as normal), and takes about 3 minutes. Probes already in a zone are always listed.
+
+XY-MD02s come set to address 1, so several new ones on the bus at once all answer together and
+garble each other. Add them one at a time:
+
+1. Plug in one new probe and press **Find probes**: it shows up at address 1.
+2. Open it, **Change its address to** a free number, and press **Change**.
+3. Unplug the probe and plug it back in: an XY-MD02 takes its new address at its next power-on.
+   (The page tries the new address for a few seconds and says if it's already answering.)
+4. **Find probes** again: it's now at its new address. **Add as zone** opens a new zone with that
+   address filled in.
+5. Repeat for the next probe.
+
+If more than one probe answers at the same address, their replies collide and none can be read.
+**Find probes** (and the zones' own readings) notice a reply that comes back garbled and the page
+says which address it was. Changing the address there is refused, since every probe sharing it
+would take the new address: leave only one of them connected, give it a new address, then connect
+the next. A garbled reply with only one probe there means a wiring fault. Two probes that happen to
+send exactly the same reading at the same moment can't be told from one; a later reading (or
+another Find probes) usually shows them.
+
+`packages/probe-readdress.yaml` (a one-off firmware just for re-addressing) is no longer needed,
+but still works.
+
 ## Adding, changing and removing zones
 
 Zones are a list kept on the controller, not in YAML: **Zones → Add zone** on the page asks for a
-name and the probe's address (give the probe its own address first, with
-`packages/probe-readdress.yaml`). A new zone starts with the first zone's schedule and no heater;
+name and the probe's address. A new zone starts with the first zone's schedule and no heater;
 tick the heaters that heat it under **Heaters**. Open a zone's **Settings** to rename it, give it
 another probe address, or change its min and max.
 

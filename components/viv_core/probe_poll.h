@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "modbus_sniff.h"
+#include "zone_list.h"  // PROBE_ADDRESS_MAX
 
 namespace esphome::viv_core {
 
@@ -33,6 +34,27 @@ static constexpr uint32_t POLL_GAP_MS = 200;
 /// unplugged or spare probe doesn't fill the bus and the log. One a heater uses is asked every
 /// POLL_PERIOD_MS, so a glitch heals long before it counts as lost (Timing::probe_fresh).
 static constexpr uint32_t POLL_UNUSED_RETRY_MS = 60 * 1000;
+
+/// Settling time after asking a probe to change its address, before the bus is used again.
+static constexpr uint32_t READDRESS_SETTLE_MS = 300;
+/// After a change, the new address is tried this many times, this far apart, before the page is
+/// told to power-cycle the probe: XY-MD02s take a new address at their next power-on.
+static constexpr int READDRESS_TRIES = 3;
+static constexpr uint32_t READDRESS_RETRY_MS = 1000;
+/// Bytes heard while waiting for an answer that never came out whole, from which the address
+/// counts as garbled: usually two or more probes answering at once at the same address (or a
+/// wiring fault). A real answer is 9 bytes; a lone glitch is a byte or two. An echo of the
+/// request itself (an RS485 board that hears its own sending) isn't counted.
+static constexpr uint16_t GARBLED_MIN_BYTES = 4;
+
+/// Where a change of address has got to.
+enum class Readdress : uint8_t {
+  IDLE,      ///< none asked for
+  PENDING,   ///< to be sent
+  CHECKING,  ///< sent; trying the new address
+  DONE,      ///< the probe answers at its new address
+  NOT_YET,   ///< sent, but no answer at the new address: power-cycle it
+};
 
 struct ProbeAnswer {
   uint8_t address{0};
@@ -63,6 +85,29 @@ class ProbePoller {
   bool timed_out(uint32_t now, ProbeAnswer &out);
   /// The read request for one probe: 0x04, registers 0x0001-0x0002, with its CRC.
   static Frame request_for(uint8_t address);
+  /// Asks the probe at `from` to take address `to` (0x06, holding register 0x0101; XY-MD02
+  /// datasheet: "01 06 01 01 00 08 D8 30" changes address 1 to 8).
+  static Frame readdress_for(uint8_t from, uint8_t to);
+
+  // --- Finding probes (the page's Probes tab) ---
+  /// Asks every address from 1 to PROBE_ADDRESS_MAX once, between the zones' own polls, and keeps
+  /// what answers (zones' probes included). About 3 minutes with nothing else on the bus.
+  void start_scan();
+  bool scanning() const { return this->scanning_; }
+  /// The last address asked by the scan (0 before it starts).
+  uint8_t scan_position() const { return this->scan_at_; }
+  /// What has answered since the scan started (or that answered the last scan), by address.
+  const std::vector<ProbeAnswer> &found() const { return this->found_; }
+  /// Asks the probe at `from` to change to `to`. False (nothing done) if either is out of
+  /// 1-PROBE_ADDRESS_MAX, they're the same, a change is still going on, or `from` is garbled
+  /// (every probe sharing it would take the new address).
+  bool readdress(uint8_t from, uint8_t to);
+  /// Addresses that answered garbled when last asked, since the last scan started. Cleared for an
+  /// address when it next answers cleanly.
+  const std::vector<uint8_t> &garbled() const { return this->garbled_; }
+  Readdress readdress_state() const { return this->re_state_; }
+  uint8_t readdress_from() const { return this->re_from_; }
+  uint8_t readdress_to() const { return this->re_to_; }
 
  protected:
   struct Due {
@@ -70,8 +115,20 @@ class ProbePoller {
     uint32_t next;  ///< when it's next asked
     bool asked;     ///< asked at least once
   };
+  /// What a request is for: an answer to POLL goes to the controller; SCAN and VERIFY only to
+  /// the probe list.
+  enum class Ask : uint8_t { POLL, SCAN, VERIFY };
   int most_overdue_(uint32_t now) const;
   void finish_(uint32_t now);
+  Frame ask_(uint8_t address, Ask why, uint32_t now);
+  Frame readdress_due_(uint32_t now);
+  Frame verify_due_(uint32_t now);
+  Frame scan_due_(uint32_t now);
+  bool polled_(uint8_t address) const;
+  void remember_(const ProbeAnswer &a);
+  bool is_garbled_(uint8_t address) const;
+  void set_garbled_(uint8_t address, bool garbled);
+  void count_heard_(uint8_t b);
 
   bool is_used_(uint8_t address) const;
   std::vector<Due> due_;
@@ -79,6 +136,19 @@ class ProbePoller {
   bool used_known_{false};
   watch::ModbusSniffer parser_;
   uint8_t waiting_{0};  ///< address asked, 0 = none
+  Ask waiting_for_{Ask::POLL};
+  bool scanning_{false};
+  uint8_t scan_at_{0};
+  std::vector<ProbeAnswer> found_;
+  std::vector<uint8_t> garbled_;
+  uint16_t heard_{0};  ///< bytes heard since the last request, its echo aside
+  Frame sent_;         ///< the last request, to tell its echo apart
+  size_t echo_at_{0};  ///< how much of sent_ has come back as an echo
+  Readdress re_state_{Readdress::IDLE};
+  uint8_t re_from_{0};
+  uint8_t re_to_{0};
+  int re_tries_{0};
+  uint32_t re_next_{0};
   uint32_t asked_ms_{0};
   uint32_t quiet_until_{0};
 };

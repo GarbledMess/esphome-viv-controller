@@ -51,9 +51,9 @@ async function send(op, f, message) {
   return ok;
 }
 
-function openNew() {
+function openNew(address) {
   $('#znname').value = '';
-  $('#znaddr').value = freeAddress();
+  $('#znaddr').value = Number.isInteger(address) ? address : freeAddress();
   $('#znmsg').textContent = '';
   show($('#znew'), true);
   $('#zadd').disabled = true;
@@ -118,9 +118,15 @@ async function removeZone() {
   if (await send('remove', { id: z.id }, $('#zsmsg'))) go('zones');
 }
 
+/** The Zones tab with the new-zone form open for the probe at `address` (from the Probes tab). */
+export function addZoneFor(address) {
+  go('zones');
+  setTimeout(() => openNew(address), 0);  // once the Zones tab is showing
+}
+
 export function initZoneEditor(callbacks) {
   hooks = callbacks;
-  $('#zadd').onclick = openNew;
+  $('#zadd').onclick = () => openNew();
   $('#zncancel').onclick = closeNew;
   $('#znsave').onclick = addZone;
   $('#zssave').onclick = saveZone;

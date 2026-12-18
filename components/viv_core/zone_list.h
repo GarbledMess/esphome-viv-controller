@@ -55,6 +55,8 @@ class ZoneList {
   /// Position of zone `id` in zones(), or -1.
   int index_of(uint16_t id) const;
   const ZoneDef *find(uint16_t id) const;
+  /// The zone whose probe is at `address`, or nullptr.
+  const ZoneDef *by_address(uint8_t address) const;
 
   /// Why `z` can't be added ("" if it can). Its id is ignored.
   std::string check_add(const ZoneDef &z) const;

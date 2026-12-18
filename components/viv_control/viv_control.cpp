@@ -112,6 +112,10 @@ void VivControl::setup() {
   if (this->ts_scram_reason_ != nullptr)
     this->ts_scram_reason_->publish_state(stored.scram_latched ? this->ctl_->scram_reason() : "Normal");
 
+#ifdef VIV_PROBE_BUS
+  if (this->probe_bus_ != nullptr && this->sched_ != nullptr)
+    this->sched_->set_probe_poller(this->probe_bus_->poller());  // the page's Probes tab
+#endif
   // The battery-backed clock was read at boot: did it keep time while powered off?
   if (this->clock_ != nullptr)
     this->ctl_->set_clock_ok_at_boot(this->clock_->now().is_valid());

@@ -12,6 +12,8 @@ constexpr uint16_t FIRST_REGISTER = 0x0001;  // temperature, then humidity
 constexpr uint16_t REGISTERS = 2;
 constexpr uint8_t ANSWER_BYTES = 2 * REGISTERS;
 constexpr float SCALE = 10.0f;
+constexpr uint8_t WRITE_REGISTER = 0x06;
+constexpr uint16_t ADDRESS_REGISTER = 0x0101;
 }  // namespace
 
 ProbePoller::Frame ProbePoller::request_for(uint8_t address) {
@@ -21,6 +23,19 @@ ProbePoller::Frame ProbePoller::request_for(uint8_t address) {
           static_cast<uint8_t>(FIRST_REGISTER & 0xFF),
           static_cast<uint8_t>(REGISTERS >> 8),
           static_cast<uint8_t>(REGISTERS & 0xFF)};
+  const uint16_t crc = watch::modbus_crc(f.data(), f.size());
+  f.push_back(static_cast<uint8_t>(crc & 0xFF));
+  f.push_back(static_cast<uint8_t>(crc >> 8));
+  return f;
+}
+
+ProbePoller::Frame ProbePoller::readdress_for(uint8_t from, uint8_t to) {
+  Frame f{from,
+          WRITE_REGISTER,
+          static_cast<uint8_t>(ADDRESS_REGISTER >> 8),
+          static_cast<uint8_t>(ADDRESS_REGISTER & 0xFF),
+          0x00,
+          to};
   const uint16_t crc = watch::modbus_crc(f.data(), f.size());
   f.push_back(static_cast<uint8_t>(crc & 0xFF));
   f.push_back(static_cast<uint8_t>(crc >> 8));
@@ -55,18 +70,126 @@ int ProbePoller::most_overdue_(uint32_t now) const {
   return best;
 }
 
+/// The bus is free: an address change first, then the zones' own probes, then checking a changed
+/// address, then the next address of a scan.
 ProbePoller::Frame ProbePoller::next_request(uint32_t now) {
   if (this->waiting_ != 0 || !reached(now, this->quiet_until_))
     return {};
+  Frame f = this->readdress_due_(now);
+  if (!f.empty())
+    return f;
   const int i = this->most_overdue_(now);
-  if (i < 0)
-    return {};
-  Due &d = this->due_[static_cast<size_t>(i)];
-  d.asked = true;
-  d.next = now + POLL_PERIOD_MS;
-  this->waiting_ = d.address;
+  if (i >= 0) {
+    Due &d = this->due_[static_cast<size_t>(i)];
+    d.asked = true;
+    d.next = now + POLL_PERIOD_MS;
+    return this->ask_(d.address, Ask::POLL, now);
+  }
+  f = this->verify_due_(now);
+  return f.empty() ? this->scan_due_(now) : f;
+}
+
+ProbePoller::Frame ProbePoller::ask_(uint8_t address, Ask why, uint32_t now) {
+  this->waiting_ = address;
+  this->waiting_for_ = why;
   this->asked_ms_ = now;
-  return request_for(d.address);
+  this->heard_ = 0;
+  this->sent_ = request_for(address);
+  this->echo_at_ = 0;
+  return this->sent_;
+}
+
+/// The change itself: no answer is waited for (the probe echoes it, or doesn't); the bus is left
+/// quiet for a moment, then the new address is tried.
+ProbePoller::Frame ProbePoller::readdress_due_(uint32_t now) {
+  if (this->re_state_ != Readdress::PENDING)
+    return {};
+  this->re_state_ = Readdress::CHECKING;
+  this->re_tries_ = 0;
+  this->re_next_ = now + READDRESS_SETTLE_MS;
+  this->quiet_until_ = now + READDRESS_SETTLE_MS;
+  return readdress_for(this->re_from_, this->re_to_);
+}
+
+ProbePoller::Frame ProbePoller::verify_due_(uint32_t now) {
+  if (this->re_state_ != Readdress::CHECKING || !reached(now, this->re_next_))
+    return {};
+  this->re_tries_++;
+  return this->ask_(this->re_to_, Ask::VERIFY, now);
+}
+
+ProbePoller::Frame ProbePoller::scan_due_(uint32_t now) {
+  while (this->scanning_) {
+    if (this->scan_at_ >= PROBE_ADDRESS_MAX) {
+      this->scanning_ = false;
+      break;
+    }
+    this->scan_at_++;
+    if (!this->polled_(this->scan_at_))  // the zones' probes are read anyway
+      return this->ask_(this->scan_at_, Ask::SCAN, now);
+  }
+  return {};
+}
+
+bool ProbePoller::polled_(uint8_t address) const {
+  return std::any_of(this->due_.begin(), this->due_.end(), [address](const Due &d) { return d.address == address; });
+}
+
+void ProbePoller::start_scan() {
+  this->scanning_ = true;
+  this->scan_at_ = 0;
+  this->found_.clear();
+  this->garbled_.clear();
+}
+
+bool ProbePoller::readdress(uint8_t from, uint8_t to) {
+  const auto valid = [](uint8_t a) { return a >= 1 && a <= PROBE_ADDRESS_MAX; };
+  const bool busy = this->re_state_ == Readdress::PENDING || this->re_state_ == Readdress::CHECKING;
+  if (!valid(from) || !valid(to) || from == to || busy || this->is_garbled_(from))
+    return false;
+  this->re_from_ = from;
+  this->re_to_ = to;
+  this->re_state_ = Readdress::PENDING;
+  return true;
+}
+
+/// Kept for the probe list, by address (the latest answer wins).
+void ProbePoller::remember_(const ProbeAnswer &a) {
+  const auto it = std::find_if(this->found_.begin(), this->found_.end(),
+                               [&a](const ProbeAnswer &f) { return f.address == a.address; });
+  if (it != this->found_.end()) {
+    *it = a;
+    return;
+  }
+  const auto by_address = [](const ProbeAnswer &x, const ProbeAnswer &y) { return x.address < y.address; };
+  this->found_.insert(std::upper_bound(this->found_.begin(), this->found_.end(), a, by_address), a);
+}
+
+bool ProbePoller::is_garbled_(uint8_t address) const {
+  return std::find(this->garbled_.begin(), this->garbled_.end(), address) != this->garbled_.end();
+}
+
+void ProbePoller::set_garbled_(uint8_t address, bool garbled) {
+  const auto it = std::lower_bound(this->garbled_.begin(), this->garbled_.end(), address);
+  const bool listed = it != this->garbled_.end() && *it == address;
+  if (garbled && !listed)
+    this->garbled_.insert(it, address);
+  else if (!garbled && listed)
+    this->garbled_.erase(it);
+}
+
+/// A byte heard while waiting: the request's own echo first (if the board echoes), anything else
+/// counts towards a garbled answer.
+void ProbePoller::count_heard_(uint8_t b) {
+  if (this->waiting_ == 0)
+    return;
+  if (this->echo_at_ < this->sent_.size() && b == this->sent_[this->echo_at_]) {
+    this->echo_at_++;
+    return;
+  }
+  this->echo_at_ = this->sent_.size();  // not an echo: none follows
+  if (this->heard_ < UINT16_MAX)
+    this->heard_++;
 }
 
 void ProbePoller::finish_(uint32_t now) {
@@ -75,12 +198,18 @@ void ProbePoller::finish_(uint32_t now) {
 }
 
 bool ProbePoller::feed(uint8_t b, uint32_t now, ProbeAnswer &out) {
+  this->count_heard_(b);
   watch::ModbusSniffer::Reply r{};
   if (!this->parser_.feed(b, r) || this->waiting_ == 0 || r.addr != this->waiting_ || r.count != ANSWER_BYTES)
     return false;
   const auto temp = static_cast<int16_t>((r.data[0] << 8) | r.data[1]);
   const auto rh = static_cast<uint16_t>((r.data[2] << 8) | r.data[3]);
   out = {r.addr, true, static_cast<float>(temp) / SCALE, static_cast<float>(rh) / SCALE};
+  if (this->scanning_ || this->waiting_for_ != Ask::POLL)
+    this->remember_(out);
+  if (this->waiting_for_ == Ask::VERIFY)
+    this->re_state_ = Readdress::DONE;
+  this->set_garbled_(r.addr, false);
   this->finish_(now);
   return true;
 }
@@ -94,13 +223,20 @@ bool ProbePoller::timed_out(uint32_t now, ProbeAnswer &out) {
   if (this->waiting_ == 0 || !elapsed(now, this->asked_ms_, POLL_TIMEOUT_MS))
     return false;
   out = {this->waiting_, false, 0.0f, 0.0f};
-  if (!this->is_used_(this->waiting_)) {
+  const Ask why = this->waiting_for_;
+  if (this->heard_ >= GARBLED_MIN_BYTES)
+    this->set_garbled_(this->waiting_, true);
+  if (why == Ask::VERIFY) {
+    this->re_next_ = now + READDRESS_RETRY_MS;
+    if (this->re_tries_ >= READDRESS_TRIES)
+      this->re_state_ = Readdress::NOT_YET;
+  } else if (why == Ask::POLL && !this->is_used_(this->waiting_)) {
     for (Due &d : this->due_)
       if (d.address == this->waiting_)
         d.next = this->asked_ms_ + POLL_UNUSED_RETRY_MS;
   }
   this->finish_(now);
-  return true;
+  return why == Ask::POLL;  // a scan's or a check's silence is no zone's business
 }
 
 }  // namespace esphome::viv_core

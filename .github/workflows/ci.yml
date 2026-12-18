@@ -105,11 +105,15 @@ jobs:
           path: build/coverage-python.xml
 
   firmware:
-    name: Firmware (${{ matrix.config }})
+    name: Firmware (${{ matrix.config }}, ESPHome ${{ matrix.esphome }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        # The oldest ESPHome the packages accept (their min_version; tests/python checks the two
+        # agree) and whatever is newest today, so a new release that breaks the build shows here
+        # before it reaches a device.
+        esphome: ["2026.11.0", latest]
         # The standalone configs, and the controller and watcher with every optional package.
         config:
           - packages/standalone/viv-controller.yaml
@@ -129,10 +133,12 @@ jobs:
             ~/.platformio
             ~/.esphome
             ~/.cache/esphome
-          key: esphome-${{ matrix.config }}-${{ hashFiles('requirements-dev.txt') }}
-          restore-keys: esphome-${{ matrix.config }}-
-      - name: Install ESPHome
-        run: pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)"
+          key: esphome-${{ matrix.esphome }}-${{ matrix.config }}-${{ hashFiles('requirements-dev.txt') }}
+          restore-keys: esphome-${{ matrix.esphome }}-${{ matrix.config }}-
+      - name: Install ESPHome ${{ matrix.esphome }}
+        run: |
+          if [ "${{ matrix.esphome }}" = latest ]; then pip install --upgrade esphome; else pip install "esphome==${{ matrix.esphome }}"; fi
+          esphome version
       - name: Dummy secrets
         run: |
           cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml
@@ -143,8 +149,12 @@ jobs:
         run: esphome compile ${{ matrix.config }}
 
   integration:
-    name: End-to-end (host platform)
+    name: End-to-end (host platform, ESPHome ${{ matrix.esphome }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        esphome: ["2026.11.0", latest]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -156,10 +166,11 @@ jobs:
           path: |
             ~/.platformio
             ~/.esphome
-          key: esphome-host-${{ hashFiles('requirements-dev.txt') }}
-      - name: Install
+          key: esphome-host-${{ matrix.esphome }}-${{ hashFiles('requirements-dev.txt') }}
+      - name: Install ESPHome ${{ matrix.esphome }}
         run: |
-          pip install "$(grep -o '^esphome==[^ ]*' requirements-dev.txt)" pytest
+          if [ "${{ matrix.esphome }}" = latest ]; then pip install --upgrade esphome pytest; else pip install "esphome==${{ matrix.esphome }}" pytest; fi
+          esphome version
       - name: Build the controller for the PC, with a simulated vivarium
         run: esphome compile tests/integration/host.yaml
       - name: Scenarios (boot, proof test, jobs and Home Assistant, lamp check, watcher, SCRAM)
@@ -167,5 +178,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: host-device-log
+          name: host-device-log-${{ matrix.esphome }}
           path: /tmp/pytest-of-*/**/device.log

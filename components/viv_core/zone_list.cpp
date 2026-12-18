@@ -62,6 +62,12 @@ int ZoneList::index_of(uint16_t id) const {
   return -1;
 }
 
+const ZoneDef *ZoneList::by_address(uint8_t address) const {
+  const auto it = std::find_if(this->zones_.begin(), this->zones_.end(),
+                               [address](const ZoneDef &z) { return z.address == address; });
+  return it == this->zones_.end() ? nullptr : &*it;
+}
+
 const ZoneDef *ZoneList::find(uint16_t id) const {
   const int i = this->index_of(id);
   return i < 0 ? nullptr : &this->zones_[static_cast<size_t>(i)];

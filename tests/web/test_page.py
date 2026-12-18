@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from mock_device import WEB, embedded_assets, initial_jobs, initial_zones, serve
+from mock_device import WEB, embedded_assets, finish_scan, initial_jobs, initial_zones, serve
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -745,6 +745,8 @@ OVERFLOW_VIEWS = [
     "overview",
     "zones",
     "zones/1/schedule",
+    "probes",
+    "probes/7",
     "zones/1/history",
     "zones/1/settings",
     "heaters/1",
@@ -777,6 +779,8 @@ def test_nothing_spills_out_of_its_box(browser, mock, width):
             open_job(pg, 2)
         if view == "tests/selftest":
             pg.select_option("#tmode", "weekly")
+        if view == "probes":
+            finish_scan(device)  # a list to lay out
         if view == "logs/sd":
             pg.wait_for_selector("#files a")
         pg.wait_for_timeout(400)
@@ -786,3 +790,54 @@ def test_nothing_spills_out_of_its_box(browser, mock, width):
     pg.close()
     device.state["ha"]["behind"] = False
     assert problems == {}
+
+
+def test_probes_are_found_and_shown_with_their_zone(page, mock):
+    _, device = mock
+    go(page, "probes")
+    page.click("#pfind")
+    page.wait_for_selector("#pprogress:not([hidden])")
+    assert ("/api/probes", {"op": "scan"}) in device.posts
+    finish_scan(device)
+    page.wait_for_function("document.querySelectorAll('#probelist .item').length === 4", timeout=5000)
+    assert page.locator("#probelist .item-name").all_inner_texts() == ["Probe 1", "Probe 2", "Probe 3", "Probe 7"]
+    subs = page.locator("#probelist .item-sub").all_inner_texts()
+    assert subs[0] == "30.1 °C · 60.0 % RH · used by Hot end"
+    assert subs[3] == "24.5 °C · 71.0 % RH · not in a zone"
+    assert page.is_hidden("#pprogress")
+
+
+def test_probes_answering_together_are_flagged(page, mock):
+    _, device = mock
+    device.collide = {12}
+    finish_scan(device)
+    go(page, "probes")
+    page.wait_for_selector("#pgarbled:not([hidden])")
+    assert "answering at address 12" in page.inner_text("#pgarbled")
+    device.collide = set()
+    finish_scan(device)
+    page.click("#pfind")
+    finish_scan(device)
+    page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)
+
+
+def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
+    _, device = mock
+    finish_scan(device)
+    go(page, "probes")
+    page.wait_for_selector("#probe-7")
+    page.click("#probe-7 .item-toggle")
+    page.wait_for_selector("#probe-7-body:not([hidden])")
+    page.fill("#probe-7-to", "2")
+    page.click("#probe-7-body button:has-text('Change')")
+    page.wait_for_function("document.querySelector('#probe-7 .msg').textContent.includes('already on the bus')")
+    page.fill("#probe-7-to", "9")
+    page.click("#probe-7-body button:has-text('Change')")
+    page.wait_for_selector("#probe-9", timeout=15000)
+    assert ("/api/probes", {"op": "readdress", "from": "7", "to": "9"}) in device.posts
+    page.wait_for_function("document.querySelector('#pre').textContent.includes('now answers at 9')")
+    page.click("#probe-9 .item-toggle")
+    page.click("#probe-9-body button:has-text('Add as zone')")
+    page.wait_for_selector("#znew:not([hidden])")
+    assert page.input_value("#znaddr") == "9"
+    device.bus[7] = device.bus.pop(9)
