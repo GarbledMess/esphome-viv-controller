@@ -271,6 +271,7 @@ async def to_code(config):
 
 
 async def _new_watcher_link(w):
+    cg.add_define("VIV_WATCHER_LINK")  # watcher_link.h: the UART side is built only with a link
     link = cg.new_Pvariable(w[CONF_LINK_ID])
     test = await switch.new_switch(w[CONF_TEST])
     cg.add(test.set_link(link))

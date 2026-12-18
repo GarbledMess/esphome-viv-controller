@@ -6,8 +6,8 @@
 // viv_core/watch_sync.h.
 //
 // Everything runs on the main loop; the web server's task only reads status() and sync_state(),
-// under the mutex. A build with no UART (the host build used by the end-to-end tests) has no
-// wire: it sends nothing and hears nothing.
+// under the mutex. A build without the `watcher:` block (the host build used by the end-to-end
+// tests) has no VIV_WATCHER_LINK: no wire, so it sends nothing and hears nothing.
 
 #include "esphome/core/defines.h"
 
@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "esphome/components/switch/switch.h"
-#ifdef USE_UART
+#ifdef VIV_WATCHER_LINK
 #include "esphome/components/uart/uart.h"
 #endif
 #include "esphome/components/viv_core/watch_config.h"
@@ -51,7 +51,7 @@ struct WatcherStatus {
 
 class WatcherLink {
  public:
-#ifdef USE_UART
+#ifdef VIV_WATCHER_LINK
   void set_uart(uart::UARTComponent *uart) { this->uart_ = uart; }
 #endif
   /// Main loop, every pass: reads the watcher's answers and sends whatever is due.
@@ -75,7 +75,7 @@ class WatcherLink {
   void step_(uint32_t now);
   void send_due_(uint32_t now);
 
-#ifdef USE_UART
+#ifdef VIV_WATCHER_LINK
   uart::UARTComponent *uart_{nullptr};
 #endif
   viv_core::watch::WireReader reader_;

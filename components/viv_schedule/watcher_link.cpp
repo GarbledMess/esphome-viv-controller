@@ -102,7 +102,7 @@ void WatcherLink::loop(uint32_t now) {
 }
 
 void WatcherLink::read_(uint32_t now) {
-#ifdef USE_UART
+#ifdef VIV_WATCHER_LINK
   if (this->uart_ == nullptr)
     return;
   uint8_t b;
@@ -123,7 +123,7 @@ void WatcherLink::on_status_(const WireStatus &s, uint32_t now) {
 }
 
 void WatcherLink::send_(WireType type, const std::vector<uint8_t> &payload) {
-#ifdef USE_UART
+#ifdef VIV_WATCHER_LINK
   if (this->uart_ == nullptr)
     return;
   const std::vector<uint8_t> frame = viv_core::watch::wire_frame(type, payload);
