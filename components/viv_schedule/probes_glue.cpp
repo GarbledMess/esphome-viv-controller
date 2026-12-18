@@ -1,0 +1,114 @@
+// The page's Probes tab: every probe on the RS485 bus (viv_core/probe_poll.h finds them between
+// the zones' own polls), which zone uses each, and changing a probe's address.
+//
+// The poller lives on the main loop (viv_control's probe bus); the web server's task only reads a
+// copy taken here every second (/api/probes) and asks for a scan or a change through defer().
+#include "viv_schedule.h"
+#include "esphome/core/defines.h"
+
+#include <cmath>
+
+namespace esphome {
+namespace viv_schedule {
+
+namespace {
+
+const char *readdress_text(viv_core::Readdress r) {
+  switch (r) {
+    case viv_core::Readdress::PENDING:
+    case viv_core::Readdress::CHECKING:
+      return "checking";
+    case viv_core::Readdress::DONE:
+      return "done";
+    case viv_core::Readdress::NOT_YET:
+      return "power_cycle";
+    default:
+      return "idle";
+  }
+}
+
+void set_tenths(JsonVariant dst, float v) {
+  if (std::isfinite(v))
+    dst.set(std::round(v * 10.0f) / 10.0f);
+  else
+    dst.set(nullptr);
+}
+
+}  // namespace
+
+/// Every second (main loop): /api/probes' answer, from the poller and the zone list.
+void VivSchedule::probes_tick_() {
+  if (this->probes_ == nullptr)
+    return;
+  const viv_core::ProbePoller &p = *this->probes_;
+  JsonDocument doc;
+  doc["available"] = true;
+  doc["scanning"] = p.scanning();
+  doc["at"] = p.scan_position();
+  doc["max"] = viv_core::PROBE_ADDRESS_MAX;
+  JsonArray found = doc["found"].to<JsonArray>();
+  for (const viv_core::ProbeAnswer &a : p.found()) {
+    JsonObject o = found.add<JsonObject>();
+    o["address"] = a.address;
+    set_tenths(o["temp"], a.temperature);
+    set_tenths(o["rh"], a.humidity);
+    const viv_core::ZoneDef *z = this->zones_.by_address(a.address);
+    if (z != nullptr)
+      o["zone"] = z->name;
+    else
+      o["zone"] = nullptr;
+  }
+  JsonObject re = doc["readdress"].to<JsonObject>();
+  re["state"] = readdress_text(p.readdress_state());
+  re["from"] = p.readdress_from();
+  re["to"] = p.readdress_to();
+  std::string out;
+  serializeJson(doc, out);
+  std::lock_guard<std::mutex> lock(this->probes_mutex_);
+  this->probes_json_ = std::move(out);
+}
+
+std::string VivSchedule::probes_json() {
+  std::lock_guard<std::mutex> lock(this->probes_mutex_);
+  if (!this->probes_json_.empty())
+    return this->probes_json_;
+  JsonDocument doc;  // no probe bus, or not ticked yet
+  doc["available"] = false;
+  std::string out;
+  serializeJson(doc, out);
+  return out;
+}
+
+std::string VivSchedule::queue_probe_scan() {
+  if (this->probes_ == nullptr)
+    return "this build has no probe bus";
+  this->defer([this]() {
+    this->probes_->start_scan();
+    this->log_event("Finding probes on the bus");
+  });
+  return "";
+}
+
+std::string VivSchedule::queue_readdress(long from, long to) {
+  if (this->probes_ == nullptr)
+    return "this build has no probe bus";
+  if (from < 1 || from > viv_core::PROBE_ADDRESS_MAX || to < 1 || to > viv_core::PROBE_ADDRESS_MAX)
+    return "addresses are 1 to 247";
+  if (from == to)
+    return "that's already its address";
+  {
+    std::lock_guard<std::mutex> lock(this->lists_mutex_);
+    if (this->zones_.by_address(static_cast<uint8_t>(to)) != nullptr)
+      return "a zone already uses probe " + std::to_string(to);
+  }
+  const auto f = static_cast<uint8_t>(from);
+  const auto t = static_cast<uint8_t>(to);
+  this->defer([this, f, t]() {
+    if (this->probes_->readdress(f, t))
+      this->log_event("Probe " + std::to_string(f) + " asked to change to address " + std::to_string(t));
+  });
+  return "";
+}
+
+}  // namespace viv_schedule
+}  // namespace esphome

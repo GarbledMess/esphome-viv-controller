@@ -26,6 +26,7 @@
     <nav class="views" role="tablist" aria-label="Views" id="viewtabs">
       <a href="#overview" role="tab" id="tab-overview" data-tab="overview" aria-controls="view-overview">Overview</a>
       <a href="#zones" role="tab" id="tab-zones" data-tab="zones" aria-controls="view-zones">Zones</a>
+      <a href="#probes" role="tab" id="tab-probes" data-tab="probes" aria-controls="view-probes">Probes</a>
       <a href="#heaters" role="tab" id="tab-heaters" data-tab="heaters" aria-controls="view-heaters">Heaters</a>
       <a href="#aux" role="tab" id="tab-aux" data-tab="aux" aria-controls="view-aux">Aux relays</a>
       <a href="#jobs" role="tab" id="tab-jobs" data-tab="jobs" aria-controls="view-jobs">Jobs</a>
@@ -203,6 +204,31 @@
             </div>
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- Probes ----------------------------------------------------------------------------->
+    <section id="view-probes" role="tabpanel" aria-labelledby="tab-probes" data-view="probes" hidden>
+      <div class="view-head">
+        <h2>Probes</h2>
+        <p>Every probe on the bus, and which zone uses it. New probes come set to address 1: plug them in one at a time, find each, give it an address of its own, then add it as a zone.</p>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <h3>On the bus</h3>
+          <span class="st" id="pcount"></span>
+          <span class="sp"></span>
+          <button class="btn pri" id="pfind">Find probes</button>
+        </div>
+        <div id="pprogress" role="status" hidden>
+          <progress id="pbar" max="247" value="0"></progress>
+          <p class="msg" id="pat"></p>
+        </div>
+        <p class="msg" id="pmsg" aria-live="polite"></p>
+        <p class="note" id="pre" role="status" hidden></p>
+        <ul class="items" id="probelist" aria-label="Probes on the bus"></ul>
+        <p class="msg" id="pnone" hidden>Nothing found yet. Press Find probes: it asks every address, which takes about 3 minutes.</p>
+        <p class="msg err" id="pnobus" hidden>This build has no probe bus.</p>
       </div>
     </section>
 

@@ -27,6 +27,8 @@ class ProbeBus : public Component, public uart::UARTDevice {
   /// The probes to poll: one address per zone.
   void set_addresses(const std::vector<uint8_t> &addresses) { this->poller_.set_addresses(addresses); }
   void set_used(const std::vector<uint8_t> &used) { this->poller_.set_used(used); }
+  /// For the page's Probes tab (main loop only).
+  viv_core::ProbePoller *poller() { return &this->poller_; }
   void setup() override;
   void loop() override;
   void dump_config() override;

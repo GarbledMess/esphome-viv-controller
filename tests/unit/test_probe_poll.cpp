@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <vector>
 
 #include "probe_poll.h"
@@ -124,4 +125,96 @@ TEST_CASE("probe poll: an unused probe that answers is still read every poll") {
       read++;
   }
   CHECK(read >= 11);
+}
+
+TEST_CASE("probe poll: the address change is the XY-MD02 datasheet's own example") {
+  // XY-MD02 datasheet: "0x01 0x06 0x01 0x01 0x00 0x08 0xD8 0x30" changes address 1 to 8.
+  const ProbePoller::Frame f = ProbePoller::readdress_for(1, 8);
+  CHECK(f == ProbePoller::Frame{0x01, 0x06, 0x01, 0x01, 0x00, 0x08, 0xD8, 0x30});
+}
+
+namespace {
+/// Runs the poller for `ms`, answering for every address in `present` (temperature 25.0 °C).
+void run_bus(ProbePoller &p, const std::vector<uint8_t> &present, uint32_t &now, uint32_t ms) {
+  ProbeAnswer a;
+  for (const uint32_t end = now + ms; now < end; now += 10) {
+    const ProbePoller::Frame f = p.next_request(now);
+    const bool there = !f.empty() && f[1] == 0x04 && std::count(present.begin(), present.end(), f[0]) > 0;
+    if (there)
+      feed_all(p, answer(f[0], 250, 500), now + 5, a);
+    p.timed_out(now, a);
+  }
+}
+}  // namespace
+
+TEST_CASE("probe poll: a scan finds every probe on the bus, zones' probes included, then stops") {
+  ProbePoller p;
+  p.set_addresses({1});
+  p.start_scan();
+  uint32_t now = 0;
+  run_bus(p, {1, 9, 200}, now, 240 * 1000);
+  CHECK_FALSE(p.scanning());
+  CHECK(p.scan_position() == PROBE_ADDRESS_MAX);
+  REQUIRE(p.found().size() == 3);
+  CHECK(p.found()[0].address == 1);
+  CHECK(p.found()[1].address == 9);
+  CHECK(p.found()[2].address == 200);
+  CHECK(p.found()[1].temperature == doctest::Approx(25.0f));
+}
+
+TEST_CASE("probe poll: a scan never holds up the zones' own probes") {
+  ProbePoller p;
+  p.set_addresses({1});
+  p.start_scan();
+  ProbeAnswer a;
+  uint32_t last_poll = 0;
+  uint32_t worst_gap = 0;
+  for (uint32_t now = 0; now < 60 * 1000; now += 10) {
+    const ProbePoller::Frame f = p.next_request(now);
+    if (!f.empty() && f[0] == 1) {
+      worst_gap = std::max(worst_gap, now - last_poll);
+      last_poll = now;
+      feed_all(p, answer(1, 250, 500), now + 5, a);
+    }
+    p.timed_out(now, a);
+  }
+  CHECK(worst_gap <= POLL_PERIOD_MS + POLL_TIMEOUT_MS + POLL_GAP_MS);
+}
+
+TEST_CASE("probe poll: a changed address is checked, and a probe that needs a power cycle says so") {
+  ProbePoller p;
+  uint32_t now = 0;
+  REQUIRE(p.readdress(1, 5));
+  CHECK_FALSE(p.readdress(1, 6));  // one at a time
+  const ProbePoller::Frame f = p.next_request(now);
+  CHECK(f == ProbePoller::readdress_for(1, 5));
+  run_bus(p, {5}, now, 5000);  // it answers at 5 at once
+  CHECK(p.readdress_state() == Readdress::DONE);
+
+  ProbePoller q;
+  now = 0;
+  REQUIRE(q.readdress(1, 6));
+  run_bus(q, {1}, now, 10 * 1000);  // still answers only at 1 (needs a power cycle)
+  CHECK(q.readdress_state() == Readdress::NOT_YET);
+  CHECK(q.readdress(1, 6));  // can be tried again
+}
+
+TEST_CASE("probe poll: bad address changes are refused") {
+  ProbePoller p;
+  CHECK_FALSE(p.readdress(0, 5));
+  CHECK_FALSE(p.readdress(1, 248));
+  CHECK_FALSE(p.readdress(3, 3));
+  CHECK(p.readdress_state() == Readdress::IDLE);
+}
+
+TEST_CASE("probe poll: a scan's silences aren't reported as a zone's probe") {
+  ProbePoller p;
+  p.start_scan();
+  ProbeAnswer a;
+  bool reported = false;
+  for (uint32_t now = 0; now < 5000; now += 10) {
+    p.next_request(now);
+    reported |= p.timed_out(now, a);
+  }
+  CHECK_FALSE(reported);
 }

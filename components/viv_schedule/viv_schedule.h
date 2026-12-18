@@ -38,6 +38,7 @@
 #endif
 #include "sd_logger.h"
 #include "watcher_link.h"
+#include "esphome/components/viv_core/probe_poll.h"
 
 #ifdef VIV_SCHEDULE_WEB
 #include "esphome/components/web_server_base/web_server_base.h"
@@ -130,6 +131,7 @@ class ScheduleWebHandler : public AsyncWebHandler {
   void post_self_test_(AsyncWebServerRequest *request);
   void post_schedule_(AsyncWebServerRequest *request);
   void post_watcher_(AsyncWebServerRequest *request);
+  void post_probes_(AsyncWebServerRequest *request);
 #ifdef VIV_SD
   void serve_file_(AsyncWebServerRequest *request, const std::string &name, bool csv);
   void serve_raw_(AsyncWebServerRequest *request, const std::string &path, const std::string &name, const char *type);
@@ -349,6 +351,16 @@ class VivSchedule : public PollingComponent
   /// Thread-safe: passes "Reset watcher" on to the watcher. Returns "" or why not.
   std::string watcher_reset();
 
+  // --- The Probes tab (probes_glue.cpp) ---
+  /// The probe bus's poller (viv_control's, main loop only), or none in builds without one.
+  void set_probe_poller(viv_core::ProbePoller *p) { this->probes_ = p; }
+  /// Thread-safe: /api/probes, as of the last second.
+  std::string probes_json();
+  /// Thread-safe: start finding probes, on the main loop. Returns "" or why not.
+  std::string queue_probe_scan();
+  /// Thread-safe: ask the probe at `from` to take address `to`. Returns "" or why not.
+  std::string queue_readdress(long from, long to);
+
   // Before viv_control (LATE), which reads the zone list at its setup.
   float get_setup_priority() const override { return setup_priority::LATE + 1.0f; }
 
@@ -524,6 +536,7 @@ class VivSchedule : public PollingComponent
   void add_zone_json_(JsonObject o, int z) const;
   void add_heaters_json_(JsonArray heaters) const;
   void watcher_tick_(uint32_t now);
+  void probes_tick_();
   float scram_margin_now_() const;
   void add_watcher_json_(JsonObject o);
   void add_watcher_zone_json_(JsonObject o, const viv_core::ZoneDef &z, const WatcherStatus &s) const;
@@ -571,6 +584,9 @@ class VivSchedule : public PollingComponent
   int hist_count_{0};
 
   WatcherLink *watcher_{nullptr};
+  viv_core::ProbePoller *probes_{nullptr};
+  std::mutex probes_mutex_;  // probes_json_
+  std::string probes_json_;
   switch_::Switch *watcher_fitted_{nullptr};
   number::Number *scram_margin_{nullptr};
   number::Number *watcher_box_cut_{nullptr};
