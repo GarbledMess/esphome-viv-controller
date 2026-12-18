@@ -102,7 +102,7 @@ function readdressText(r) {
     const fresh = {
       checking: `New probe found: giving it address ${r.to}…`,
       done: `The new probe is now probe ${r.to}: open it below to add it as a zone.`,
-      power_cycle: `New probe found and given address ${r.to}. Unplug it and plug it back in to finish.`,
+      // power_cycle: said on the new probe's own line
     };
     return fresh[r.state] || '';
   }

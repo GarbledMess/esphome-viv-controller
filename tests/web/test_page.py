@@ -853,7 +853,7 @@ def test_new_probes_get_an_address_and_two_at_once_are_explained(page, mock):
     assert (
         page.inner_text("#probe-1 .item-sub") == "New probe, given address 5: unplug it and plug it back in to finish"
     )
-    page.wait_for_function("document.querySelector('#pre').textContent.includes('given address 5. Unplug it')")
+    assert page.is_hidden("#pre")  # said once, on the probe's own line
     page.click("#probe-1 .item-toggle")
     page.wait_for_selector("#probe-1-body:not([hidden])")
     assert page.locator("#probe-1-body button:visible").all_inner_texts() == ["Change"]  # not a zone at 1
