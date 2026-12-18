@@ -72,6 +72,7 @@ struct HeaterInput {
 struct TestSettings {
   bool lamp_check{true};
   WeldPolicy weld{WeldPolicy::KEEP_HEATING};
+  RelayTest relay_test{RelayTest::AUTOMATIC};
   float lamp_watch_min{NAN};   ///< 5–120
   float lamp_off_min{NAN};     ///< 2–15
   float lamp_retry_h{NAN};     ///< 1–24
@@ -181,6 +182,9 @@ class Controller {
   LampFault lamp_fault(int heater) const { return this->lamp_[heater].fault(); }
   bool no_zone_linked(int heater) const;
   RelayFault relay_fault() const { return this->relay_.fault(); }
+  /// The manual relay test ran its maximum time and has stopped: set "Manual relay test" back
+  /// to automatic.
+  bool relay_test_timed_out() const { return this->relay_test_timed_out_; }
   bool scram_closed() const { return this->scram_closed_; }
   bool scram_latched() const { return this->persist_.scram_latched; }
   const std::string &scram_reason() const { return this->scram_reason_; }
@@ -233,6 +237,10 @@ class Controller {
   void set_aux_(int a, bool on);
   bool any_aux_closed_() const;
   void close_scram_if_safe_(const Inputs &in);
+  /// The manual relay test is holding the relay (it's set, and hasn't timed out).
+  bool manual_relay_(const Inputs &in) const;
+  void track_relay_test_(const Inputs &in);
+  void hold_relay_for_test_(const Inputs &in);
   void run_proof_test_(const Inputs &in);
   void update_alarms_(const Inputs &in);
   void device_alarms_(const Inputs &in, std::vector<std::string> &items) const;
@@ -298,6 +306,8 @@ class Controller {
   bool relay_on_{false};
   bool watcher_test_{false};
   uint32_t scram_close_ms_{0};
+  uint32_t relay_test_since_{0};  ///< when the manual relay test started; 0 when not running
+  bool relay_test_timed_out_{false};
   std::string scram_reason_;
   RelayMonitor relay_;
   ProofTest proof_;

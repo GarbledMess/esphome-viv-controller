@@ -511,6 +511,68 @@ TEST_CASE("tests settings: a welded SCRAM relay set to stop holds heaters at 0 a
   CHECK(v.ctl->alarms().find("heating and aux stopped until it's replaced") != std::string::npos);
 }
 
+TEST_CASE("manual relay test: held open cuts heat and aux, no trip; automatic carries on") {
+  Vivarium v;
+  v.in.aux_modes = {AuxMode::ON, AuxMode::OFF, AuxMode::OFF, AuxMode::OFF};
+  v.run(300);
+  REQUIRE(v.relay);
+  v.in.tests.relay_test = RelayTest::HELD_OPEN;
+  v.run(10);
+  CHECK_FALSE(v.relay);
+  CHECK_FALSE(v.aux[0]);
+  for (int h = 0; h < 4; h++)
+    CHECK(v.ctl->applied(h) == 0.0f);
+  CHECK_FALSE(v.ctl->scram_latched());
+  CHECK(v.ctl->relay_fault() == RelayFault::NONE);  // relay open, no mains: as it should be
+  CHECK(v.ctl->alarms().find("Manual relay test on") != std::string::npos);
+  v.in.tests.relay_test = RelayTest::AUTOMATIC;
+  REQUIRE(v.run_until([&] { return v.relay && v.aux[0]; }, 60));
+  CHECK(v.logged("Manual relay test ended"));
+}
+
+TEST_CASE("manual relay test: held closed with nothing on gives mains at the dimmer, outputs at 0") {
+  Vivarium v;
+  for (auto &h : v.in.heaters)
+    h.mode = HeaterMode::OFF;
+  v.watcher_fitted_hw = true;  // and a watcher that isn't allowing heating: no trip in the test
+  v.in.watcher_fitted = true;
+  v.run(60);
+  REQUIRE_FALSE(v.relay);
+  v.in.tests.relay_test = RelayTest::HELD_CLOSED;
+  v.run(30);
+  CHECK(v.relay);
+  for (int h = 0; h < 4; h++)
+    CHECK(v.ctl->applied(h) == 0.0f);
+  CHECK_FALSE(v.ctl->scram_latched());
+  v.in.tests.relay_test = RelayTest::AUTOMATIC;
+  v.run(10);
+  CHECK_FALSE(v.relay);  // nothing wants it: back open
+}
+
+TEST_CASE("manual relay test: a welded relay is found by holding it open") {
+  Vivarium v;
+  for (auto &h : v.in.heaters)
+    h.mode = HeaterMode::OFF;
+  v.relay_welded = true;
+  v.in.tests.relay_test = RelayTest::HELD_OPEN;
+  REQUIRE(v.run_until([&] { return v.ctl->relay_fault() == RelayFault::STUCK_CLOSED; }, 60));
+}
+
+TEST_CASE("manual relay test: ends itself after 30 min") {
+  Vivarium v;
+  v.run(300);
+  v.in.tests.relay_test = RelayTest::HELD_OPEN;
+  v.run(29 * 60);
+  CHECK_FALSE(v.ctl->relay_test_timed_out());
+  CHECK_FALSE(v.relay);
+  v.run(2 * 60);
+  CHECK(v.ctl->relay_test_timed_out());
+  CHECK(v.relay);                                // normal control again (the heaters are on Auto)
+  v.in.tests.relay_test = RelayTest::AUTOMATIC;  // what the glue does next
+  v.run(1);
+  CHECK_FALSE(v.ctl->relay_test_timed_out());
+}
+
 TEST_CASE("tests settings: times and limits apply, clamped to their ranges, NAN keeps the default") {
   Vivarium v;
   v.in.tests.lamp_watch_min = 30;

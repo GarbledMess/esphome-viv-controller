@@ -72,6 +72,14 @@ On the **Tests** tab of the controller's page (and as config entities in Home As
 `packages/controller/tests.yaml`). The ranges are limited on purpose: nothing here can turn off a
 check that trips SCRAM.
 
+**Manual relay test** (for commissioning and fault finding): *Hold SCRAM relay open* or *Hold
+SCRAM relay closed (outputs at 0)*. While it's on, every heater is held at 0 and the aux relays
+are open, an alarm says so, and the scheduled proof test waits. Held closed, the relay closes
+only once every output is at 0 and every aux relay has dropped, so it never makes onto a load;
+a latched SCRAM still keeps it open. Watch **Dimmer mains (zero-cross)**: about 0 held open,
+about 100 (50 Hz mains) held closed; the relay check judges both as usual. It's never restored at
+boot and ends itself after 30 minutes.
+
 | Setting | Default | Range | What it does |
 |---|---|---|---|
 | Welded SCRAM relay | Keep heating, raise an alarm | or: Stop heating and aux, raise an alarm | What a welded SCRAM relay does. "Stop" holds every heater at 0 and opens every aux relay until the relay is replaced |

@@ -156,10 +156,21 @@ void VivControl::loop() {
     return;
   this->read_inputs_(now);
   this->ctl_->loop(this->in_);
+  this->end_relay_test_if_timed_out_();
   if (now - this->published_ms_ >= PUBLISH_PERIOD_MS) {
     this->published_ms_ = now;
     this->publish_(now);
   }
+}
+
+/// The controller stopped the manual relay test (30 min): show it as automatic again.
+void VivControl::end_relay_test_if_timed_out_() {
+  select::Select *s = this->tests_.relay_test;
+  if (s == nullptr || !this->ctl_->relay_test_timed_out())
+    return;
+  const auto idx = s->active_index();
+  if (idx.has_value() && *idx != 0)
+    s->make_call().set_index(0).perform();
 }
 
 void VivControl::read_inputs_(uint32_t now) {
@@ -239,6 +250,7 @@ void VivControl::read_tests_(TestSettings &t) const {
   const TestEntities &e = this->tests_;
   t.lamp_check = e.lamp_check == nullptr || e.lamp_check->state;
   t.weld = selected(e.weld, WeldPolicy::KEEP_HEATING);
+  t.relay_test = selected(e.relay_test, RelayTest::AUTOMATIC);
   t.lamp_watch_min = state_or_nan(e.lamp_watch);
   t.lamp_off_min = state_or_nan(e.lamp_off);
   t.lamp_retry_h = state_or_nan(e.lamp_retry);

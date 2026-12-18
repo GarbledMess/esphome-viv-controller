@@ -56,6 +56,9 @@ struct Timing {
 };
 
 /// True once at least `period` has passed since `since` (wrap-safe).
+/// The manual relay test ends itself after this, so heating can't stay off by accident.
+static constexpr uint32_t RELAY_TEST_MAX_MS = 30 * 60 * 1000;
+
 inline bool elapsed(uint32_t now, uint32_t since, uint32_t period) { return now - since > period; }
 
 /// True once `now` has reached `deadline` (wrap-safe).

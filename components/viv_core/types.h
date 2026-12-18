@@ -73,6 +73,14 @@ enum class AuxMode : uint8_t { OFF = 0, ON = 1, JOBS = 2 };
 /// `probe_lost_trip`. Either way, those heaters go to 0 the moment the probe stops reporting.
 /// What a welded SCRAM relay (stuck closed) does. Order matters: it matches the "Welded SCRAM
 /// relay" select in packages/controller/tests.yaml.
+/// "Manual relay test" (Tests page): hold the SCRAM relay for checking it by hand. Heaters are
+/// held at 0 and the aux relays open while it's on; ends itself after RELAY_TEST_MAX_MS.
+enum class RelayTest : uint8_t {
+  AUTOMATIC = 0,    ///< normal control
+  HELD_OPEN = 1,    ///< relay open: the dimmer must have no mains
+  HELD_CLOSED = 2,  ///< relay closed, outputs at 0: the dimmer must have mains
+};
+
 enum class WeldPolicy : uint8_t {
   KEEP_HEATING = 0,  ///< alarm; heating and aux carry on under normal control
   STOP = 1,          ///< alarm; heaters held at 0 and aux relays open until the relay is replaced

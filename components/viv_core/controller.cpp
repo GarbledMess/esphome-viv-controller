@@ -363,7 +363,7 @@ void Controller::track_integral_(int h, bool is_auto, const Regulated &r) {
 // ---------------------------------------------------------------------------
 void Controller::step_outputs(const Inputs &in) {
   const auto zones = this->readings_(in);
-  const bool power_ok = this->heater_power_ok_(in.now);
+  const bool power_ok = this->heater_power_ok_(in.now) && !this->manual_relay_(in);
   for (int h = 0; h < this->nh_; h++) {
     const HeaterInput &hi = in.heaters[h];
     OutputRequest req{};
@@ -393,15 +393,21 @@ void Controller::step_supervisor(const Inputs &in) {
   }
 
   this->apply_test_settings_(in.tests);
+  this->track_relay_test_(in);
+  const bool manual = this->manual_relay_(in);
   this->guard_zones_(in);
   this->check_lamps_(in);
-  this->close_scram_if_safe_(in);
-  // No heater active and no aux relay wanted or still closed: open SCRAM (not a trip, not
-  // latched). The aux relays are fed through SCRAM too, so it waits for the last one to drop
-  // rather than breaking its load itself.
-  if (this->scram_closed_ && !any_active && !aux_wanted(in) && !this->any_aux_closed_()) {
-    this->set_relay_(false);
-    this->scram_closed_ = false;
+  if (manual) {
+    this->hold_relay_for_test_(in);
+  } else {
+    this->close_scram_if_safe_(in);
+    // No heater active and no aux relay wanted or still closed: open SCRAM (not a trip, not
+    // latched). The aux relays are fed through SCRAM too, so it waits for the last one to drop
+    // rather than breaking its load itself.
+    if (this->scram_closed_ && !any_active && !aux_wanted(in) && !this->any_aux_closed_()) {
+      this->set_relay_(false);
+      this->scram_closed_ = false;
+    }
   }
   this->check_stuck_probes_(in);
 
@@ -409,12 +415,15 @@ void Controller::step_supervisor(const Inputs &in) {
   const bool watcher_open = in.watcher_fitted && (!in.watcher_ok || this->watcher_test_);
   this->relay_.update(this->relay_on_, watcher_open, in.mains_hz, in.now, this->boot_ms_, this->t_,
                       [this](const std::string &m) { this->log_(m); });
-  this->run_proof_test_(in);
+  if (manual)
+    this->proof_.cancel();  // the relay is held by hand: no scheduled test meanwhile
+  else
+    this->run_proof_test_(in);
 
   // The watcher cut power on its own (not in the proof test): something it watches went badly
   // wrong, or the bus went quiet. Latch SCRAM here too.
-  if (in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ && !this->proof_.running() &&
-      elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace))
+  if (!manual && in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ &&
+      !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace))
     this->trip("Independent watcher cut heater power");
 
   this->update_alarms_(in);
@@ -579,6 +588,50 @@ void Controller::close_scram_if_safe_(const Inputs &in) {
   this->io_.scram_reason(this->scram_reason_);
 }
 
+// ---------------------------------------------------------------------------
+// Manual relay test: hold the SCRAM relay open or closed by hand, outputs at 0
+// ---------------------------------------------------------------------------
+bool Controller::manual_relay_(const Inputs &in) const {
+  return in.tests.relay_test != RelayTest::AUTOMATIC && !this->relay_test_timed_out_;
+}
+
+void Controller::track_relay_test_(const Inputs &in) {
+  if (in.tests.relay_test == RelayTest::AUTOMATIC) {
+    if (this->relay_test_since_ != 0)
+      this->log_("Manual relay test ended");
+    this->relay_test_since_ = 0;
+    this->relay_test_timed_out_ = false;
+    return;
+  }
+  if (this->relay_test_since_ == 0) {
+    this->relay_test_since_ = in.now != 0 ? in.now : 1;
+    this->log_(in.tests.relay_test == RelayTest::HELD_OPEN
+                   ? "Manual relay test: SCRAM relay held open"
+                   : "Manual relay test: SCRAM relay held closed, outputs at 0");
+  }
+  if (!this->relay_test_timed_out_ && elapsed(in.now, this->relay_test_since_, RELAY_TEST_MAX_MS)) {
+    this->relay_test_timed_out_ = true;
+    this->log_("Manual relay test ended after 30 min: back to normal control");
+  }
+}
+
+void Controller::hold_relay_for_test_(const Inputs &in) {
+  // A latched trip always wins. Close only once every output is at 0 and every aux relay has
+  // dropped, so the contacts never make onto a load.
+  bool want =
+      in.tests.relay_test == RelayTest::HELD_CLOSED && !this->persist_.scram_latched && !this->any_aux_closed_();
+  for (int h = 0; h < this->nh_ && want; h++)
+    want = this->out_[h].applied() <= 0.0f;
+  if (want == this->relay_on_)
+    return;
+  this->set_relay_(want);
+  this->scram_closed_ = want;
+  if (want)
+    this->scram_close_ms_ = in.now;
+  this->scram_reason_ = "Manual relay test";
+  this->io_.scram_reason(this->scram_reason_);
+}
+
 void Controller::run_proof_test_(const Inputs &in) {
   ProofTest::Input pi{};
   pi.scram_closed = this->scram_closed_;
@@ -649,6 +702,8 @@ void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &item
     items.emplace_back("Watcher not allowing heating");
   if (in.watcher_fitted && in.watcher_behind)
     items.emplace_back("Watcher hasn't taken the latest settings");
+  if (this->manual_relay_(in))
+    items.emplace_back("Manual relay test on: heaters at 0, aux off");
   if (!in.job_faults.empty())
     items.push_back(in.job_faults);
   if (this->clock_battery_fault_)
@@ -725,7 +780,7 @@ void Controller::set_aux_(int a, bool on) {
 // included. Each one closes only once SCRAM has closed and settled, so SCRAM never makes onto an
 // aux load, and opens before SCRAM does: on a trip, for the proof test, and when it isn't wanted.
 void Controller::step_aux(const Inputs &in) {
-  const bool powered = this->heater_power_ok_(in.now);
+  const bool powered = this->heater_power_ok_(in.now) && !this->manual_relay_(in);
   for (int a = 0; a < this->naux_; a++)
     this->set_aux_(a, powered && aux_wanted(in, a));
 }

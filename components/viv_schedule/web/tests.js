@@ -9,16 +9,32 @@ import { getEntity, press, setNumber, setSelect, setSwitch } from './entities.js
 import { refreshWatcherLine, watcherPanel } from './watcher.js';
 
 const REFRESH_EVERY = 15000;
+const RELAY_REFRESH_EVERY = 2000; // the manual relay test's live readings
 
 const number = (name, label, help) => ({ kind: 'number', name, label, help });
 const select = (name, label, help) => ({ kind: 'select', name, label, help });
 const toggle = (name, label, help) => ({ kind: 'switch', name, label, help });
+/** A live, read-only value. `show` turns the entity's value into text. */
+const reading = (name, label, domain, show) => ({ kind: 'reading', name, label, domain, show });
 
 /**
  * The checks, in the order shown. `fault`: what in the "Alarms" text means this check has found
  * something; `faultSensor`: a binary sensor that does; `enabled`: the switch that turns it off.
  */
 export const TESTS = [
+  {
+    id: 'relay',
+    title: 'Manual relay test',
+    what: 'Hold the SCRAM relay open or closed by hand to check it and its wiring. While it\'s held, every heater stays at 0 and the aux relays are open, and it goes back to automatic after 30 minutes. Held open, mains at the dimmer should read about 0; held closed, about 100 (120 on 60 Hz mains).',
+    live: true,
+    faultSensor: 'SCRAM relay fault',
+    settings: [
+      select('Manual relay test', 'SCRAM relay'),
+      reading('Heater power (SCRAM closed)', 'Relay is', 'binary_sensor', (v) => (v ? 'Closed' : 'Open')),
+      reading('Dimmer mains (zero-cross)', 'Mains at the dimmer', 'sensor',
+        (v) => (typeof v === 'number' ? `${Math.round(v)} pulses a second` : 'No reading')),
+    ],
+  },
   {
     id: 'weld',
     title: 'Welded SCRAM relay',
@@ -103,6 +119,7 @@ export const TESTS = [
 ];
 
 const DOMAIN = { number: 'number', select: 'select', switch: 'switch' };
+const domainOf = (s) => s.domain || DOMAIN[s.kind];
 const cards = new Map(); // test id -> { card, chip, rows: Map(name -> row) }
 let alarms = '';
 
@@ -159,7 +176,12 @@ function switchControl(s, row, test) {
   return [input];
 }
 
-const CONTROLS = { number: numberControl, select: selectControl, switch: switchControl };
+function readingControl(s, row) {
+  row.input = h('output', { 'aria-label': s.label, 'aria-live': 'polite' }, '–');
+  return [row.input];
+}
+
+const CONTROLS = { number: numberControl, select: selectControl, switch: switchControl, reading: readingControl };
 
 function settingRow(s, test) {
   const row = { kind: s.kind, saved: h('span', { class: 'saved', role: 'status' }) };
@@ -175,7 +197,9 @@ function settingRow(s, test) {
 function refreshDisabled(test) {
   const c = cards.get(test.id);
   const off = test.enabled && c.rows.get(test.enabled)?.input.checked === false;
-  for (const [name, row] of c.rows) if (name !== test.enabled) row.input.disabled = off;
+  for (const [name, row] of c.rows) {
+    if (name !== test.enabled && row.kind !== 'reading') row.input.disabled = off;
+  }
   refreshChip(test);
 }
 
@@ -207,8 +231,9 @@ function showSelect(row, e) {
   if (document.activeElement !== row.input) row.input.value = e.value;
 }
 
-function showEntity(row, e) {
-  if (row.kind === 'number') showNumber(row, e);
+function showEntity(row, e, s) {
+  if (row.kind === 'reading') row.input.textContent = s.show(e.value);
+  else if (row.kind === 'number') showNumber(row, e);
   else if (row.kind === 'select') showSelect(row, e);
   else if (document.activeElement !== row.input) row.input.checked = e.value === true;
 }
@@ -233,15 +258,15 @@ function refreshChip(test) {
 async function refreshTest(test) {
   const c = cards.get(test.id);
   const found = await Promise.all(
-    test.settings.map(async (s) => [s.name, await getEntity(DOMAIN[s.kind], s.name, true)]),
+    test.settings.map(async (s) => [s, await getEntity(domainOf(s), s.name, s.kind !== 'reading')]),
   );
   let any = false;
-  for (const [name, e] of found) {
-    const row = c.rows.get(name);
+  for (const [s, e] of found) {
+    const row = c.rows.get(s.name);
     row.el.hidden = !e;
     if (e) {
       any = true;
-      showEntity(row, e);
+      showEntity(row, e, s);
     }
   }
   if (test.optional) c.card.hidden = !any;
@@ -282,4 +307,7 @@ export function initTests() {
     setTimeout(refreshProof, 30000);
   });
   setInterval(refreshTests, REFRESH_EVERY);
+  setInterval(() => {
+    if (visible) for (const test of TESTS) if (test.live) refreshTest(test);
+  }, RELAY_REFRESH_EVERY);
 }
