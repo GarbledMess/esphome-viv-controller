@@ -29,11 +29,13 @@ const char *readdress_text(viv_core::Readdress r) {
   }
 }
 
-void set_tenths(JsonVariant dst, float v) {
+/// o[key]: a number to one decimal, or null if there's none. (Not a JsonVariant parameter: o["key"]
+/// turned into a JsonVariant before the key exists is a null variant, and setting it does nothing.)
+void set_tenths(JsonObject o, const char *key, float v) {
   if (std::isfinite(v))
-    dst.set(std::round(v * 10.0f) / 10.0f);
+    o[key] = std::round(v * 10.0f) / 10.0f;
   else
-    dst.set(nullptr);
+    o[key] = nullptr;
 }
 
 }  // namespace
@@ -52,8 +54,8 @@ void VivSchedule::probes_tick_() {
   for (const viv_core::ProbeAnswer &a : p.found()) {
     JsonObject o = found.add<JsonObject>();
     o["address"] = a.address;
-    set_tenths(o["temp"], a.temperature);
-    set_tenths(o["rh"], a.humidity);
+    set_tenths(o, "temp", a.temperature);
+    set_tenths(o, "rh", a.humidity);
     const viv_core::ZoneDef *z = this->zones_.by_address(a.address);
     if (z != nullptr)
       o["zone"] = z->name;

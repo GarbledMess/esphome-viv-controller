@@ -41,7 +41,21 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
     this->watcher_trip_ = flag;
   else if (what == "box")
     this->box_temp_ = static_cast<float>(heater);
+  else if (what == "json")
+    this->log_state_json_();
   ESP_LOGW(TAG, ">>> fake %s %d = %d", what.c_str(), (int) heater, (int) flag);
+}
+
+/// The page's /api/state, as the firmware builds it, in pieces short enough for one log line.
+void VivSim::log_state_json_() {
+  if (this->schedule_ == nullptr)
+    return;
+  static constexpr size_t PIECE = 200;
+  const std::string json = this->schedule_->state_json();
+  const size_t n = (json.size() + PIECE - 1) / PIECE;
+  for (size_t i = 0; i < n; i++)
+    ESP_LOGI(TAG, "json %u/%u %s|", static_cast<unsigned>(i + 1), static_cast<unsigned>(n),
+             json.substr(i * PIECE, PIECE).c_str());
 }
 
 void VivSim::step_() {

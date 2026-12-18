@@ -6,6 +6,8 @@ The tests run in order against one running controller, as Home Assistant would s
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 
 from harness import FakeHomeAssistant
 
@@ -176,5 +178,50 @@ def test_box_fans_and_box_scram(device):
             assert ha.states["SCRAM tripped"] is True  # latched
             ha.press("SCRAM reset")
             await ha.wait_state("SCRAM tripped", False, timeout=10)
+
+    run(scenario())
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+PIECE = re.compile(r"json (\d+)/(\d+) (.*)\|$")
+
+
+async def state_json(ha: FakeHomeAssistant) -> dict:
+    """/api/state as the firmware builds it (viv_sim logs it in pieces)."""
+    ha.logs.clear()
+    await ha.fake("json")
+    pieces: dict[int, str] = {}
+
+    def complete() -> bool:
+        for line in ha.logs:
+            if m := PIECE.search(ANSI.sub("", line)):
+                pieces[int(m.group(1))] = m.group(3)
+                total = int(m.group(2))
+        return bool(pieces) and len(pieces) == total
+
+    await ha.wait_for(complete, 10, "/api/state in the log")
+    return json.loads("".join(pieces[i] for i in sorted(pieces)))
+
+
+def test_page_state_has_every_reading(device):
+    """The page's /api/state from the real firmware: every number is there (a value set through a
+    JsonVariant of a missing key is silently dropped, and the page then can't draw)."""
+
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            state = await state_json(ha)
+            for z in state["zones"]:
+                for key in ("temp", "humidity", "target", "min", "max"):
+                    assert key in z, f"zone {z['name']} has no {key}"
+                assert isinstance(z["min"], float | int)
+                assert isinstance(z["max"], float | int)
+                assert isinstance(z["temp"], float | int), f"zone {z['name']}: its probe answers"
+                assert all("t" in p for p in z["points"])
+            assert all(isinstance(h["output"], float | int) for h in state["heaters"])
+            assert all("hours" in r for r in state["relays"])
+            assert "now" in state
+            # The watcher's part needs the wire to it, which the host build hasn't: its helpers
+            # are covered by tests/python/test_json_helpers.py.
+            assert state["watcher"] == {"sync": "none"}
 
     run(scenario())

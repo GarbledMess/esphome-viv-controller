@@ -18,12 +18,13 @@ namespace watch = viv_core::watch;
 
 namespace {
 
-/// A number for JSON: one decimal, null if there's none.
-void set_tenths(JsonVariant dst, float v) {
+/// o[key]: a number to one decimal, or null if there's none. (Not a JsonVariant parameter: o["key"]
+/// turned into a JsonVariant before the key exists is a null variant, and setting it does nothing.)
+void set_tenths(JsonObject o, const char *key, float v) {
   if (std::isfinite(v))
-    dst.set(std::round(v * 10.0f) / 10.0f);
+    o[key] = std::round(v * 10.0f) / 10.0f;
   else
-    dst.set(nullptr);
+    o[key] = nullptr;
 }
 
 const WatcherProbe *reported(const WatcherStatus &s, uint8_t address) {
@@ -103,13 +104,13 @@ void VivSchedule::add_watcher_zone_json_(JsonObject o, const ZoneDef &z, const W
   o["id"] = z.id;
   o["name"] = z.name;
   o["address"] = z.address;
-  set_tenths(o["cut_off"], watch::zone_cut_off(z, this->scram_margin_now_()));
-  set_tenths(o["default"], watch::default_cut_off(z.max, this->scram_margin_now_()));
+  set_tenths(o, "cut_off", watch::zone_cut_off(z, this->scram_margin_now_()));
+  set_tenths(o, "default", watch::default_cut_off(z.max, this->scram_margin_now_()));
   o["own"] = !std::isnan(z.watch_cut);
-  set_tenths(o["max"], z.max);
+  set_tenths(o, "max", z.max);
   const WatcherProbe *p = reported(s, z.address);
-  set_tenths(o["temp"], p != nullptr ? p->temp : NAN);
-  set_tenths(o["applied"], p != nullptr ? p->cut_off : NAN);
+  set_tenths(o, "temp", p != nullptr ? p->temp : NAN);
+  set_tenths(o, "applied", p != nullptr ? p->cut_off : NAN);
   if (p != nullptr && p->age_s >= 0)
     o["age"] = p->age_s;
   else
@@ -148,12 +149,12 @@ void VivSchedule::add_watcher_json_(JsonObject o) {
     JsonObject h = held.add<JsonObject>();
     h["address"] = p.address;
     h["name"] = p.zone;
-    set_tenths(h["temp"], p.temp);
+    set_tenths(h, "temp", p.temp);
   }
   if (s.known && s.box) {
     JsonObject box = o["box"].to<JsonObject>();
-    set_tenths(box["temp"], s.box_temp);
-    set_tenths(box["cut_off"], s.box_cut_off);
+    set_tenths(box, "temp", s.box_temp);
+    set_tenths(box, "cut_off", s.box_cut_off);
   } else {
     o["box"] = nullptr;
   }
