@@ -141,6 +141,8 @@ class ProbePoller {
   Frame new_probe_due_(uint32_t now);
   void new_probe_answered_();
   void forget_(uint8_t address);
+  void verify_missed_(uint32_t now);
+  void poll_missed_();
   bool polled_(uint8_t address) const;
   void remember_(const ProbeAnswer &a);
   bool is_garbled_(uint8_t address) const;

@@ -267,23 +267,33 @@ bool ProbePoller::timed_out(uint32_t now, ProbeAnswer &out) {
     return false;
   out = {this->waiting_, false, 0.0f, 0.0f};
   const Ask why = this->waiting_for_;
-  if (this->heard_ >= GARBLED_MIN_BYTES)
+  const bool garbled = this->heard_ >= GARBLED_MIN_BYTES;
+  if (garbled)
     this->set_garbled_(this->waiting_, true);
-  if (why == Ask::NEW && this->heard_ < GARBLED_MIN_BYTES)
+  if (why == Ask::NEW && !garbled)
     this->forget_(PROBE_NEW_ADDRESS);  // nothing new there (any more)
-  if (why == Ask::VERIFY) {
-    this->re_next_ = now + READDRESS_RETRY_MS;
-    if (this->re_tries_ >= READDRESS_TRIES)
-      this->re_state_ = Readdress::NOT_YET;
-    if (this->re_state_ == Readdress::NOT_YET)
-      this->re_next_ = now + READDRESS_WAIT_MS;
-  } else if (why == Ask::POLL && !this->is_used_(this->waiting_)) {
-    for (Due &d : this->due_)
-      if (d.address == this->waiting_)
-        d.next = this->asked_ms_ + POLL_UNUSED_RETRY_MS;
-  }
+  else if (why == Ask::VERIFY)
+    this->verify_missed_(now);
+  else if (why == Ask::POLL)
+    this->poll_missed_();
   this->finish_(now);
   return why == Ask::POLL;  // a scan's or a check's silence is no zone's business
+}
+
+/// The changed address didn't answer: tried again soon, then (power-cycle it) every few seconds.
+void ProbePoller::verify_missed_(uint32_t now) {
+  if (this->re_tries_ >= READDRESS_TRIES)
+    this->re_state_ = Readdress::NOT_YET;
+  this->re_next_ = now + (this->re_state_ == Readdress::NOT_YET ? READDRESS_WAIT_MS : READDRESS_RETRY_MS);
+}
+
+/// A zone's probe didn't answer: one no heater uses is only asked again after a while.
+void ProbePoller::poll_missed_() {
+  if (this->is_used_(this->waiting_))
+    return;
+  for (Due &d : this->due_)
+    if (d.address == this->waiting_)
+      d.next = this->asked_ms_ + POLL_UNUSED_RETRY_MS;
 }
 
 }  // namespace esphome::viv_core
