@@ -29,6 +29,10 @@ static constexpr uint32_t POLL_TIMEOUT_MS = 500;
 /// Quiet time on the bus after an answer or a timeout, before the next request (the old
 /// modbus send_wait_time).
 static constexpr uint32_t POLL_GAP_MS = 200;
+/// A probe that isn't answering and that no heater uses is only asked again after this, so an
+/// unplugged or spare probe doesn't fill the bus and the log. One a heater uses is asked every
+/// POLL_PERIOD_MS, so a glitch heals long before it counts as lost (Timing::probe_fresh).
+static constexpr uint32_t POLL_UNUSED_RETRY_MS = 60 * 1000;
 
 struct ProbeAnswer {
   uint8_t address{0};
@@ -43,6 +47,13 @@ class ProbePoller {
   /// The addresses to poll. A new address is asked at once; one no longer listed is dropped (an
   /// answer still on its way from it is ignored).
   void set_addresses(const std::vector<uint8_t> &addresses);
+  /// The addresses a heater uses (a heater that isn't Off linked to their zone). Everything else
+  /// that stops answering is asked only every POLL_UNUSED_RETRY_MS.
+  /// Until it's called, every probe counts as used.
+  void set_used(const std::vector<uint8_t> &used) {
+    this->used_addresses_ = used;
+    this->used_known_ = true;
+  }
   /// The request to send now, or an empty frame if none is due (one is waiting for an answer, the
   /// bus is in its quiet time, or no probe is due).
   Frame next_request(uint32_t now);
@@ -62,7 +73,10 @@ class ProbePoller {
   int most_overdue_(uint32_t now) const;
   void finish_(uint32_t now);
 
+  bool is_used_(uint8_t address) const;
   std::vector<Due> due_;
+  std::vector<uint8_t> used_addresses_;
+  bool used_known_{false};
   watch::ModbusSniffer parser_;
   uint8_t waiting_{0};  ///< address asked, 0 = none
   uint32_t asked_ms_{0};

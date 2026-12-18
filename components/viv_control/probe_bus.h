@@ -26,6 +26,7 @@ class ProbeBus : public Component, public uart::UARTDevice {
   void set_flow_control_pin(GPIOPin *pin) { this->flow_control_pin_ = pin; }
   /// The probes to poll: one address per zone.
   void set_addresses(const std::vector<uint8_t> &addresses) { this->poller_.set_addresses(addresses); }
+  void set_used(const std::vector<uint8_t> &used) { this->poller_.set_used(used); }
   void setup() override;
   void loop() override;
   void dump_config() override;

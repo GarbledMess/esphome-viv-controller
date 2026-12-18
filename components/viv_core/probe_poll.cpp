@@ -85,10 +85,20 @@ bool ProbePoller::feed(uint8_t b, uint32_t now, ProbeAnswer &out) {
   return true;
 }
 
+bool ProbePoller::is_used_(uint8_t address) const {
+  return !this->used_known_ ||
+         std::find(this->used_addresses_.begin(), this->used_addresses_.end(), address) != this->used_addresses_.end();
+}
+
 bool ProbePoller::timed_out(uint32_t now, ProbeAnswer &out) {
   if (this->waiting_ == 0 || !elapsed(now, this->asked_ms_, POLL_TIMEOUT_MS))
     return false;
   out = {this->waiting_, false, 0.0f, 0.0f};
+  if (!this->is_used_(this->waiting_)) {
+    for (Due &d : this->due_)
+      if (d.address == this->waiting_)
+        d.next = this->asked_ms_ + POLL_UNUSED_RETRY_MS;
+  }
   this->finish_(now);
   return true;
 }

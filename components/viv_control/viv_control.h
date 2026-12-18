@@ -223,6 +223,7 @@ class VivControl : public Component,
   void api_set_heater_links(int32_t heater, std::vector<int32_t> zones);
 
   void read_inputs_(uint32_t now);
+  void update_probe_use_(const Inputs &in);
   void read_zones_(Inputs &in);
   void publish_(uint32_t now);
   void read_time_(Inputs &in);
@@ -252,6 +253,7 @@ class VivControl : public Component,
   time::RealTimeClock *network_time_{nullptr};
   std::vector<HeaterEntities> heaters_;
   std::vector<uint8_t> probe_addresses_;  // polled now, one per zone
+  std::vector<uint8_t> probe_used_;       // of those, the ones a heater uses
   std::map<uint16_t, bool> zone_fault_;   // by zone id: its probe fault, as last logged
 #ifdef VIV_PROBE_BUS
   ProbeBus *probe_bus_{nullptr};

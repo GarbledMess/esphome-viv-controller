@@ -181,6 +181,7 @@ void VivControl::read_inputs_(uint32_t now) {
   in.heaters.resize(this->heaters_.size());
   for (size_t h = 0; h < this->heaters_.size(); h++)
     in.heaters[h] = read_heater(this->heaters_[h], zones.link_indices(static_cast<int>(h)));
+  this->update_probe_use_(in);
   in.aux_modes.resize(this->aux_.size());
   in.aux_job_demand.resize(this->aux_.size());
   for (size_t a = 0; a < this->aux_.size(); a++) {
@@ -199,6 +200,26 @@ void VivControl::read_inputs_(uint32_t now) {
   in.watcher_behind = this->sched_ != nullptr && this->sched_->watcher_behind();
   in.mains_hz = this->mains_source_ ? this->mains_source_() : this->zc_.hz();
   in.buzzer = this->buzzer_mode_now_();
+}
+
+/// Which probes a heater uses (one that isn't Off, linked to their zone): a silent probe nothing
+/// uses is only asked about once a minute (viv_core/probe_poll.h).
+void VivControl::update_probe_use_(const Inputs &in) {
+  std::vector<uint8_t> used;
+  for (size_t z = 0; z < in.zones.size(); z++) {
+    const bool heated = std::any_of(in.heaters.begin(), in.heaters.end(), [z](const viv_core::HeaterInput &h) {
+      return h.mode != viv_core::HeaterMode::OFF && h.links.has(static_cast<int>(z));
+    });
+    if (heated)
+      used.push_back(in.zones[z].probe);
+  }
+  if (used == this->probe_used_)
+    return;
+  this->probe_used_ = used;
+#ifdef VIV_PROBE_BUS
+  if (this->probe_bus_ != nullptr)
+    this->probe_bus_->set_used(used);
+#endif
 }
 
 /// The zones, from the list the user keeps on the page, and their probes' latest readings. A

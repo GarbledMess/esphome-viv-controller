@@ -80,7 +80,7 @@ TEST_CASE("watcher wire: a status goes through") {
 
 TEST_CASE("watcher wire: a damaged frame is dropped, and the next one is still found") {
   std::vector<uint8_t> bad = wire_frame(WireType::RESET);
-  bad[2] ^= 0x01;  // length byte flipped: its CRC no longer matches
+  bad[2] ^= 0x01;                                          // length byte flipped: its CRC no longer matches
   std::vector<uint8_t> stream = {0x00, 0xA5, 0x13, 0xFF};  // noise, including a stray start byte
   stream.insert(stream.end(), bad.begin(), bad.end());
   const std::vector<uint8_t> good = wire_frame(WireType::PROOF_CLOSE);

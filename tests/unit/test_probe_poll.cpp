@@ -92,3 +92,36 @@ TEST_CASE("probe poll: a corrupted answer is dropped; a new address is asked at 
   CHECK_FALSE(p.timed_out(2000, a));
   CHECK(p.next_request(5000)[0] == 1);
 }
+
+TEST_CASE("probe poll: a silent probe no heater uses is asked once a minute; a used one every poll") {
+  ProbePoller p;
+  p.set_addresses({1, 2});
+  p.set_used({1});  // a heater uses probe 1's zone; nothing uses probe 2's
+  ProbeAnswer a;
+  uint32_t now = 0;
+  int asked1 = 0;
+  int asked2 = 0;
+  for (; now < 120 * 1000; now += 50) {
+    const ProbePoller::Frame f = p.next_request(now);
+    if (!f.empty())
+      (f[0] == 1 ? asked1 : asked2)++;
+    p.timed_out(now, a);  // neither ever answers
+  }
+  CHECK(asked1 >= 20);  // every 5 s for 2 min
+  CHECK(asked2 <= 3);   // at start, then about once a minute
+  CHECK(asked2 >= 2);
+}
+
+TEST_CASE("probe poll: an unused probe that answers is still read every poll") {
+  ProbePoller p;
+  p.set_addresses({7});
+  p.set_used({});
+  ProbeAnswer a;
+  int read = 0;
+  for (uint32_t now = 0; now < 60 * 1000; now += 50) {
+    const ProbePoller::Frame f = p.next_request(now);
+    if (!f.empty() && feed_all(p, answer(7, 250, 500), now + 20, a))
+      read++;
+  }
+  CHECK(read >= 11);
+}

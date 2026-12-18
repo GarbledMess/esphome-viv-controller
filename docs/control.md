@@ -5,6 +5,7 @@
 - **Zones** are probes: one XY-MD0x probe each, by its Modbus address. You add, change and remove them on the controller's page (**Zones**), with no rebuild; up to 16. Each zone has:
   - a **name**, and a stable **id** that never changes or gets reused (jobs and Home Assistant's actions name a zone by it)
   - its **probe address** (1–247, one probe per zone)
+  - **A silent probe nothing uses** (no heater that isn't Off heats its zone) is only asked about once a minute, so an unplugged or spare probe doesn't fill the bus and the log with timeouts. A probe a heater uses is asked every 5 s, so a glitch clears well before it counts as lost (30 s), and any probe that answers is read every 5 s.
   - a **schedule** (up to 12 points per day)
   - a **min temperature** (5–50 °C) and a **max temperature** (20–55 °C), at least 1 °C apart
 - **Heaters 1–4** are the four dimmer channels, fixed by the hardware.

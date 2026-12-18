@@ -77,7 +77,7 @@
       <h4>Self-tests: the controller checks its own safety hardware</h4>
       <p>The dimmer's zero-cross signal only exists while mains reaches it, so it shows directly whether the SCRAM relay is passing power. The ESP32's hardware pulse counter reads it on the dimmer's own pin without disturbing the dimmer.</p>
       <p class="fix"><b>Checks:</b>
-        <b>SCRAM relay stuck closed</b> (welded): relay off but mains still at the dimmer, checked at every boot, whenever no heater is active, after every trip, and in a <b>scheduled proof test</b>, 12:00 daily by default and set with a cron picker on /schedule (lamps and aux off for 10–25 s, then everything resumes where it was).
+        <b>SCRAM relay stuck closed</b> (welded): relay off but mains still at the dimmer, checked at every boot, whenever no heater is active, after every trip, and in a <b>scheduled proof test</b>, 12:00 daily by default and set with a cron picker on the Tests page (lamps and aux off for 15–35 s, then everything resumes where it was).
         <b>No mains at the dimmer</b> with the relay on: relay not closing, a blown fuse or a loose wire.
         <b>Stuck probe</b>: a reading unchanged for an hour while its lamps' output swung by 30 points or more is treated as a failed probe.
         <b>Clock battery</b>: the DS3231 came up without valid time after it had been set before.
@@ -130,7 +130,7 @@
     <div class="item fixed"><span class="chip">Fixed</span><div>
       <h4>The local web pages had no login</h4>
       <p>Anyone on your network could change settings or press SCRAM reset: unlikely, but a huge impact.</p>
-      <p class="fix"><b>Fix:</b> every page and API on the device, including <code>/schedule</code>, its data API and log downloads, now asks for a username and password (set in <code>secrets.yaml</code>). It uses digest authentication, so the password never crosses the network in plain form. Home Assistant uses its own encrypted key, and the fallback access point has its own password.</p>
+      <p class="fix"><b>Fix:</b> every page and API on the device, including the controller's page, its data API and log downloads, now asks for a username and password (set in <code>secrets.yaml</code>). It uses digest authentication, so the password never crosses the network in plain form. Home Assistant uses its own encrypted key, and the fallback access point has its own password.</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
@@ -167,7 +167,7 @@
   <text x="42" y="210">PID per heater, min boost, max throttle</text>
   <text x="42" y="232">Soft start · probe and SCRAM gates</text>
   <text x="42" y="254">Safety supervisor → SCRAM latch</text>
-  <text x="42" y="276">Web UI at /schedule · JSON API</text>
+  <text x="42" y="276">Web page at its address · JSON API</text>
   <text x="42" y="298">microSD binary log · 24 h graphs</text>
   <text x="42" y="320">Jobs: aux relays or HA actions</text>
   <text class="t-acc t-b" x="42" y="352">Runs alone: no HA or internet needed</text>
@@ -780,7 +780,7 @@
   <div class="cols">
     <div class="card"><h3>Main loop (core 1)</h3><p class="note">Probe polling, schedules, PID, the output chain, the safety supervisor and self-tests, jobs, and the Home Assistant API. Watchdog-protected: a hang resets the chip and every output drops.</p></div>
     <div class="card"><h3>SD logger task (core 0)</h3><p class="note">Writes one 32-byte record a minute into fixed-slot daily files, in 5-minute batches. The main loop only drops records into a queue and never waits, so a slow or missing card can't delay control.</p></div>
-    <div class="card"><h3>Web server task</h3><p class="note">Serves <code>/</code> (every control) and <code>/schedule</code> (editor, graphs, history, search, log downloads). Changes are validated there and applied on the main loop.</p></div>
+    <div class="card"><h3>Web server task</h3><p class="note">Serves the controller's page at <code>/</code> (zones, heaters, aux, jobs, tests, settings, logs) and ESPHome's own entity page at <code>/?entities</code>. Changes are validated there and applied on the main loop.</p></div>
   </div>
 </section>
 
@@ -851,8 +851,8 @@
   <line class="w w-flow" x1="955" y1="220" x2="955" y2="192" marker-end="url(#a5)"/>
   <rect class="bx" x="40" y="40" width="290" height="110"/>
   <text class="t-b" x="52" y="64">Any browser on your network</text>
-  <text class="t-m" x="52" y="90">/</text><text class="t-s" x="76" y="90">every control and setting</text>
-  <text class="t-m" x="52" y="112">/schedule</text><text class="t-s" x="128" y="112">editor, graphs, logs</text>
+  <text class="t-m" x="52" y="90">/</text><text class="t-s" x="76" y="90">the page: every control, graphs, logs</text>
+  <text class="t-m" x="52" y="112">/?entities</text><text class="t-s" x="138" y="112">ESPHome's own list</text>
   <line class="w w-flow" x1="330" y1="95" x2="408" y2="95" marker-start="url(#a5)" marker-end="url(#a5)"/>
   <text class="t-ms" x="340" y="88">HTTP, login</text>
   <rect class="bx" x="40" y="190" width="290" height="70"/>
@@ -890,10 +890,10 @@
     <li><b>Each dimmer channel</b> with a lamp at 10–15 % in Manual, inside a guard: the lamp glows evenly with no flicker. Confirm the 4-second soft start when you raise it to 100 %. Then press <b>Run self-test</b>: the log should say "Relay self-test: SCRAM relay passed".</li>
     <li><b>Relay wiring check, mains disconnected.</b> A continuity meter between the supply live and the dimmer's AC-IN L reads open (the relay is off without power). Trace the wire: supply L → watcher relay COM, NO (or the link) → SCRAM COM, NO → dimmer AC-IN L, with nothing bypassing the relays.</li>
     <li><b>Link test, per heater.</b> Every other heater Off; this heater Manual 30 % for 10 minutes. Only its own zone should rise. Repeat for each heater, and whenever you move a lamp or change a link.</li>
-    <li><b>Set limits, then schedules,</b> then switch heaters to Auto. Watch the first day's target and actual on the <code>/schedule</code> page.</li>
+    <li><b>Set limits, then schedules,</b> then switch heaters to Auto. Watch the first day's target and actual on the controller's page (Zones).</li>
     <li><b>Watcher, if fitted.</b> Flash <code>packages/viv-watcher.yaml</code> and wire its serial pair (LOLIN 42 → C3 7, C3 10 → LOLIN 18). Turn on "Independent watcher fitted" on the controller: it sends the watcher what to watch (the probes of heated zones, with their cut-offs) and the Tests page should say "Up to date". Press <b>Run self-test</b>: the log should end "watcher back, passed". Then test it for real once: set one cut-off just below that zone's temperature; the watcher should cut and the controller trip SCRAM. Reset both.</li>
     <li><b>Nothing to tune.</b> Each heater tunes itself once it has held a flat part of its schedule, and retunes when the season or the lamp changes how much power it needs (typically ±0.5 °C of deliberate swing for 1–10 hours each time). The event log shows each start, its reason and the result. Leave "Automatic PID tuning" on.</li>
-    <li><b>In Home Assistant,</b> adopt the device and tick "Allow the device to perform Home Assistant actions". Set up jobs on the <code>/schedule</code> page; an alert job on "any alarm" with <code>{alarms}</code> in its message covers notifications.</li>
+    <li><b>In Home Assistant,</b> adopt the device and tick "Allow the device to perform Home Assistant actions". Set up jobs on the controller's page (Jobs); an alert job on "any alarm" with <code>{alarms}</code> in its message covers notifications.</li>
   </ol>
 </section>
 

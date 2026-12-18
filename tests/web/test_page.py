@@ -631,8 +631,11 @@ def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
 def test_manual_relay_test_holds_the_relay_and_shows_it_live(page, mock):
     _, device = mock
     go(page, "tests")
-    page.wait_for_function("document.querySelector('#test-relay output') && "
-                           "document.querySelector('#test-relay output').textContent === 'Closed'")
+    open_test(page, "test-relay")
+    page.wait_for_function(
+        "document.querySelector('#test-relay output') && "
+        "document.querySelector('#test-relay output').textContent === 'Closed'"
+    )
     assert "100 pulses a second" in page.inner_text("#test-relay")
     page.get_by_label("SCRAM relay").select_option("Hold SCRAM relay open")
     saved_says(page, "#test-relay", "Saved")
@@ -640,8 +643,11 @@ def test_manual_relay_test_holds_the_relay_and_shows_it_live(page, mock):
     # What the device does next: the readings follow within a couple of seconds.
     device.entities[("binary_sensor", "Heater power (SCRAM closed)")]["value"] = False
     device.entities[("sensor", "Dimmer mains (zero-cross)")]["value"] = 0
-    page.wait_for_function("[...document.querySelectorAll('#test-relay output')].map(o => o.textContent)"
-                           ".join('|') === 'Open|0 pulses a second'", timeout=5000)
+    page.wait_for_function(
+        "[...document.querySelectorAll('#test-relay output')].map(o => o.textContent)"
+        ".join('|') === 'Open|0 pulses a second'",
+        timeout=5000,
+    )
     device.entities[("select", "Manual relay test")]["value"] = "Automatic"
     device.entities[("binary_sensor", "Heater power (SCRAM closed)")]["value"] = True
     device.entities[("sensor", "Dimmer mains (zero-cross)")]["value"] = 100
