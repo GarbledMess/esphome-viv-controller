@@ -1,7 +1,7 @@
 // The Probes tab: every probe on the RS485 bus (GET /api/probes), found with "Find probes", which
 // zone uses each, and changing a probe's address (POST /api/probes). XY-MD02s come set to address
-// 1 and take a new address at their next power-on, so new ones are added one at a time; an
-// address where several answer at once is flagged (their replies collide).
+// 1; the controller gives a new one there the next free address by itself (probe_poll.h), which it
+// takes when next powered on. Several new ones at once collide at 1, and are flagged.
 
 import { getJson, postForm } from './api.js';
 import { $, h, show } from './dom.js';
@@ -12,7 +12,7 @@ import { addZoneFor } from './zoneedit.js';
 const SCANNING_EVERY = 1000;
 const IDLE_EVERY = 10000;
 const ADDRESS_MAX = 247;
-const FACTORY = 1;  // every new XY-MD02's address
+const NEW_ADDRESS = 1;  // every new XY-MD02's address: never a zone's
 
 let probes = null;  // the last /api/probes
 let open = '';  // the address whose item is open, as text
@@ -32,7 +32,7 @@ const zoneAddresses = () => (app.state?.zones || []).map((z) => z.address);
 /** The lowest address above the one new probes come with that no zone and no probe uses. */
 function nextFree() {
   const used = new Set([...zoneAddresses(), ...(probes?.found || []).map((p) => p.address)]);
-  for (let a = FACTORY + 1; a <= ADDRESS_MAX; a++) if (!used.has(a)) return a;
+  for (let a = NEW_ADDRESS + 1; a <= ADDRESS_MAX; a++) if (!used.has(a)) return a;
   return 0;
 }
 
@@ -43,8 +43,8 @@ function setMsg(el, text, ok) {
 
 async function changeAddress(item, from) {
   const to = Number(item.to.value);
-  if (!Number.isInteger(to) || to < 1 || to > ADDRESS_MAX) {
-    setMsg(item.msg, 'The new address must be 1–247', false);
+  if (!Number.isInteger(to) || to <= NEW_ADDRESS || to > ADDRESS_MAX) {
+    setMsg(item.msg, 'The new address must be 2–247 (1 is where new probes arrive)', false);
     return;
   }
   if (probes.found.some((p) => p.address === to)) {
@@ -61,7 +61,7 @@ async function changeAddress(item, from) {
 
 function makeProbe([key]) {
   const item = makeItem(`probe-${key}`, `probes/${key}`, 'probes');
-  item.to = h('input', { type: 'number', min: 1, max: ADDRESS_MAX, step: 1, id: `probe-${key}-to`, inputmode: 'numeric' });
+  item.to = h('input', { type: 'number', min: NEW_ADDRESS + 1, max: ADDRESS_MAX, step: 1, id: `probe-${key}-to`, inputmode: 'numeric' });
   item.msg = h('p', { class: 'msg', 'aria-live': 'polite' });
   item.add = h('button', { class: 'btn', onclick: () => addZoneFor(Number(key)) }, 'Add as zone');
 
@@ -78,10 +78,19 @@ function makeProbe([key]) {
   return item;
 }
 
+/** A new probe at address 1, being given its own: what's happening, instead of its readings. */
+function newProbeText() {
+  const r = probes.readdress || {};
+  const mine = r.from === NEW_ADDRESS && (r.state === 'checking' || r.state === 'power_cycle');
+  if (!mine) return `New probe: being given address ${probes.next || '…'}`;
+  return `New probe, given address ${r.to}: unplug it and plug it back in to finish`;
+}
+
 function updateProbe(item, [key, p]) {
-  item.name.textContent = `Probe ${key}`;
-  item.sub.textContent = summary(p);
-  show(item.add, !p.zone);
+  const isNew = p.address === NEW_ADDRESS && !p.zone;
+  item.name.textContent = isNew ? 'New probe' : `Probe ${key}`;
+  item.sub.textContent = isNew ? newProbeText() : summary(p);
+  show(item.add, !p.zone && !isNew);
   item.zone = p.zone;
   if (!item.to.value) item.to.value = nextFree() || '';
   item.setOpen(open === key);
@@ -89,6 +98,14 @@ function updateProbe(item, [key, p]) {
 
 /** The readdress line: what happened to the last change of address. */
 function readdressText(r) {
+  if (r.from === NEW_ADDRESS) {
+    const fresh = {
+      checking: `New probe found: giving it address ${r.to}…`,
+      done: `The new probe is now probe ${r.to}: open it below to add it as a zone.`,
+      power_cycle: `New probe found and given address ${r.to}. Unplug it and plug it back in to finish.`,
+    };
+    return fresh[r.state] || '';
+  }
   const texts = {
     checking: `Changing probe ${r.from} to ${r.to}: checking for it at ${r.to}…`,
     done: `Probe ${r.from} now answers at ${r.to}.`,
@@ -100,10 +117,14 @@ function readdressText(r) {
 /** The warning for addresses where the replies came back garbled. */
 function garbledText(addresses) {
   if (addresses.length === 0) return '';
-  const zoned = app.state?.zones?.find((z) => z.address === FACTORY && addresses.includes(FACTORY));
+  const zoned = app.state?.zones?.find((z) => z.address === NEW_ADDRESS && addresses.includes(NEW_ADDRESS));
   if (zoned) {
     return `A new probe is answering at address 1 together with ${zoned.name}'s probe, so neither can be read. `
       + `Unplug ${zoned.name}'s probe, give the new one an address of its own here, then plug ${zoned.name}'s back in.`;
+  }
+  if (addresses.length === 1 && addresses[0] === NEW_ADDRESS) {
+    return 'Two or more new probes are plugged in at once, so none can be read and none can be given an address. '
+      + 'Unplug all but one: each one is given its own address as it\'s plugged in on its own.';
   }
   const where = addresses.length === 1 ? `address ${addresses[0]}` : `addresses ${addresses.join(', ')}`;
   return `More than one probe seems to be answering at ${where}: their replies collide, so none can be read. `

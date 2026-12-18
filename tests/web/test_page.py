@@ -285,15 +285,20 @@ def test_add_a_zone(page, mock):
     assert page.inner_text("#zcount") == "3 of 16"
     page.click("#zadd")
     assert page.is_visible("#znew")
-    assert page.input_value("#znaddr") == "4"  # the first address no zone uses
+    assert page.input_value("#znaddr") == "5"  # the first address no zone uses (never 1)
     page.fill("#znname", "Hide")
-    page.fill("#znaddr", "2")
+    page.fill("#znaddr", "3")
     page.click("#znsave")
-    assert page.inner_text("#znmsg") == "Probe 2 is already Cool end's"
-    page.fill("#znaddr", "4")
+    assert page.inner_text("#znmsg") == "Probe 3 is already Cool end's"
+    page.fill("#znaddr", "1")
+    page.click("#znsave")
+    page.wait_for_function(
+        "document.querySelector('#znmsg').textContent.startsWith('address 1 is where new probes arrive')"
+    )
+    page.fill("#znaddr", "5")
     page.click("#znsave")
     page.wait_for_selector("#zone-4 .item-name:text('Hide')")
-    assert device.posts[-1] == ("/api/zones", {"op": "add", "name": "Hide", "address": "4", "min": "20", "max": "40"})
+    assert device.posts[-1] == ("/api/zones", {"op": "add", "name": "Hide", "address": "5", "min": "20", "max": "40"})
     page.wait_for_selector("#zone-4-body #zp-settings:not([hidden])")  # opened at its settings
     assert page.input_value("#zsname") == "Hide"
     assert page.inner_text("#zone-4 .chip") == "Probe not reporting"
@@ -306,7 +311,7 @@ def test_add_a_zone(page, mock):
 def test_change_a_zone(page, mock):
     _, device = mock
     open_zone(page, 2, "settings")
-    assert page.input_value("#zsaddr") == "2"
+    assert page.input_value("#zsaddr") == "3"
     page.fill("#zsname", "Cool side")
     page.fill("#zsmin", "21")
     page.fill("#zsmax", "21.5")
@@ -317,7 +322,7 @@ def test_change_a_zone(page, mock):
     page.wait_for_selector("#zone-2 .item-name:text('Cool side')")
     assert device.posts[-1] == (
         "/api/zones",
-        {"op": "edit", "id": "2", "name": "Cool side", "address": "2", "min": "21", "max": "38"},
+        {"op": "edit", "id": "2", "name": "Cool side", "address": "3", "min": "21", "max": "38"},
     )
     restore_zones(device)
 
@@ -685,7 +690,7 @@ def test_watcher_card_lists_the_probes_it_watches_by_zone(page, mock):
     assert page.inner_text("#wsync") == "Up to date"
     page.wait_for_function("document.querySelector('#wallows').textContent === 'Yes'")
     sub = page.inner_text("#wz-1 .item-sub")
-    assert sub == "Probe 1 · cut-off 54.0 °C (default) · 30.1 °C"  # max 42 + margin 10 + 2
+    assert sub == "Probe 2 · cut-off 54.0 °C (default) · 30.1 °C"  # max 42 + margin 10 + 2
     assert page.is_hidden("#wnone")
     # A zone no heater heats isn't watched; with none, there's nothing to watch.
     device.state["heaters"][1]["links"] = []
@@ -808,7 +813,7 @@ def test_probes_are_found_and_shown_with_their_zone(page, mock):
     assert ("/api/probes", {"op": "scan"}) in device.posts
     finish_scan(device)
     page.wait_for_function("document.querySelectorAll('#probelist .item').length === 4", timeout=5000)
-    assert page.locator("#probelist .item-name").all_inner_texts() == ["Probe 1", "Probe 2", "Probe 3", "Probe 7"]
+    assert page.locator("#probelist .item-name").all_inner_texts() == ["Probe 2", "Probe 3", "Probe 4", "Probe 7"]
     subs = page.locator("#probelist .item-sub").all_inner_texts()
     assert subs[0] == "30.1 °C · 60.0 % RH · used by Hot end"
     assert subs[3] == "24.5 °C · 71.0 % RH · not in a zone"
@@ -829,28 +834,54 @@ def test_probes_answering_together_are_flagged(page, mock):
     page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)
 
 
-def test_a_zones_probe_takes_its_zone_to_a_new_address(page, mock):
+def test_new_probes_get_an_address_and_two_at_once_are_explained(page, mock):
     _, device = mock
-    device.collide = {1}  # a new probe plugged in beside Hot end's, both at address 1
+    device.collide = {1}  # two new probes plugged in at once
     finish_scan(device)
     go(page, "probes")
     page.wait_for_selector("#pgarbled:not([hidden])")
-    assert "together with Hot end's probe" in page.inner_text("#pgarbled")
-    device.collide = set()
+    assert page.inner_text("#pgarbled").startswith("Two or more new probes are plugged in at once")
+    device.collide = set()  # one unplugged: the other is given the next free address
+    device.bus[1] = (22.0, 55.0)
     finish_scan(device)
+    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
     page.click("#pfind")
     finish_scan(device)
+    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
     page.wait_for_selector("#probe-1")
+    assert page.inner_text("#probe-1 .item-name") == "New probe"
+    assert (
+        page.inner_text("#probe-1 .item-sub") == "New probe, given address 5: unplug it and plug it back in to finish"
+    )
+    page.wait_for_function("document.querySelector('#pre').textContent.includes('given address 5. Unplug it')")
     page.click("#probe-1 .item-toggle")
     page.wait_for_selector("#probe-1-body:not([hidden])")
-    assert page.locator("#probe-1-body button:visible").all_inner_texts() == ["Change"]  # in a zone already
-    page.fill("#probe-1-to", "4")
-    page.click("#probe-1-body button:has-text('Change')")
-    page.wait_for_selector("#probe-4", timeout=15000)
-    assert ("/api/probes", {"op": "move", "from": "1", "to": "4"}) in device.posts
-    assert page.locator("#probe-4 .item-sub").inner_text().endswith("used by Hot end")
-    device.bus[1] = device.bus.pop(4)
-    device.state["zones"][0]["address"] = 1
+    assert page.locator("#probe-1-body button:visible").all_inner_texts() == ["Change"]  # not a zone at 1
+    device.bus.pop(1)
+    device.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
+    finish_scan(device)
+
+
+def test_a_zones_probe_takes_its_zone_to_a_new_address(page, mock):
+    _, device = mock
+    finish_scan(device)
+    go(page, "probes")
+    page.wait_for_selector("#probe-2")
+    page.click("#probe-2 .item-toggle")
+    page.wait_for_selector("#probe-2-body:not([hidden])")
+    assert page.locator("#probe-2-body button:visible").all_inner_texts() == ["Change"]  # in a zone already
+    page.fill("#probe-2-to", "1")
+    page.click("#probe-2-body button:has-text('Change')")
+    page.wait_for_function(
+        "document.querySelector('#probe-2 .msg').textContent.includes('1 is where new probes arrive')"
+    )
+    page.fill("#probe-2-to", "5")
+    page.click("#probe-2-body button:has-text('Change')")
+    page.wait_for_selector("#probe-5", timeout=15000)
+    assert ("/api/probes", {"op": "move", "from": "2", "to": "5"}) in device.posts
+    assert page.locator("#probe-5 .item-sub").inner_text().endswith("used by Hot end")
+    device.bus[2] = device.bus.pop(5)
+    device.state["zones"][0]["address"] = 2
     finish_scan(device)
 
 
@@ -861,7 +892,7 @@ def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
     page.wait_for_selector("#probe-7")
     page.click("#probe-7 .item-toggle")
     page.wait_for_selector("#probe-7-body:not([hidden])")
-    page.fill("#probe-7-to", "2")
+    page.fill("#probe-7-to", "3")
     page.click("#probe-7-body button:has-text('Change')")
     page.wait_for_function("document.querySelector('#probe-7 .msg').textContent.includes('already on the bus')")
     page.fill("#probe-7-to", "9")

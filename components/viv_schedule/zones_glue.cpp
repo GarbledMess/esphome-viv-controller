@@ -378,6 +378,9 @@ bool VivSchedule::has_zone(uint16_t id) {
 // ---------------------------------------------------------------------------
 std::string VivSchedule::queue_zone_change(const std::string &op, const ZoneDef &z) {
   std::string err;
+  if (op != "remove" && z.address == viv_core::PROBE_NEW_ADDRESS)
+    return "address 1 is where new probes arrive (the controller gives each one an address of its own): "
+           "pick the probe's own address";
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
     if (op == "add")

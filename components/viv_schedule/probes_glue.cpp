@@ -15,6 +15,9 @@ namespace viv_schedule {
 
 namespace {
 
+const char *const NEW_ADDRESS_TAKEN =
+    "address 1 is where new probes arrive: the controller gives each one an address of its own";
+
 const char *readdress_text(viv_core::Readdress r) {
   switch (r) {
     case viv_core::Readdress::PENDING:
@@ -50,6 +53,7 @@ void VivSchedule::probes_tick_() {
   doc["scanning"] = p.scanning();
   doc["at"] = p.scan_position();
   doc["max"] = viv_core::PROBE_ADDRESS_MAX;
+  doc["next"] = p.next_free();  // what a new probe at address 1 would be given
   JsonArray found = doc["found"].to<JsonArray>();
   for (const viv_core::ProbeAnswer &a : p.found()) {
     JsonObject o = found.add<JsonObject>();
@@ -106,6 +110,8 @@ std::string VivSchedule::readdress_problem_(long from, long to) {
     return "addresses are 1 to 247";
   if (from == to)
     return "that's already its address";
+  if (to == viv_core::PROBE_NEW_ADDRESS)
+    return NEW_ADDRESS_TAKEN;
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
     if (this->zones_.by_address(static_cast<uint8_t>(to)) != nullptr)

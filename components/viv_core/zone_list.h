@@ -25,6 +25,9 @@ static constexpr int MAX_ZONES = 16;
 static constexpr size_t ZONE_NAME_MAX = 24;
 static constexpr uint8_t PROBE_ADDRESS_MIN = 1;
 static constexpr uint8_t PROBE_ADDRESS_MAX = 247;
+/// Every new XY-MD02's address. Never a zone's: a new probe arriving there is given the next free
+/// address by the controller (probe_poll.h), so it can't collide with one already in use.
+static constexpr uint8_t PROBE_NEW_ADDRESS = 1;
 /// The limits a zone's min and max may be set to (the old "Zone N min/max temperature" ranges).
 static constexpr float ZONE_MIN_LOW = 5.0f;
 static constexpr float ZONE_MIN_HIGH = 50.0f;

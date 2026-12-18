@@ -38,7 +38,7 @@ function problem(f, self) {
 /** The lowest address no zone uses: a new probe's likely address. */
 function freeAddress() {
   const used = new Set(app.state.zones.map((z) => z.address));
-  let a = 1;
+  let a = 2;  // 1 is where new probes arrive: never a zone's
   while (used.has(a) && a < ADDRESS_MAX) a++;
   return a;
 }

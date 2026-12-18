@@ -70,9 +70,16 @@ TEST_CASE("probe poll: a probe that doesn't answer times out, and an answer from
   REQUIRE(p.timed_out(600, a));
   CHECK(a.address == 3);
   CHECK_FALSE(a.ok);
-  CHECK(p.next_request(700).empty());  // quiet, then not due until 5 s after it was asked
-  CHECK(p.next_request(4900).empty());
-  CHECK_FALSE(p.next_request(5000).empty());
+  // Asked again 5 s after it was asked, give or take one check of address 1 for a new probe.
+  uint32_t again = 0;
+  for (uint32_t now = 700; now < 7000 && again == 0; now += 10) {
+    const ProbePoller::Frame f = p.next_request(now);
+    if (!f.empty() && f[0] == 3)
+      again = now;
+    p.timed_out(now, a);
+  }
+  CHECK(again >= 5000);
+  CHECK(again <= 5000 + POLL_TIMEOUT_MS + POLL_GAP_MS);
 }
 
 TEST_CASE("probe poll: a corrupted answer is dropped; a new address is asked at once; a dropped one forgotten") {
@@ -121,8 +128,9 @@ TEST_CASE("probe poll: an unused probe that answers is still read every poll") {
   int read = 0;
   for (uint32_t now = 0; now < 60 * 1000; now += 50) {
     const ProbePoller::Frame f = p.next_request(now);
-    if (!f.empty() && feed_all(p, answer(7, 250, 500), now + 20, a))
+    if (!f.empty() && f[0] == 7 && feed_all(p, answer(7, 250, 500), now + 20, a))
       read++;
+    p.timed_out(now, a);  // address 1, checked for a new probe: nothing there
   }
   CHECK(read >= 11);
 }
@@ -282,4 +290,94 @@ TEST_CASE("probe poll: the zones' probes are listed without a scan, with their l
   REQUIRE(feed_all(p, answer(1, 262, 540), 5020, a));
   REQUIRE(p.found().size() == 1);
   CHECK(p.found()[0].temperature == doctest::Approx(26.2f));
+}
+
+namespace {
+/// A probe bus where each probe has the address it answers at; a readdress frame is remembered
+/// and only taken at the next power-on (power_cycle), as an XY-MD02 does.
+struct Bus {
+  std::vector<uint8_t> at;       // each probe's address now
+  std::vector<uint8_t> pending;  // each probe's address after its next power-on
+  void plug(uint8_t address) {
+    at.push_back(address);
+    pending.push_back(address);
+  }
+  void power_cycle() { at = pending; }
+  void run(ProbePoller &p, uint32_t &now, uint32_t ms) {
+    ProbeAnswer a;
+    for (const uint32_t end = now + ms; now < end; now += 10) {
+      const ProbePoller::Frame f = p.next_request(now);
+      if (!f.empty() && f[1] == 0x06) {
+        for (size_t i = 0; i < at.size(); i++)
+          if (at[i] == f[0])
+            pending[i] = f[5];  // every probe at that address takes it
+      } else if (!f.empty()) {
+        const auto n = std::count(at.begin(), at.end(), f[0]);
+        if (n == 1)
+          feed_all(p, answer(f[0], 250, 500), now + 5, a);
+        else if (n > 1)
+          feed_all(p, collided(answer(f[0], 250, 500), answer(f[0], 213, 671)), now + 5, a);
+      }
+      p.timed_out(now, a);
+    }
+  }
+};
+
+bool listed(const ProbePoller &p, uint8_t address) {
+  return std::any_of(p.found().begin(), p.found().end(),
+                     [address](const ProbeAnswer &f) { return f.address == address; });
+}
+}  // namespace
+
+TEST_CASE("probe poll: a new probe at address 1 is given the next free address by itself") {
+  ProbePoller p;
+  p.set_addresses({2});  // a zone's probe at 2
+  Bus bus;
+  bus.plug(2);
+  uint32_t now = 0;
+  bus.run(p, now, 10 * 1000);
+  CHECK_FALSE(listed(p, 1));
+  bus.plug(1);  // a new one
+  bus.run(p, now, 10 * 1000);
+  CHECK(bus.pending.back() == 3);  // 2 is the zone's: the lowest free one is 3
+  CHECK(p.readdress_state() == Readdress::NOT_YET);
+  CHECK(listed(p, 1));  // answers at 1 until it's power-cycled...
+  bus.run(p, now, 30 * 1000);
+  CHECK(bus.pending.back() == 3);  // ...and isn't readdressed again meanwhile
+  bus.power_cycle();
+  bus.run(p, now, 10 * 1000);
+  CHECK(p.readdress_state() == Readdress::DONE);
+  CHECK(listed(p, 3));
+  CHECK_FALSE(listed(p, 1));  // gone from 1
+  bus.plug(1);                // the next new one gets the next address
+  bus.run(p, now, 10 * 1000);
+  CHECK(bus.pending.back() == 4);
+}
+
+TEST_CASE("probe poll: two new probes plugged in together are left alone and flagged") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(1);
+  bus.plug(1);
+  uint32_t now = 0;
+  bus.run(p, now, 20 * 1000);
+  CHECK(bus.pending == std::vector<uint8_t>{1, 1});  // no change sent: both would take it
+  CHECK(p.garbled() == std::vector<uint8_t>{1});
+  bus.at.pop_back();  // one unplugged
+  bus.pending.pop_back();
+  bus.run(p, now, 10 * 1000);
+  CHECK(bus.pending == std::vector<uint8_t>{2});
+  CHECK(p.garbled().empty());
+}
+
+TEST_CASE("probe poll: nothing is ever given address 1, and a zone at 1 is left alone") {
+  ProbePoller p;
+  CHECK_FALSE(p.readdress(5, PROBE_NEW_ADDRESS));
+  ProbePoller old;
+  old.set_addresses({1});  // a zone set up before zones couldn't use 1
+  Bus bus;
+  bus.plug(1);
+  uint32_t now = 0;
+  bus.run(old, now, 20 * 1000);
+  CHECK(bus.pending == std::vector<uint8_t>{1});
 }

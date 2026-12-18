@@ -140,7 +140,7 @@ def initial_zones() -> list[dict]:
         {
             "id": n,
             "name": z,
-            "address": n,
+            "address": n + 1,  # 1 is where new probes arrive: never a zone's
             "fresh": True,
             "temp": 30.1,
             "humidity": 60.0,
@@ -381,7 +381,7 @@ class Device:
         }
         self.watch_cuts: dict[int, float] = {}  # zone id -> its own cut-off
         # The probe bus: what Find probes would find (address -> reading), and the last scan.
-        self.bus = {1: (30.1, 60.0), 2: (30.1, 60.0), 3: (30.1, 60.0), 7: (24.5, 71.0)}
+        self.bus = {2: (30.1, 60.0), 3: (30.1, 60.0), 4: (30.1, 60.0), 7: (24.5, 71.0)}
         self.probes = {"available": True, "scanning": False, "at": 0, "max": PROBE_ADDRESS_MAX, "found": []}
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
         self.probes["garbled"] = []
@@ -439,7 +439,9 @@ def probes_json(device: Device) -> dict:
     """GET /api/probes: the last scan's finds, with the zone using each."""
     zones = {z["address"]: z["name"] for z in device.state["zones"]}
     found = [{**p, "zone": zones.get(p["address"])} for p in device.probes["found"]]
-    return {**device.probes, "found": found}
+    used = set(zones) | {p["address"] for p in found}
+    nxt = next((a for a in range(2, PROBE_ADDRESS_MAX + 1) if a not in used), 0)
+    return {**device.probes, "found": found, "next": nxt}
 
 
 def finish_scan(device: Device) -> None:
@@ -458,6 +460,7 @@ def readdress_problem(device: Device, q: dict) -> str:
     zones = {z["address"] for z in device.state["zones"]}
     problems = [
         (not 1 <= dst <= PROBE_ADDRESS_MAX or src == dst, "addresses are 1 to 247"),
+        (dst == 1, "address 1 is where new probes arrive"),
         (src in device.probes["garbled"], f"more than one probe answers at address {src}"),
         (dst in zones, f"a zone already uses probe {dst}"),
         (q["op"] == "move" and src not in zones, f"no zone uses probe {src}"),
@@ -637,23 +640,27 @@ def post_job(device: Device, q: dict) -> tuple[dict, int]:
     return edit_job(job, q)
 
 
+NEW_ADDRESS_REFUSED = (
+    "address 1 is where new probes arrive (the controller gives each one an address of its own): "
+    "pick the probe's own address"
+)
+
+
 def zone_problem(device: Device, q: dict, self_id: int) -> str:
-    """What the controller would refuse in a zone (zone_list.cpp), roughly."""
+    """What the controller would refuse in a zone (zone_list.cpp, zones_glue.cpp), roughly."""
     others = [z for z in device.state["zones"] if z["id"] != self_id]
     name = q.get("name", "").strip()
     address = int(q.get("address") or 0)
-    if not name:
-        return "a zone needs a name"
-    if any(z["name"].lower() == name.lower() for z in others):
-        return f"there's already a zone called {name}"
-    if not 1 <= address <= 247:
-        return "the probe address must be 1–247"
     owner = next((z for z in others if z["address"] == address), None)
-    if owner:
-        return f"probe {address} is already {owner['name']}'s"
-    if float(q["max"]) - float(q["min"]) < 1:
-        return "max must be at least 1 °C above min"
-    return ""
+    problems = [
+        (not name, "a zone needs a name"),
+        (any(z["name"].lower() == name.lower() for z in others), f"there's already a zone called {name}"),
+        (not 1 <= address <= 247, "the probe address must be 1–247"),
+        (address == 1, NEW_ADDRESS_REFUSED),
+        (owner is not None, f"probe {address} is already {owner['name'] if owner else ''}'s"),
+        (float(q.get("max") or 0) - float(q.get("min") or 0) < 1, "max must be at least 1 °C above min"),
+    ]
+    return next((text for bad, text in problems if bad), "")
 
 
 def add_zone(device: Device, q: dict) -> tuple[dict, int]:

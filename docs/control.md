@@ -71,16 +71,18 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 **Find probes** asks every address from 1 to 247 once, in between the zones' own readings (which
 carry on as normal), and takes about 3 minutes. Probes already in a zone are always listed.
 
-XY-MD02s come set to address 1, so several new ones on the bus at once all answer together and
-garble each other. Add them one at a time:
+**Adding a probe:** plug it in. Every XY-MD02 comes set to address 1, and the controller checks
+address 1 every 3 seconds. When a probe answers there on its own, it's given the lowest address no
+zone and no listed probe uses (2, then 3, …), and shows on the page as **New probe**. An XY-MD02
+takes a new address at its next power-on, so unplug it and plug it back in: it then shows as that
+probe, ready for **Add as zone**. Address 1 is never a zone's, and nothing is given it, so it's
+always free for the next new probe.
 
-1. Plug in one new probe and press **Find probes**: it shows up at address 1.
-2. Open it, **Change its address to** a free number, and press **Change**.
-3. Unplug the probe and plug it back in: an XY-MD02 takes its new address at its next power-on.
-   (The page tries the new address for a few seconds and says if it's already answering.)
-4. **Find probes** again: it's now at its new address. **Add as zone** opens a new zone with that
-   address filled in.
-5. Repeat for the next probe.
+**Plug new probes in one at a time.** Two or more new ones plugged in together all answer at address
+1 at once, so none can be read or told apart: the page says so, and nothing is changed until all
+but one are unplugged. (XY-MD02s have no serial number or other way to tell them apart on the bus.)
+
+You can still give any probe another address yourself (**Change its address to**, 2–247).
 
 Changing the address of a probe a zone uses takes the zone with it: the zone's heaters are at 0
 until the probe, unplugged and plugged back in, answers at its new address.
@@ -100,6 +102,9 @@ another Find probes) usually shows them.
 
 `packages/probe-readdress.yaml` (a one-off firmware just for re-addressing) is no longer needed,
 but still works.
+
+A zone set up on address 1 by earlier firmware keeps working, but while one does, new probes aren't
+given addresses: move it (**Change its address to**) to turn that back on.
 
 ## Adding, changing and removing zones
 
