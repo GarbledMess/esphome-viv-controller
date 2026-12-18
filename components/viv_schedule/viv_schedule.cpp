@@ -28,14 +28,29 @@ static constexpr uint32_t RELAY_SAVE_MINUTES = 30;            // relay statistic
 // ---------------------------------------------------------------------------
 namespace {
 
-/// A reading for JSON: rounded to `decimals`, null if there's none.
-void set_number(JsonVariant dst, float v, int decimals) {
-  if (!std::isfinite(v)) {
-    dst.set(nullptr);
-    return;
-  }
+/// A reading rounded to `decimals`.
+double rounded(float v, int decimals) {
   const double scale = std::pow(10.0, decimals);
-  dst.set(std::round(static_cast<double>(v) * scale) / scale);
+  return std::round(static_cast<double>(v) * scale) / scale;
+}
+
+// The JSON helpers take the object and key (or the array), never a JsonVariant: o["key"] turned
+// into a JsonVariant before the key exists is a null variant, and setting it does nothing.
+
+/// o[key]: a reading rounded to `decimals`, null if there's none.
+void set_number(JsonObject o, const char *key, float v, int decimals) {
+  if (std::isfinite(v))
+    o[key] = rounded(v, decimals);
+  else
+    o[key] = nullptr;
+}
+
+/// The same, added to the end of an array.
+void add_number(JsonArray a, float v, int decimals) {
+  if (std::isfinite(v))
+    a.add(rounded(v, decimals));
+  else
+    a.add(nullptr);
 }
 
 /// An entity's state, NaN if it isn't configured.
@@ -409,18 +424,18 @@ void VivSchedule::add_zone_json_(JsonObject o, int z) const {
   o["name"] = d.name;
   o["address"] = d.address;
   o["fresh"] = rt.fresh;
-  set_number(o["temp"], rt.fresh ? rt.temp : NAN, 1);
-  set_number(o["humidity"], rt.fresh ? rt.humidity : NAN, 1);
-  set_number(o["target"], rt.target, 1);
-  set_number(o["min"], d.min, 1);
-  set_number(o["max"], d.max, 1);
+  set_number(o, "temp", rt.fresh ? rt.temp : NAN, 1);
+  set_number(o, "humidity", rt.fresh ? rt.humidity : NAN, 1);
+  set_number(o, "target", rt.target, 1);
+  set_number(o, "min", d.min, 1);
+  set_number(o, "max", d.max, 1);
   o["schedule"] = this->get_schedule_string(z);
   JsonArray points = o["points"].to<JsonArray>();
   for (int i = 0; i < rt.sched.count; i++) {
     const SchedulePoint &p = rt.sched.points[i];
     JsonObject po = points.add<JsonObject>();
     po["m"] = p.minute;
-    set_number(po["t"], p.temp10 / 10.0f, 1);
+    set_number(po, "t", p.temp10 / 10.0f, 1);
     po["s"] = style_name(p.style);
     po["r"] = p.ramp;
   }
@@ -431,7 +446,7 @@ void VivSchedule::add_heaters_json_(JsonArray heaters) const {
   for (int h = 0; h < static_cast<int>(this->heaters_.size()); h++) {
     JsonObject o = heaters.add<JsonObject>();
     o["name"] = this->heaters_[h].name;
-    set_number(o["output"], state_of(this->heaters_[h].output), 0);
+    set_number(o, "output", state_of(this->heaters_[h].output), 0);
     JsonArray links = o["links"].to<JsonArray>();
     for (const uint16_t id : this->zones_.links(h))
       links.add(id);
@@ -443,7 +458,7 @@ std::string VivSchedule::state_json() {
   JsonDocument doc;
   const bool valid = this->time_valid();
   doc["valid"] = valid;
-  set_number(doc["now"], valid ? this->minute_of_day() : NAN, 2);
+  set_number(doc.as<JsonObject>(), "now", valid ? this->minute_of_day() : NAN, 2);
   JsonArray styles = doc["styles"].to<JsonArray>();
   for (uint8_t s = 0; s < RAMP_STYLE_COUNT; s++)
     styles.add(style_name(s));
@@ -465,7 +480,7 @@ std::string VivSchedule::state_json() {
     o["name"] = this->relays_[i].name;
     o["on"] = this->relays_[i].sw->state;
     o["count"] = this->relay_count(i);
-    set_number(o["hours"], this->relay_on_hours(i), 1);
+    set_number(o, "hours", this->relay_on_hours(i), 1);
   }
 
   if (this->test_schedule_ != nullptr)
@@ -476,8 +491,8 @@ std::string VivSchedule::state_json() {
   JsonObject sd = doc["sd"].to<JsonObject>();
 #ifdef VIV_SD
   sd["present"] = this->sd_.present();
-  set_number(sd["free_mb"], this->sd_.free_mb(), 0);
-  set_number(sd["total_mb"], this->sd_.total_mb(), 0);
+  set_number(sd, "free_mb", this->sd_.free_mb(), 0);
+  set_number(sd, "total_mb", this->sd_.total_mb(), 0);
   sd["dropped"] = this->sd_.dropped();
 #else
   sd["present"] = false;
@@ -547,11 +562,11 @@ std::string VivSchedule::history_json(int step) {
 void VivSchedule::add_history_row_(JsonArray row, const float *values) const {
   for (const ZoneRuntime &z : this->zrt_) {
     const auto col = static_cast<size_t>(z.slot) * 2;
-    set_number(row.add<JsonVariant>(), z.slot >= 0 ? values[col] : NAN, 1);
-    set_number(row.add<JsonVariant>(), z.slot >= 0 ? values[col + 1] : NAN, 1);
+    add_number(row, z.slot >= 0 ? values[col] : NAN, 1);
+    add_number(row, z.slot >= 0 ? values[col + 1] : NAN, 1);
   }
   for (int h = 2 * viv_core::MAX_ZONES; h < this->hist_series_; h++)
-    set_number(row.add<JsonVariant>(), values[h], 1);
+    add_number(row, values[h], 1);
 }
 
 const WebAsset *VivSchedule::find_web_asset(const char *path, size_t len) const {
@@ -911,13 +926,12 @@ std::string fmt_value(int16_t v) {
   return b;
 }
 
-/// A logged value (tenths) for JSON; null if missing.
-void set_logged(JsonVariant dst, int16_t v) {
-  if (v == rlog::NO_VALUE) {
-    dst.set(nullptr);
-  } else {
-    dst.set(v / 10.0);
-  }
+/// A logged value (tenths), added to the end of an array; null if missing.
+void add_logged(JsonArray a, int16_t v) {
+  if (v == rlog::NO_VALUE)
+    a.add(nullptr);
+  else
+    a.add(v / 10.0);
 }
 
 /// Read `len` bytes at `off` from `path` under the card lock. Returns bytes read, -1 on error.
@@ -1128,7 +1142,7 @@ void add_log_row(JsonArray &rows, const rlog::Info &info, const uint8_t *r) {
   JsonArray row = rows.add<JsonArray>();
   row.add(t);
   for (int i = 0; i < info.n_values; i++)
-    set_logged(row.add<JsonVariant>(), rlog::get_i16(r + rlog::value_at(i)));
+    add_logged(row, rlog::get_i16(r + rlog::value_at(i)));
   JsonArray relays = row.add<JsonArray>();
   for (int i = 0; i < info.n_relays; i++)
     relays.add(rlog::relay_on(r, info.n_values, i) ? 1 : 0);
@@ -1218,8 +1232,8 @@ void ScheduleWebHandler::serve_summary_(AsyncWebServerRequest *request) {
     JsonArray mn = day["min"].to<JsonArray>();
     JsonArray mx = day["max"].to<JsonArray>();
     for (int i = 0; i < info.n_values; i++) {
-      set_logged(mn.add<JsonVariant>(), info.mn[i]);
-      set_logged(mx.add<JsonVariant>(), info.mx[i]);
+      add_logged(mn, info.mn[i]);
+      add_logged(mx, info.mx[i]);
     }
     JsonArray on = day["on"].to<JsonArray>();
     for (int i = 0; i < info.n_relays; i++)

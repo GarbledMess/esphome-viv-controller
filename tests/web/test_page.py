@@ -575,6 +575,12 @@ def test_status_shows_ok_alarms_and_a_scram_with_its_reset(page, mock):
     device.entities[("binary_sensor", "SCRAM tripped")]["value"] = False
     page.reload()
     page.wait_for_function("document.querySelector('#status').textContent === '2 alarms'")
+    assert page.is_hidden("#alarms")
+    page.click("#status")  # opens the list of what they are
+    assert page.locator("#alarmlist li").all_inner_texts() == ["Clock battery", "Heater 2 gives no heat"]
+    assert page.get_attribute("#status", "aria-expanded") == "true"
+    page.click("#status")
+    assert page.is_hidden("#alarms")
     device.entities[("text_sensor", "Alarms")]["value"] = ""
 
 

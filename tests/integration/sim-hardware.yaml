@@ -76,6 +76,7 @@ viv_sim:
   watcher_test: watcher_test
   watcher_ok: watcher_ok
   box_temperature: box_temperature
+  schedule: sched
 
 # The box fans and box SCRAM, as in packages/hardware/box-fans.yaml
 number:
@@ -106,3 +107,7 @@ viv_box:
     name: "Box fans running"
   state:
     name: "Box fans"
+
+# An id for the page's API, so viv_sim can log its /api/state (merged into vivarium.yaml's).
+viv_schedule:
+  id: sched
