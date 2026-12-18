@@ -74,8 +74,10 @@ struct RelayStats {
 };
 
 struct RelayConfig {
-  std::string name;   ///< fixed (its entities' names start with it)
-  std::string label;  ///< what it's called on the page and in the log: its own name, or `name`
+  std::string name;                   ///< its own, fixed ("Heater 2", "Aux 1")
+  std::string label;                  ///< what it's called on the page and in the log: its own name, or `name`
+  std::string entity_prefix;          ///< its entities' names start with this (set at build)
+  std::vector<std::string> entities;  ///< its entities' names (an aux relay's; set at build)
   switch_::Switch *sw{nullptr};
   bool last{false};
   uint32_t on_since_ms{0};
@@ -105,8 +107,10 @@ struct StartingZone {
 };
 
 struct HeaterConfig {
-  std::string name;   ///< fixed (its entities' names start with it)
-  std::string label;  ///< what it's called on the page and in the log: its own name, or `name`
+  std::string name;                   ///< its own, fixed ("Heater 2", "Aux 1")
+  std::string label;                  ///< what it's called on the page and in the log: its own name, or `name`
+  std::string entity_prefix;          ///< its entities' names start with this (set at build)
+  std::vector<std::string> entities;  ///< its entities' names (set at build)
   sensor::Sensor *output{nullptr};
 };
 
@@ -302,6 +306,14 @@ class VivSchedule : public PollingComponent
   /// kind "heater" or "relay" (`which`: 1-based) or "probe" (`which`: its address). An empty name
   /// puts a heater or relay back to its own ("Heater 2") and takes a probe's away.
   std::string queue_name(const std::string &kind, long which, const std::string &name);
+  /// At build: the heater or relay whose own name is `own` has entities named `names`, all
+  /// starting with `prefix` (its own name, or the one it was given when the firmware was built).
+  void set_entity_names(const std::string &own, const std::string &prefix, std::vector<std::string> names);
+  /// At build, in page order: a section of the page and its entities' names (/api/sections).
+  void add_section(const std::string &name, std::vector<std::string> entities) {
+    this->sections_.push_back({name, std::move(entities)});
+  }
+  std::string sections_json() const;
   /// A probe's name, or "" if it has none.
   std::string probe_name(uint8_t address) const;
   /// Main loop: apply a change to the zones (op "add", "edit" or "remove"). Returns "" or why not.
@@ -388,6 +400,7 @@ class VivSchedule : public PollingComponent
     RelayConfig r;
     r.name = name;
     r.label = name;
+    r.entity_prefix = name;
     r.sw = sw;
     this->relays_.push_back(r);
   }
@@ -408,6 +421,7 @@ class VivSchedule : public PollingComponent
     HeaterConfig h;
     h.name = name;
     h.label = name;
+    h.entity_prefix = name;
     h.output = out;
     this->heaters_.push_back(h);
   }
@@ -563,6 +577,9 @@ class VivSchedule : public PollingComponent
   std::string readdress_problem_(long from, long to);
   void load_names_();
   void apply_name_(const std::string &kind, int which, const std::string &name);
+  std::string own_name_(const std::string &kind, long which) const;
+  std::string name_taken_(const std::string &self, const std::string &name) const;
+  std::string queue_probe_name_(long address, const std::string &t);
   std::pair<std::string, std::string> rename_output_(bool heater, int i, const std::string &name);
   std::pair<std::string, std::string> rename_probe_(uint8_t a, const std::string &name);
   void save_probe_names_();
@@ -592,7 +609,8 @@ class VivSchedule : public PollingComponent
   std::map<std::string, ESPPreferenceObject> prefs_;  // by key, made once each
   std::vector<HeaterConfig> heaters_;
   std::function<void(int, const std::string &)> heater_named_;
-  std::map<uint8_t, std::string> probe_names_;  // under lists_mutex_
+  std::map<uint8_t, std::string> probe_names_;                              // under lists_mutex_
+  std::vector<std::pair<std::string, std::vector<std::string>>> sections_;  // set at build
   std::vector<RelayConfig> relays_;
   std::vector<RelayStats> relay_stats_;  // one per relay
   std::vector<ESPPreferenceObject> relay_prefs_;

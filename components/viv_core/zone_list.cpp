@@ -9,13 +9,13 @@
 
 namespace esphome::viv_core {
 
-namespace {
-
 bool same_name(const std::string &a, const std::string &b) {
   return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
            return tolower(static_cast<unsigned char>(x)) == tolower(static_cast<unsigned char>(y));
          });
 }
+
+namespace {
 
 bool printable(const std::string &s) {
   return std::all_of(s.begin(), s.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x20 && c != 0x7F; });

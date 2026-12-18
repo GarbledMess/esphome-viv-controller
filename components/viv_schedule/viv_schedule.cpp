@@ -28,6 +28,15 @@ static constexpr uint32_t RELAY_SAVE_MINUTES = 30;            // relay statistic
 // ---------------------------------------------------------------------------
 namespace {
 
+/// A heater's or relay's entities, for the page to find them by name: "entity" (what their names
+/// start with) and "entities" (their names), as the firmware was built.
+void add_entities(JsonObject o, const std::string &prefix, const std::vector<std::string> &names) {
+  o["entity"] = prefix;
+  JsonArray list = o["entities"].to<JsonArray>();
+  for (const std::string &n : names)
+    list.add(n);
+}
+
 /// A reading rounded to `decimals`.
 double rounded(float v, int decimals) {
   const double scale = std::pow(10.0, decimals);
@@ -449,6 +458,7 @@ void VivSchedule::add_heaters_json_(JsonArray heaters) const {
     JsonObject o = heaters.add<JsonObject>();
     o["name"] = this->heaters_[h].name;
     o["label"] = this->heaters_[h].label;
+    add_entities(o, this->heaters_[h].entity_prefix, this->heaters_[h].entities);
     set_number(o, "output", state_of(this->heaters_[h].output), 0);
     JsonArray links = o["links"].to<JsonArray>();
     for (const uint16_t id : this->zones_.links(h))
@@ -482,6 +492,7 @@ std::string VivSchedule::state_json() {
     JsonObject o = relays.add<JsonObject>();
     o["name"] = this->relays_[i].name;
     o["label"] = this->relays_[i].label;
+    add_entities(o, this->relays_[i].entity_prefix, this->relays_[i].entities);
     o["on"] = this->relays_[i].sw->state;
     o["count"] = this->relay_count(i);
     set_number(o, "hours", this->relay_on_hours(i), 1);
@@ -602,7 +613,7 @@ namespace {
 
 bool is_api_get(const std::string &u) {
   return u == "/api/state" || u == "/api/history" || u == "/api/logs" || u == "/logs" || u == "/api/logdata" ||
-         u == "/api/logsummary" || u == "/api/jobs" || u == "/api/lists" || u == "/api/probes";
+         u == "/api/logsummary" || u == "/api/jobs" || u == "/api/lists" || u == "/api/probes" || u == "/api/sections";
 }
 
 void send_json(AsyncWebServerRequest *request, int code, const JsonDocument &doc) {
@@ -709,6 +720,8 @@ void ScheduleWebHandler::get_api_(AsyncWebServerRequest *request, const std::str
     json(this->parent_->jobs_json());
   } else if (u == "/api/lists") {
     json(this->parent_->lists_json());
+  } else if (u == "/api/sections") {
+    json(this->parent_->sections_json());
   } else if (u == "/api/probes") {
     json(this->parent_->probes_json());
 #ifdef VIV_SD

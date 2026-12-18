@@ -918,6 +918,7 @@ def test_heaters_relays_and_probes_are_given_names(page, mock):
     page.wait_for_selector("#heater-1-body .setting.name .saved:has-text('Saved')")
     assert device.posts[-1] == ("/api/names", {"kind": "heater", "n": "1", "name": "Basking lamp"})
     page.wait_for_selector("#heater-1 .item-name:text('Basking lamp')")
+    page.wait_for_selector("#hhanote:not([hidden])", timeout=15000)  # Home Assistant: at the next build
 
     go(page, "aux")
     page.click("#aux-2 .item-toggle")
@@ -947,3 +948,4 @@ def test_heaters_relays_and_probes_are_given_names(page, mock):
     device.state["heaters"][0]["label"] = "Lamp 1"
     device.state["relays"][relay - 1]["label"] = "Aux 2"
     device.probe_names.clear()
+    device.state["ha"]["behind"] = False

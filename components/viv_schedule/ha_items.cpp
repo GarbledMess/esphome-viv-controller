@@ -13,6 +13,7 @@ namespace esphome {
 namespace viv_schedule {
 
 static const char *const TAG = "viv_schedule.ha";
+static constexpr uint16_t RELAY_FINGERPRINT_IDS = 1000;  // relays after the heaters
 static const char *const REMOVED = "Removed on the page: rebuild to drop it from Home Assistant";
 
 void JobEnableSwitch::write_state(bool state) {
@@ -29,7 +30,15 @@ uint32_t VivSchedule::lists_fingerprint() const {
   std::vector<viv_core::jobs::Named> zones;
   for (const viv_core::ZoneDef &z : this->zones_.zones())
     zones.push_back({z.id, z.name});
-  return viv_core::lists_fingerprint(zones, this->jobs_list_.named());
+  // The heaters and relays given names: their entities are named after them at build.
+  std::vector<viv_core::jobs::Named> named;
+  for (size_t h = 0; h < this->heaters_.size(); h++)
+    if (this->heaters_[h].label != this->heaters_[h].name)
+      named.push_back({static_cast<uint16_t>(h + 1), this->heaters_[h].label});
+  for (size_t i = 0; i < this->relays_.size(); i++)
+    if (this->relays_[i].label != this->relays_[i].name)
+      named.push_back({static_cast<uint16_t>(RELAY_FINGERPRINT_IDS + i + 1), this->relays_[i].label});
+  return viv_core::lists_fingerprint(zones, this->jobs_list_.named(), named);
 }
 
 std::string VivSchedule::lists_json() {
@@ -47,6 +56,19 @@ std::string VivSchedule::lists_json() {
     JsonObject o = jobs.add<JsonObject>();
     o["id"] = j.id;
     o["name"] = j.name;
+  }
+  // What the heaters and relays are called: the build names their entities after it.
+  JsonArray heaters = doc["heaters"].to<JsonArray>();
+  for (const HeaterConfig &h : this->heaters_) {
+    JsonObject o = heaters.add<JsonObject>();
+    o["name"] = h.name;
+    o["label"] = h.label;
+  }
+  JsonArray relays = doc["relays"].to<JsonArray>();
+  for (const RelayConfig &r : this->relays_) {
+    JsonObject o = relays.add<JsonObject>();
+    o["name"] = r.name;
+    o["label"] = r.label;
   }
   std::string out;
   serializeJson(doc, out);

@@ -108,6 +108,9 @@ std::string check_watch_cut(float cut, float max);
 /// `name` trimmed; "" if it holds nothing but spaces.
 std::string trimmed_name(const std::string &name);
 
+/// Whether two names are the same, ignoring upper and lower case.
+bool same_name(const std::string &a, const std::string &b);
+
 /// Why `name` (trimmed) can't be a name you give a zone, heater, relay or probe ("" if it can):
 /// 1-ZONE_NAME_MAX ordinary characters.
 std::string check_label(const std::string &name);

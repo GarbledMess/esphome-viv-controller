@@ -190,6 +190,20 @@ def _aux_entities(n: int) -> dict[tuple[str, str], dict]:
     }
 
 
+def relay_state(name: str) -> dict:
+    """/api/state's relay: an aux relay's entities by name (the controller is told them at build)."""
+    aux = [n for _, n in _aux_entities(int(name[4:]))] if name.startswith("Aux ") else []
+    return {
+        "name": name,
+        "label": name,
+        "entity": name,
+        "entities": aux,
+        "on": name == "SCRAM",
+        "count": 3,
+        "hours": 120.5,
+    }
+
+
 def grouped_entities() -> dict[tuple[str, str], dict]:
     """The device's entities in the sections of ESPHome's page (sorting groups), as the page gets
     them from /events. Includes the ones in initial_entities(), which carry their values."""
@@ -287,6 +301,25 @@ def entity_json(domain: str, name: str, e: dict, detail: bool) -> dict:
     return found
 
 
+def ungrouped(e: dict) -> dict:
+    """An entity without ESPHome's section (as from ESPHome 2026.12)."""
+    return {k: v for k, v in e.items() if k not in ("sorting_group", "sorting_weight")}
+
+
+def sections_json(device: Device) -> list[dict]:
+    """GET /api/sections: the page's sections and their entities' names, in page order (the
+    firmware records them at build)."""
+    order: dict[str, tuple[int, list]] = {}
+    for (_, name), e in device.entities.items():
+        group = e.get("sorting_group")
+        if group:
+            order.setdefault(group, (e["group_weight"], []))[1].append((e.get("sorting_weight", 0), name))
+    return [
+        {"name": g, "entities": [n for _, n in sorted(members)]}
+        for g, (_, members) in sorted(order.items(), key=lambda kv: kv[1][0])
+    ]
+
+
 def event(kind: str, data) -> str:
     text = data if isinstance(data, str) else json.dumps(data)
     return f"event: {kind}\ndata: {text}\n\n"
@@ -362,10 +395,17 @@ class Device:
             # lists change (the controller compares their fingerprint with the build's).
             "ha": {"items": True, "behind": False},
             "heaters": [
-                {"name": f"Heater {i}", "label": f"Lamp {i}", "output": 40.0, "links": [i] if i <= len(ZONES) else []}
+                {
+                    "name": f"Heater {i}",
+                    "label": f"Lamp {i}",
+                    "entity": f"Heater {i}",
+                    "entities": [name for _, name in _heater_entities(i)],
+                    "output": 40.0,
+                    "links": [i] if i <= len(ZONES) else [],
+                }
                 for i in range(1, 5)
             ],
-            "relays": [{"name": r, "label": r, "on": r == "SCRAM", "count": 3, "hours": 120.5} for r in RELAYS],
+            "relays": [relay_state(r) for r in RELAYS],
             "sd": {"present": True, "free_mb": 29800, "total_mb": 30436, "dropped": 0},
             "events": ["2026-11-18 08:00:00,Controller started"],
             "self_test": "0 12 * * *",
@@ -510,6 +550,7 @@ def post_names(device: Device, q: dict) -> tuple[dict, int]:
     if not 1 <= n <= len(items):
         return {"error": f"there's no such {kind}"}, 400
     items[n - 1]["label"] = name or items[n - 1]["name"]
+    device.state["ha"]["behind"] = True  # Home Assistant's entities are named at the next build
     return {"ok": True}, 200
 
 
@@ -775,6 +816,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/jobs": lambda: {"jobs": self.device.jobs, "limits": job_limits(self.device)},
             "/api/lists": lambda: lists(self.device),
             "/api/probes": lambda: probes_json(self.device),
+            "/api/sections": lambda: sections_json(self.device),
             "/api/logdata": lambda: log_data(q),
             "/api/logsummary": lambda: log_summary(q),
         }.get(url.path)
@@ -790,17 +832,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.send(entity_json(parts[0], parts[1], e, q.get("detail") == "all"))
 
     def serve_events(self):
-        """ESPHome's event stream, as the device sends it to a new client: the config, the
-        sections, every entity in full, then log lines. The mock then closes it, asking the browser
-        not to reconnect for an hour."""
+        """ESPHome's event stream, as the device sends it to a new client: the config, every
+        entity in full, then log lines. The mock then closes it, asking the browser not to
+        reconnect for an hour. As from ESPHome 2026.12 there are no sections (sorting groups):
+        the page gets them from /api/sections."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         out = ["retry: 3600000\n\n", event("ping", {"title": "viv-controller", "log": True, "lang": "en"})]
-        groups = sorted({(e["group_weight"], e.get("sorting_group", "")) for e in self.device.entities.values()})
-        out += [event("sorting_group", {"name": g, "sorting_weight": w * 10}) for w, g in groups if g]
-        out += [event("state", entity_json(d, n, e, True)) for (d, n), e in self.device.entities.items()]
+        out += [event("state", ungrouped(entity_json(d, n, e, True))) for (d, n), e in self.device.entities.items()]
         out += [event("log", line) for line in LOG_LINES]
         self.wfile.write("".join(out).encode())
 

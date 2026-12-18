@@ -6,7 +6,7 @@ from pathlib import Path
 
 import esphome.codegen as cg
 from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time, uart
-from esphome.components.viv_core import entity, web_section
+from esphome.components.viv_core import entity, sections, web_section
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
@@ -17,8 +17,10 @@ from esphome.const import (
     CONF_UART_ID,
 )
 from esphome.core import CORE
+from esphome.coroutine import coroutine_with_priority
+import esphome.final_validate as fv
 
-from . import ha_items
+from . import entity_names, ha_items
 
 CODEOWNERS = ["@GarbledMess"]
 DEPENDENCIES = ["time"]
@@ -32,6 +34,7 @@ CONF_OUTPUT = "output"
 CONF_SCHEDULE = "schedule"
 CONF_WEB_UI = "web_ui"
 CONF_RELAYS = "relays"
+CONF_BUILT_NAMES = "built_names"
 CONF_SWITCH = "switch"
 CONF_SD_CARD = "sd_card"
 CONF_JOBS = "jobs"
@@ -191,10 +194,22 @@ def _add_ha_items(config):
         data, HA_ZONE_SCHEMA, HA_JOB_SCHEMA
     )
     config[ha_items.CONF_BUILT_LISTS] = data["fingerprint"]
+    config[CONF_BUILT_NAMES] = entity_names.renamed_from(data)
     return config
 
 
 CONFIG_SCHEMA = cv.All(BASE_SCHEMA, _add_ha_items)
+
+
+def _final_validate(config):
+    """The heaters' and aux relays' entities, renamed after the names given on the page (with
+    ha_entities_from); either way, every one's entity names, for the page (entity_names.py)."""
+    owners = entity_names.owners_of(config, CONF_HEATERS, CONF_RELAYS)
+    entity_names.store(entity_names.rename(fv.full_config.get(), owners, config.get(CONF_BUILT_NAMES, {})))
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 def _add_first_boot(var, config):
@@ -256,6 +271,9 @@ async def to_code(config):
         cg.add(var.add_heater(heater[CONF_NAME], await cg.get_variable(heater[CONF_OUTPUT])))
     for relay in config[CONF_RELAYS]:
         cg.add(var.add_relay(relay[CONF_NAME], await cg.get_variable(relay[CONF_SWITCH])))
+    for own, found in entity_names.stored().items():
+        cg.add(var.set_entity_names(own, found["prefix"], cg.ArrayInitializer(*found["entities"])))
+    CORE.add_job(_add_sections, var)
     if CONF_TEST_SCHEDULE in config:
         cg.add(var.set_test_schedule(await cg.get_variable(config[CONF_TEST_SCHEDULE])))
     if link is not None:
@@ -268,6 +286,13 @@ async def to_code(config):
         cg.add_define("VIV_SCHEDULE_WEB")
         _add_web_assets(var)
         await cg.register_component(cg.new_Pvariable(config[CONF_WEB_ENTRY_ID], var), {})
+
+
+@coroutine_with_priority(-1000.0)  # last (ESPHome's FINAL), as a number: older ESPHome has no CoroPriority
+async def _add_sections(var):
+    """Once every component has placed its entities: the page's sections (viv_core.sections())."""
+    for name, names in sections():
+        cg.add(var.add_section(name, cg.ArrayInitializer(*names)))
 
 
 async def _new_watcher_link(w):

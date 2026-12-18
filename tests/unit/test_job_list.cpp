@@ -184,3 +184,13 @@ TEST_CASE("lists fingerprint: changes with an id or a name, not with anything el
   CHECK(f != lists_fingerprint(zones, {}));
   CHECK(f != lists_fingerprint({{1, "Hot end"}}, {{2, "Cool end"}, {1, "Lights"}}));  // a zone isn't a job
 }
+
+TEST_CASE("jobs: naming a heater or relay changes the lists' fingerprint; no names leaves it as it was") {
+  const std::vector<jobs::Named> zones{{1, "Hot end"}};
+  const std::vector<jobs::Named> js{{3, "Lights"}};
+  const uint32_t before = lists_fingerprint(zones, js);
+  CHECK(lists_fingerprint(zones, js, {}) == before);
+  const uint32_t named = lists_fingerprint(zones, js, {{1, "Basking lamp"}});
+  CHECK(named != before);
+  CHECK(lists_fingerprint(zones, js, {{1, "Basking light"}}) != named);
+}

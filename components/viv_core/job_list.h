@@ -68,7 +68,10 @@ class JobList {
 /// A number that changes when a zone or job is added, removed or renamed: what Home Assistant's
 /// per-zone and per-job entities depend on (they're made when the firmware is built, from the
 /// lists then). FNV-1a over each item's id and name, zones then jobs.
-uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vector<jobs::Named> &jobs);
+/// `named`: the heaters and relays given names (their entities are named after them at build);
+/// with none, the fingerprint is what it was before they could be named.
+uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vector<jobs::Named> &jobs,
+                           const std::vector<jobs::Named> &named = {});
 
 /// The old fixed job slots, as they were stored: slot n's text and whether it was on.
 struct JobSlot {

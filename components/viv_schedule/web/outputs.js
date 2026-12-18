@@ -62,10 +62,13 @@ function heatsNames(ht) {
   return app.state.zones.filter((z) => (ht.links || []).includes(z.id)).map((z) => z.name);
 }
 
-function heaterSummary(i, ht) {
-  const n = i + 1;
+/** What a heater's or relay's entities' names start with: "Heater 2", or the name it had when the
+ *  firmware was built (Home Assistant's entities are named after it then). */
+const prefixOf = (it, own) => it.entity || own;
+
+function heaterSummary(ht) {
   const out = typeof ht.output === 'number' ? `${ht.output.toFixed(0)} %` : '–';
-  const mode = value('select', `Heater ${n} mode`);
+  const mode = value('select', `${prefixOf(ht, ht.name)} mode`);
   const heats = heatsNames(ht);
   return [out, mode, heats.length ? `heats ${heats.join(', ')}` : 'heats no zone'].filter(Boolean).join(' · ');
 }
@@ -81,21 +84,22 @@ export function renderHeaters(open) {
     ([key]) => makeItem(`heater-${key}`, `heaters/${key}`, 'heaters'),
     (item, [key, ht, i]) => {
       item.name.textContent = ht.label || ht.name;
-      item.sub.textContent = heaterSummary(i, ht);
-      item.extra.replaceChildren(faults(`Heater ${key}`, ['lamp or dimmer fault', "can't reach target", 'has no zone linked']) || '');
+      item.sub.textContent = heaterSummary(ht);
+      const prefix = prefixOf(ht, ht.name);
+      item.extra.replaceChildren(faults(prefix, ['lamp or dimmer fault', "can't reach target", 'has no zone linked']) || '');
       item.setOpen(key === open);
       if (key !== open) return;
       const box = item.body.querySelector('.settings') || item.body.appendChild(h('div', { class: 'settings' }));
       linksRow(box, ht, i);
       nameField(box, `heater-${key}-name`, 'heater', i + 1, ht);
       const rows = box.querySelector('.rows') || box.appendChild(h('div', { class: 'rows' }));
-      syncRows(rows, entitiesIn(`Heater ${key}`), shortLabel(`Heater ${key}`));
+      syncRows(rows, entitiesIn(`Heater ${key}`), shortLabel(prefix));  // its section, in its order
     });
   return items;
 }
 
 function auxSummary(r, n) {
-  const mode = value('select', `Aux ${n} mode`);
+  const mode = value('select', `${prefixOf(r, r.name)} mode`);
   const used = jobsUsing(`aux${n}`);
   return [r.on ? 'On' : 'Off', mode && `mode ${mode}`, used.length ? `used by ${used.join(', ')}` : 'no job uses it']
     .filter(Boolean).join(' · ');
@@ -114,7 +118,8 @@ export function renderAux(open) {
       const box = item.body.querySelector('.settings') || item.body.appendChild(h('div', { class: 'settings' }));
       nameField(box, `aux-${key}-name`, 'relay', app.state.relays.indexOf(r) + 1, r);
       const rows = box.querySelector('.rows') || box.appendChild(h('div', { class: 'rows' }));
-      syncRows(rows, entitiesIn('Aux relays').filter((e) => e.name.startsWith(`Aux ${key} `)), shortLabel(`Aux ${key}`));
+      const mine = new Set(r.entities || []);
+      syncRows(rows, entitiesIn('Aux relays').filter((e) => mine.has(e.name)), shortLabel(prefixOf(r, r.name)));
       const use = item.body.querySelector('.note') || item.body.appendChild(h('p', { class: 'note' }));
       use.textContent = `Switched on ${r.count} times, ${r.hours === null ? '–' : r.hours.toFixed(1)} h on in all.`;
     });

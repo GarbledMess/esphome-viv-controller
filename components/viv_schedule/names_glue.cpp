@@ -50,6 +50,22 @@ NameRecord record_of(const std::string &name) {
 
 }  // namespace
 
+/// GET /api/sections: [{name, entities: [names]}], in page order. Set at build, so it never changes.
+std::string VivSchedule::sections_json() const {
+  JsonDocument doc;
+  JsonArray list = doc.to<JsonArray>();
+  for (const auto &s : this->sections_) {
+    JsonObject o = list.add<JsonObject>();
+    o["name"] = s.first;
+    JsonArray names = o["entities"].to<JsonArray>();
+    for (const std::string &n : s.second)
+      names.add(n);
+  }
+  std::string out;
+  serializeJson(doc, out);
+  return out;
+}
+
 /// At start-up, before viv_control: the stored names.
 void VivSchedule::load_names_() {
   NameRecord rec{};
@@ -81,28 +97,73 @@ std::string VivSchedule::probe_name(uint8_t address) const {
   return it == this->probe_names_.end() ? "" : it->second;
 }
 
+void VivSchedule::set_entity_names(const std::string &own, const std::string &prefix, std::vector<std::string> names) {
+  for (HeaterConfig &h : this->heaters_)
+    if (h.name == own) {
+      h.entity_prefix = prefix;
+      h.entities = std::move(names);
+      return;
+    }
+  for (RelayConfig &r : this->relays_)
+    if (r.name == own) {
+      r.entity_prefix = prefix;
+      r.entities = std::move(names);
+      return;
+    }
+}
+
+/// Why heater or relay `self` (its own name) can't be called `name`: Home Assistant's entities
+/// are named after it at the next build, so no two heaters or relays may share a name, nor take
+/// another's own name ("Heater 2").
+std::string VivSchedule::name_taken_(const std::string &self, const std::string &name) const {
+  const auto same = [&name](const std::string &other) { return viv_core::same_name(other, name); };
+  for (const HeaterConfig &h : this->heaters_)
+    if (h.name != self && (same(h.name) || same(h.label)))
+      return h.label + " is already called that";
+  for (const RelayConfig &r : this->relays_)
+    if (r.name != self && (same(r.name) || same(r.label)))
+      return r.label + " is already called that";
+  return "";
+}
+
+/// The own name of heater or relay `which` (1-based) of `kind`, or "" if there's no such one.
+std::string VivSchedule::own_name_(const std::string &kind, long which) const {
+  if (kind == "heater" && which >= 1 && which <= static_cast<long>(this->heaters_.size()))
+    return this->heaters_[which - 1].name;
+  if (kind == "relay" && which >= 1 && which <= static_cast<long>(this->relays_.size()))
+    return this->relays_[which - 1].name;
+  return "";
+}
+
 std::string VivSchedule::queue_name(const std::string &kind, long which, const std::string &name) {
   const std::string t = viv_core::trimmed_name(name);
   if (!t.empty() && !viv_core::check_label(t).empty())
     return viv_core::check_label(t);
-  long count = 0;
-  if (kind == "heater")
-    count = static_cast<long>(this->heaters_.size());
-  else if (kind == "relay")
-    count = static_cast<long>(this->relays_.size());
-  else if (kind == "probe")
-    count = viv_core::PROBE_ADDRESS_MAX;
-  else
-    return "kind must be heater, relay or probe";
-  if (which < 1 || which > count)
-    return "there's no such " + kind;
-  if (kind == "probe" && which == viv_core::PROBE_NEW_ADDRESS)
-    return "a new probe is named once it has an address of its own";
-  if (kind == "probe" && !t.empty() && this->probe_names_.size() >= MAX_PROBE_NAMES &&
-      this->probe_names_.count(static_cast<uint8_t>(which)) == 0)
-    return "there are already " + std::to_string(MAX_PROBE_NAMES) + " probe names, the most there can be";
+  if (kind == "probe")
+    return this->queue_probe_name_(which, t);
+  const std::string own = this->own_name_(kind, which);
+  if (own.empty())
+    return kind == "heater" || kind == "relay" ? "there's no such " + kind : "kind must be heater, relay or probe";
+  if (kind == "relay" && own.rfind("Aux ", 0) != 0)
+    return "only the aux relays are named";
+  const std::string taken = t.empty() ? "" : this->name_taken_(own, t);
+  if (!taken.empty())
+    return taken;
   const int w = static_cast<int>(which);
   this->defer([this, kind, w, t]() { this->apply_name_(kind, w, t); });
+  return "";
+}
+
+std::string VivSchedule::queue_probe_name_(long address, const std::string &t) {
+  if (address < 1 || address > viv_core::PROBE_ADDRESS_MAX)
+    return "there's no such probe";
+  if (address == viv_core::PROBE_NEW_ADDRESS)
+    return "a new probe is named once it has an address of its own";
+  const auto a = static_cast<uint8_t>(address);
+  if (!t.empty() && this->probe_names_.size() >= MAX_PROBE_NAMES && this->probe_names_.count(a) == 0)
+    return "there are already " + std::to_string(MAX_PROBE_NAMES) + " probe names, the most there can be";
+  const int w = static_cast<int>(address);
+  this->defer([this, w, t]() { this->apply_name_("probe", w, t); });
   return "";
 }
 

@@ -116,8 +116,15 @@ with no name is called by its address. A probe keeps its name when its address c
 a named probe as a zone starts the zone with the probe's name. A new probe is named once it has an
 address of its own.
 
-Home Assistant's heater and aux relay entities keep their own names ("Heater 2 mode"), so a name
-given here doesn't change their entity ids or break automations that use them.
+Home Assistant's heater and aux relay entities take the name at the next build ("Basking lamp
+mode" for what was "Heater 1 mode"), as the zones' and jobs' do: the page says Home Assistant is
+behind until then. A renamed entity is a new one to Home Assistant (a new entity id): automations
+and dashboards using the old one need changing, and the old one is left unavailable to remove. No two
+heaters or relays can share a name, or take another's own name ("Heater 2").
+
+The page's sections (Overview's status, the Settings sections, each heater's and aux relay's
+settings) come from the controller (`/api/sections`, recorded when the firmware is built), not from
+ESPHome's web server, which from ESPHome 2026.12 no longer makes them.
 
 ## Adding, changing and removing zones
 

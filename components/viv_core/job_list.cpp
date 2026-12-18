@@ -138,8 +138,10 @@ uint32_t mix_items(uint32_t h, const std::vector<jobs::Named> &items) {
 }
 }  // namespace
 
-uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vector<jobs::Named> &jobs) {
-  return mix_items(mix_items(FNV_OFFSET, zones), jobs);
+uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vector<jobs::Named> &jobs,
+                           const std::vector<jobs::Named> &named) {
+  const uint32_t h = mix_items(mix_items(FNV_OFFSET, zones), jobs);
+  return named.empty() ? h : mix_items(h, named);
 }
 
 int import_job_slots(JobList &list, const std::vector<JobSlot> &slots) {
