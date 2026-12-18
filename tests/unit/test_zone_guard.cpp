@@ -93,7 +93,7 @@ TEST_CASE("zone guard: runaway names the only linked heater") {
   const Trip t = g.update(s, 1001 + T.runaway, T);
   CHECK(t.trip);
   CHECK(t.stuck_heater == 0);
-  CHECK(t.reason == "Heater 1 dimmer channel stuck on: zone 3 kept rising with it off (32.5 C)");
+  CHECK(t.reason == "Heater 1 dimmer channel stuck on: Zone 3 kept rising with it off (32.5 C)");
 }
 
 TEST_CASE("zone guard: runaway with several heaters, and the conditions that rule it out") {

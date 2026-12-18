@@ -60,6 +60,17 @@ web_server:
     username: !secret web_username
     password: !secret web_password
 
+# Home Assistant's entities for each zone and job (temperature, humidity, target and probe fault;
+# running, status, on/off and run now) are made when the firmware is built, from the zones and jobs
+# set up on the controller's page: the build reads them from the running controller, with the
+# page's login, and keeps a copy for when it can't reach it. After adding, renaming or removing a
+# zone or job, the page says Home Assistant is behind until you rebuild and install. The controller
+# is found at <device name>.local; set host: if your network needs its IP.
+viv_schedule:
+  ha_entities_from:
+    username: !secret web_username
+    password: !secret web_password
+
 sensor:
   - platform: wifi_signal
     name: "WiFi signal"

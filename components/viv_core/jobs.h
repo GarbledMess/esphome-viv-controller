@@ -29,18 +29,29 @@ enum class Op : uint8_t { FLAG, LT, GT, EQ, NE };
 
 static constexpr size_t MAX_TEXT = 255;  ///< longest job line (a Home Assistant text entity's limit)
 
-/// What a job may refer to: z1..zN, h1..hN, aux1..auxN, job1..jobN. The defaults are the
-/// standard controller (packages/controller/vivarium.yaml); the device passes its own counts.
+/// A zone or a job as a job sees it: its stable id (the N in z<N>t or job<N>) and its name.
+struct Named {
+  uint16_t id{0};
+  std::string name;
+  bool operator==(const Named &) const = default;
+};
+/// {1, "<prefix> 1"} .. {n, "<prefix> n"}.
+std::vector<Named> numbered(const char *prefix, int n);
+
+/// What a job may refer to: zones and jobs by their ids (z<id>t, job<id>), heaters h1..hN and aux
+/// relays aux1..auxN by number (they're fixed by the hardware). The defaults are three zones and
+/// eight jobs numbered from 1, four heaters and four aux relays; the device passes its own.
 struct Limits {
-  int zones{3};
+  std::vector<Named> zones{numbered("Zone", 3)};
   int heaters{4};
   int aux{4};
-  int jobs{8};
+  std::vector<Named> jobs{numbered("Job", 8)};
+  bool operator==(const Limits &) const = default;
 };
 
 struct Source {
   Src kind{Src::NONE};
-  int idx{0};  // zone, heater or job (0-based)
+  int idx{0};  // zone or job: its id; heater: 0-based
 };
 
 struct Job {
@@ -83,8 +94,10 @@ struct Job {
 Job parse_job(const std::string &text, const Limits &limits = Limits());
 /// Threshold in force at minute m (-1 = clock not set: first value).
 float threshold_at(const Job &j, int m);
-/// Human-readable source name, e.g. "Zone 1 humidity".
-std::string source_name(const Job &j, const Source &s);
+/// Human-readable source name, e.g. "Hot end humidity" (zones and jobs by their names in `limits`).
+std::string source_name(const Job &j, const Source &s, const Limits &limits = Limits());
+/// Whether job `j` reads zone `zone_id` or job `job_id` (0: don't check that one).
+bool reads(const Job &j, int zone_id, int job_id);
 std::string fmt_minute(int m);
 /// The buzzer tune for a name (chirp, chime, alert, scram) as RTTTL; anything else is returned as given.
 std::string buzzer_tune(const std::string &name);
@@ -110,15 +123,18 @@ class Engine {
     std::function<const std::string *(int job)> ha_state;  // job's HA input; nullptr = nothing yet
   };
 
-  void resize(int n) {
-    this->n_ = n < 0 ? 0 : n;
-    this->jobs_.resize(this->n_);
-    this->text_.resize(this->n_);
-    this->set_.resize(this->n_, false);
-    this->st_.resize(this->n_);
-  }
-  /// What job text may refer to (zones, heaters, aux relays): the device's own counts.
-  void set_limits(const Limits &limits) { this->limits_ = limits; }
+  /// The jobs, by id, in list order. A job keeps its state (running, resting...) when others are
+  /// added or removed; a new one starts idle; a removed one is simply forgotten (its owner stops
+  /// whatever it switched).
+  void set_ids(const std::vector<uint16_t> &ids);
+  /// Jobs numbered 1..n (tests, and a fixed list).
+  void resize(int n);
+  const std::vector<uint16_t> &ids() const { return this->ids_; }
+  /// Position of job `id`, or -1.
+  int index_of(uint16_t id) const;
+  /// What job text may refer to (zones, heaters, aux relays, jobs). When it changes, every job's
+  /// text is read again, so one that refers to a zone or job that's gone shows the error.
+  void set_limits(const Limits &limits);
   const Limits &limits() const { return this->limits_; }
   int size() const { return this->n_; }
   void set_def(int i, const std::string &text);
@@ -184,6 +200,7 @@ class Engine {
   float source_value_(int i, const Source &s, const Inputs &in, const std::vector<bool> &was_running) const;
 
   int n_{0};
+  std::vector<uint16_t> ids_;
   Limits limits_;
   std::vector<Job> jobs_;
   std::vector<std::string> text_;

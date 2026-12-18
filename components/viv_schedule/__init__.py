@@ -1,38 +1,35 @@
-"""Vivarium schedules, jobs, 24 h history, SD logging, event log and the controller's web page (web/)."""
+"""The zones and jobs set up on the page (stored on the device), their schedules, 24 h history, SD
+logging, the event log and the controller's web page (web/)."""
 
 import gzip
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time
-from esphome.components.viv_core import entity, ref
+from esphome.components import binary_sensor, button, sensor, switch, text, text_sensor, time
+from esphome.components.viv_core import entity, web_section
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_NAME, CONF_TEMPERATURE, CONF_TIME_ID
+from esphome.const import CONF_ADDRESS, CONF_ID, CONF_NAME, CONF_TIME_ID
 from esphome.core import CORE
+
+from . import ha_items
 
 CODEOWNERS = ["@GarbledMess"]
 DEPENDENCIES = ["time"]
-AUTO_LOAD = ["viv_core", "sensor", "number", "text_sensor", "binary_sensor", "switch", "text", "json", "button"]
+AUTO_LOAD = ["viv_core", "sensor", "binary_sensor", "switch", "text", "text_sensor", "button", "json"]
 
 CONF_ZONES = "zones"
 CONF_HEATERS = "heaters"
-CONF_TARGET = "target"
 CONF_MIN = "min"
 CONF_MAX = "max"
 CONF_OUTPUT = "output"
-CONF_SCHEDULE_TEXT = "schedule_text"
-CONF_DEFAULT_SCHEDULE = "default_schedule"
+CONF_SCHEDULE = "schedule"
 CONF_WEB_UI = "web_ui"
-CONF_HUMIDITY = "humidity"
 CONF_RELAYS = "relays"
 CONF_SWITCH = "switch"
 CONF_SD_CARD = "sd_card"
-CONF_RUN_NOW = "run_now"
 CONF_JOBS = "jobs"
-CONF_DEFINITION = "definition"
-CONF_ENABLED = "enabled"
-CONF_RUNNING = "running"
-CONF_STATUS = "status"
+CONF_FIRST_BOOT = "first_boot"
+CONF_OLD_JOB_SLOTS = "old_job_slots"
 CONF_HA_ACTION_STATUS = "ha_action_status"
 CONF_TEST_SCHEDULE = "test_schedule"
 
@@ -46,20 +43,51 @@ CONF_FREE_SPACE = "free_space"
 
 viv_schedule_ns = cg.esphome_ns.namespace("viv_schedule")
 VivSchedule = viv_schedule_ns.class_("VivSchedule", cg.PollingComponent)
-RunJobButton = viv_schedule_ns.class_("RunJobButton", button.Button)
+StartingZone = viv_schedule_ns.struct("StartingZone")
+HaZoneEntities = viv_schedule_ns.struct("HaZoneEntities")
+HaJobEntities = viv_schedule_ns.struct("HaJobEntities")
+JobEnableSwitch = viv_schedule_ns.class_("JobEnableSwitch", switch.Switch)
+JobRunButton = viv_schedule_ns.class_("JobRunButton", button.Button)
+HA_ZONE_SCHEMA, HA_JOB_SCHEMA = ha_items.entity_schemas(JobEnableSwitch, JobRunButton)
 WebEntry = viv_schedule_ns.class_("WebEntry", cg.Component)
 CONF_WEB_ENTRY_ID = "web_entry_id"
 
-ZONE_SCHEMA = cv.Schema(
+# Matches viv_core/zone_list.h and job_list.h.
+MAX_ZONES = 16
+MAX_JOBS = 32
+
+# A zone to start with when the device has no zone list stored (its first boot with this firmware).
+STARTING_ZONE_SCHEMA = cv.Schema(
     {
-        cv.Required(CONF_NAME): cv.string,
-        cv.Required(CONF_TEMPERATURE): cv.use_id(sensor.Sensor),
-        cv.Optional(CONF_HUMIDITY): cv.use_id(sensor.Sensor),
-        cv.Required(CONF_TARGET): cv.use_id(sensor.Sensor),
-        cv.Optional(CONF_MIN): cv.use_id(number.Number),
-        cv.Optional(CONF_MAX): cv.use_id(number.Number),
-        cv.Optional(CONF_SCHEDULE_TEXT): text_sensor.text_sensor_schema(icon="mdi:calendar-clock"),
-        cv.Optional(CONF_DEFAULT_SCHEDULE): cv.string,
+        cv.Required(CONF_NAME): cv.All(cv.string, cv.Length(min=1, max=24)),
+        cv.Required(CONF_ADDRESS): cv.hex_int_range(min=1, max=247),
+        cv.Optional(CONF_MIN, default=20): cv.float_range(min=5, max=50),
+        cv.Optional(CONF_MAX, default=40): cv.float_range(min=20, max=55),
+        cv.Optional(CONF_SCHEDULE, default=""): cv.string,
+        # Heaters (1-based) that heat it
+        cv.Optional(CONF_HEATERS, default=[]): cv.ensure_list(cv.int_range(min=1, max=64)),
+    }
+)
+
+
+def _distinct_zones(zones):
+    for key in (CONF_NAME, CONF_ADDRESS):
+        seen = [str(z[key]).lower() for z in zones]
+        if len(seen) != len(set(seen)):
+            raise cv.Invalid(f"first_boot zones: each needs its own {key}")
+    return zones
+
+
+# What the device starts with on its first boot with this firmware. Ignored once it has a list.
+FIRST_BOOT_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_ZONES, default=[]): cv.All(
+            cv.ensure_list(STARTING_ZONE_SCHEMA), cv.Length(max=MAX_ZONES), _distinct_zones
+        ),
+        cv.Optional(CONF_JOBS, default=[]): cv.All(cv.ensure_list(cv.string), cv.Length(max=MAX_JOBS)),
+        # The "Job N" slots the firmware before had (packages/controller/job.yaml): their stored
+        # text and on/off are imported once. 0 for a device that never had them.
+        cv.Optional(CONF_OLD_JOB_SLOTS, default=0): cv.int_range(min=0, max=MAX_JOBS),
     }
 )
 
@@ -74,18 +102,6 @@ RELAY_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_NAME): cv.string,
         cv.Required(CONF_SWITCH): cv.use_id(switch.Switch),
-    }
-)
-
-JOB_SCHEMA = cv.Schema(
-    {
-        cv.Required(CONF_DEFINITION): cv.use_id(text.Text),
-        cv.Optional(CONF_ENABLED): cv.use_id(switch.Switch),
-        cv.Optional(CONF_RUNNING): binary_sensor.binary_sensor_schema(icon="mdi:play-circle-outline"),
-        cv.Optional(CONF_STATUS): text_sensor.text_sensor_schema(
-            icon="mdi:information-outline", entity_category="diagnostic"
-        ),
-        cv.Optional(CONF_RUN_NOW): button.button_schema(RunJobButton, icon="mdi:play"),
     }
 )
 
@@ -104,58 +120,69 @@ SD_SCHEMA = cv.Schema(
     }
 )
 
-CONFIG_SCHEMA = cv.Schema(
+BASE_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(VivSchedule),
         # Serves the page at / (registered before web_server's own handler for /).
         cv.GenerateID(CONF_WEB_ENTRY_ID): cv.declare_id(WebEntry),
         cv.Required(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
-        cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1)),
         cv.Optional(CONF_HEATERS, default=[]): cv.ensure_list(HEATER_SCHEMA),
         cv.Optional(CONF_RELAYS, default=[]): cv.ensure_list(RELAY_SCHEMA),
         cv.Optional(CONF_SD_CARD): SD_SCHEMA,
-        # Jobs: aux relays or Home Assistant actions, on a schedule or a condition (jobs.h).
-        cv.Optional(CONF_JOBS, default=[]): cv.ensure_list(JOB_SCHEMA),
+        # Zones and jobs are set up on the page; this is only what a device starts with.
+        cv.Optional(CONF_FIRST_BOOT, default={}): FIRST_BOOT_SCHEMA,
         # Ask Home Assistant to confirm each action, so a mistyped action or entity is reported.
         cv.Optional(CONF_HA_ACTION_STATUS, default=True): cv.boolean,
         cv.Optional(CONF_WEB_UI, default=True): cv.boolean,
         # "Self-test schedule" (cron text), shown and set from the page's picker.
         cv.Optional(CONF_TEST_SCHEDULE): cv.use_id(text.Text),
+        # Home Assistant entities for each zone and job, made at build time from the running
+        # controller's lists (ha_items.py): host, and the page's login.
+        cv.Optional(ha_items.CONF_HA_ENTITIES_FROM): ha_items.SOURCE_SCHEMA,
     }
 ).extend(cv.polling_component_schema("60s"))
 
 
-async def _add_zones(var, zones):
-    for i, zone in enumerate(zones):
-        txt = await entity(text_sensor.new_text_sensor, zone, CONF_SCHEDULE_TEXT, "Zone", i + 1)
+def _add_ha_items(config):
+    """With ha_entities_from: the zones' and jobs' entity configs, from the controller's lists."""
+    source = config.get(ha_items.CONF_HA_ENTITIES_FROM)
+    if source is None:
+        return config
+    # None read and no copy (a controller still on firmware without /api/lists, or away): no
+    # per-item entities, and fingerprint 0, which no real list has, so the page asks for a rebuild.
+    data = ha_items.read_lists(source) or {"fingerprint": 0, "zones": [], "jobs": []}
+    config = dict(config)
+    config[ha_items.CONF_HA_ZONES], config[ha_items.CONF_HA_JOBS] = ha_items.item_configs(
+        data, HA_ZONE_SCHEMA, HA_JOB_SCHEMA
+    )
+    config[ha_items.CONF_BUILT_LISTS] = data["fingerprint"]
+    return config
+
+
+CONFIG_SCHEMA = cv.All(BASE_SCHEMA, _add_ha_items)
+
+
+def _add_first_boot(var, config):
+    first = config[CONF_FIRST_BOOT]
+    for z in first[CONF_ZONES]:
         cg.add(
-            var.add_zone(
-                zone[CONF_NAME],
-                await cg.get_variable(zone[CONF_TEMPERATURE]),
-                await cg.get_variable(zone[CONF_TARGET]),
-                await ref(zone, CONF_MIN),
-                await ref(zone, CONF_MAX),
-                txt,
+            var.add_starting_zone(
+                cg.StructInitializer(
+                    StartingZone,
+                    ("name", z[CONF_NAME]),
+                    ("address", z[CONF_ADDRESS]),
+                    ("min", z[CONF_MIN]),
+                    ("max", z[CONF_MAX]),
+                    ("schedule", z[CONF_SCHEDULE]),
+                    ("heaters", cg.ArrayInitializer(*z[CONF_HEATERS])),
+                )
             )
         )
-        if CONF_DEFAULT_SCHEDULE in zone:
-            cg.add(var.set_default_schedule(i, zone[CONF_DEFAULT_SCHEDULE]))
-        if CONF_HUMIDITY in zone:
-            cg.add(var.set_zone_humidity(i, await ref(zone, CONF_HUMIDITY, "Zone", i + 1)))
-
-
-async def _add_jobs(var, config):
-    for i, job in enumerate(config[CONF_JOBS]):
-        # One line per job on the page: enabled, running, status, run now, then the definition.
-        enabled = await ref(job, CONF_ENABLED, "Jobs")
-        running = await entity(binary_sensor.new_binary_sensor, job, CONF_RUNNING, "Jobs")
-        status = await entity(text_sensor.new_text_sensor, job, CONF_STATUS, "Jobs")
-        if CONF_RUN_NOW in job:
-            b = await entity(button.new_button, job, CONF_RUN_NOW, "Jobs")
-            cg.add(b.set_parent(var, i))
-        definition = await ref(job, CONF_DEFINITION, "Jobs")
-        cg.add(var.add_job(definition, enabled, running, status))
-    if config[CONF_JOBS] and config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
+    for job in first[CONF_JOBS]:
+        cg.add(var.add_starting_job(job))
+    cg.add(var.set_old_job_slots(first[CONF_OLD_JOB_SLOTS]))
+    # Ask Home Assistant to confirm each job's action, so a mistyped action or entity is reported.
+    if config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
         cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")
 
 
@@ -187,20 +214,45 @@ async def to_code(config):
     await cg.register_component(var, config)
     cg.add(var.set_time(await cg.get_variable(config[CONF_TIME_ID])))
 
-    await _add_zones(var, config[CONF_ZONES])
+    _add_first_boot(var, config)
     for heater in config[CONF_HEATERS]:
         cg.add(var.add_heater(heater[CONF_NAME], await cg.get_variable(heater[CONF_OUTPUT])))
     for relay in config[CONF_RELAYS]:
         cg.add(var.add_relay(relay[CONF_NAME], await cg.get_variable(relay[CONF_SWITCH])))
-    await _add_jobs(var, config)
     if CONF_TEST_SCHEDULE in config:
         cg.add(var.set_test_schedule(await cg.get_variable(config[CONF_TEST_SCHEDULE])))
+    if ha_items.CONF_BUILT_LISTS in config:
+        await _add_ha_entities(var, config)
     if sd := config.get(CONF_SD_CARD):
         await _add_sd_card(var, sd)
     if config[CONF_WEB_UI] and "web_server_base" in CORE.loaded_integrations:
         cg.add_define("VIV_SCHEDULE_WEB")
         _add_web_assets(var)
         await cg.register_component(cg.new_Pvariable(config[CONF_WEB_ENTRY_ID], var), {})
+
+
+async def _add_ha_entities(var, config):
+    """The entities made from the controller's lists, each bound to its zone's or job's id."""
+    cg.add(var.set_built_lists(config[ha_items.CONF_BUILT_LISTS]))
+    for z in config[ha_items.CONF_HA_ZONES]:
+        made = [await sensor.new_sensor(z[k]) for k in ("temperature", "humidity", "target")]
+        fault = await binary_sensor.new_binary_sensor(z["probe_fault"])
+        for e in [*made, fault]:
+            await web_section(e, "Zone entities")
+        fields = [("id", z[ha_items.CONF_ITEM]), *zip(("temperature", "humidity", "target"), made, strict=True)]
+        cg.add(var.add_ha_zone(cg.StructInitializer(HaZoneEntities, *fields, ("probe_fault", fault))))
+    for j in config[ha_items.CONF_HA_JOBS]:
+        job = j[ha_items.CONF_ITEM]
+        running = await binary_sensor.new_binary_sensor(j["running"])
+        status = await text_sensor.new_text_sensor(j["status"])
+        enabled = await switch.new_switch(j["enabled"])
+        run_now = await button.new_button(j["run_now"])
+        for e in (running, status, enabled, run_now):
+            await web_section(e, "Job entities")
+        cg.add(enabled.set_parent(var, job))
+        cg.add(run_now.set_parent(var, job))
+        fields = [("running", running), ("status", status), ("enabled", enabled), ("run_now", run_now)]
+        cg.add(var.add_ha_job(cg.StructInitializer(HaJobEntities, ("id", job), *fields)))
 
 
 WEB_DIR = Path(__file__).parent / "web"

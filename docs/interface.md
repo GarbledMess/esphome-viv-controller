@@ -17,10 +17,11 @@ and opens to show or change the rest.
 
 - **Header**, on every tab: device time, a status pill (All OK, the number of alarms, or SCRAM tripped; hover for the list), the theme button and **All entities** (`/?entities`). When SCRAM has tripped, a banner gives the reason and a **Reset SCRAM** button.
 - **Overview**: a tile per zone (temperature, target, and where it sits between the zone's min and max; tap one to open it), the controller's status (SCRAM, its reason, alarms, reset and silence), the heaters' outputs, the aux relays and the jobs.
-- **Zones**: a list of zones. An open zone has three parts: **Schedule** (today's schedule against the actual temperature and recorded target, its limits and the heaters that heat it, and the schedule editor, with "Copy to all zones"), **History** (the last 24 h, and long-term graphs and search from the SD card) and **Settings** (min, max and the rest of the zone's entities).
-- **Heaters**: a list of heaters (output, mode, the zones it heats). Open one for its mode, manual output, the zones it heats (tick boxes named after the zones), tuning and faults.
+- **Zones**: the zones, by name, with **Add zone** (name and probe address). An open zone has three parts: **Schedule** (today's schedule against the actual temperature and recorded target, its limits and the heaters that heat it, and the schedule editor, with "Copy to all zones"), **History** (the last 24 h, and long-term graphs and search from the SD card) and **Settings** (name, probe address, min and max, and **Remove zone**, which says which heaters go to 0). See [control.md](control.md#adding-changing-and-removing-zones).
+- **Heaters**: a list of heaters (output, mode, the zones it heats). Open one for its mode, manual output, the zones it heats (tick boxes named after the zones, saved as you tick), tuning and faults.
 - **Aux relays**: a list of the relays (on or off, mode, which jobs use it). Open one to set its mode, switch it by hand and see how much it has been used.
-- **Jobs**: the jobs that are set up, each with what it does, its status, an on switch and **Run now**. Open one to edit it; **Add job** and **Remove job** (see [jobs.md](jobs.md)).
+- **Jobs**: the jobs, by name, each with what it does, its status, an on switch and **Run now**. Open one to edit it; **Add job** and **Remove job** (see [jobs.md](jobs.md)).
+- When zones or jobs have changed since the firmware was built, the Zones and Jobs tabs say "Home Assistant doesn't have these changes yet: rebuild and install from ESPHome" (below).
 - **Tests**: every check the controller runs on itself, whether it has found anything; open one for its explanation and settings, which save as you change them (see [safety.md](safety.md#the-tests-settings)).
 - **Settings**: every other group of the controller's entities (general settings, self-tests and logging, the controller box if fitted, and the rest), one item per group.
 - **Logs**, in four tabs: **Events** (what the controller has done, newest first, with a filter), **Device log** (ESPHome's log, live since the page was opened, newest first, filtered by level and text, with pause and clear; the last 500 lines), **SD card** (the card and its log files) and **Relay use** (switch-ons and on-time of every relay). Each log is a box of its own that scrolls.
@@ -32,20 +33,39 @@ A dotted underline means there's an explanation: hover over it, or tap or tab to
 
 The graphs use the last 24 h, kept in RAM at 1-minute resolution, so they reset on reboot. Long-term records go to the SD card (see [logging.md](logging.md)).
 
-## Home Assistant (out of the box)
+## Home Assistant
 
 Adopt the device through the ESPHome integration in the HA UI. No YAML is needed in HA. You get:
-- every zone's temperature, humidity and **current target** as sensors, so HA history graphs show target against actual automatically
-- heater outputs, modes, links, limits, PID settings, aux relays, SCRAM state and reason, and all alarms
-- a **Heater N PID** climate entity per heater
+- heater outputs, modes, PID settings and **Heater N PID** climate entities, aux relays, SCRAM state and reason, all the settings and tests, and all alarms ("Alarms", "None" when all is well, and "Any alarm")
+- for each **zone**: "<zone> temperature", "<zone> humidity", "<zone> current target" and "<zone> probe fault"
+- for each **job**: "<job> running", "<job> status", "<job> enabled" (a switch) and "<job> run now"
 
-Two actions are callable from automations, scripts, or Developer tools → Actions:
+**Zones and jobs in Home Assistant come from a build.** ESPHome makes every entity when the
+firmware is built, while zones and jobs are lists you change on the page at any time. So when the
+firmware is built, it reads the running controller's lists (from `<device name>.local`, with the
+page's login: `ha_entities_from:` in `packages/viv-controller.yaml`; set `host:` there if your
+network needs the IP) and makes those entities, each tied to its zone's or job's id. It keeps a copy
+beside the build (`.esphome/<name>.viv-lists.json`) and uses that if it can't reach the controller;
+with neither, the build has no per-zone or per-job entities and says so.
+
+After you add, rename or remove a zone or job, the controller uses the change at once; Home
+Assistant catches up at the next build, and the page says so until then. In the meantime a new
+zone or job has no entities, and a removed one's read "unknown" (its status says it was removed).
+Zones named as before ("Zone 1" …) keep their entities' names, and so their history in HA.
+
+The first build after updating from the firmware with fixed zones can't read the lists yet (the
+old firmware has no `/api/lists`): install it, then build and install once more.
+
+Actions callable from automations, scripts, or Developer tools → Actions (zones by id, shown on
+the zone's Settings):
 
 | Action | Data |
 |---|---|
 | `esphome.viv_controller_set_zone_schedule` | `zone: 1`, `schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"` |
 | `esphome.viv_controller_set_heater_links` | `heater: 2`, `zones: [1, 3]` |
+| `esphome.viv_controller_set_job` | `name: Fogger`, `definition: "run=when;if=z1h<70;for=45s;do=aux2"`, `enabled: true` |
+| `esphome.viv_controller_remove_job` | `name: Fogger` |
+| `esphome.viv_controller_run_job` | `name: Fogger` |
+| `esphome.viv_controller_play_tune` | `tune: chime` |
 
-These work as soon as the device is adopted; no extra HA setting is needed.
-
-Every alarm also appears in one text entity, **"Alarms"** ("None" when all is well), and the "Any alarm" binary sensor.
+These work as soon as the device is adopted, with no rebuild.

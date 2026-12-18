@@ -1,11 +1,12 @@
 # Hardware: Wemos LOLIN S3 PRO (ESP32-S3-WROOM-1 N16R8, octal PSRAM) with
 #   - a RobotDyn 4-channel AC dimmer (MOC3021 / BTA16), shared zero-cross
-#   - 3 x XY-MD0x RS485 Modbus temperature/humidity probes (addresses 1, 2, 3)
+#   - XY-MD0x RS485 Modbus temperature/humidity probes, one per zone (zones are set up on the
+#     page, each with its probe's address; the controller polls them itself)
 #   - DFRobot DFR0251 relays (active-high): 1 SCRAM, 4 auxiliary
 #   - a DS3231 clock (ESPHome's ds1307 platform, register-compatible)
 #   - the optional piezo buzzer and the optional watcher's two lines
 #   - optionally, box fans and a box sensor: packages/hardware/box-fans.yaml
-# Pins and probe addresses are substitutions: override any of them in your device config.
+# Pins are substitutions: override any of them in your device config.
 
 substitutions:
   # --- Pin map (verified against sch_s3_pro_v1.0.0) ---
@@ -33,10 +34,6 @@ substitutions:
   pin_watcher_test: GPIO42   # pin printed "42"  output: asks the watcher to open its relay (scheduled proof test)
   # Optional piezo buzzer (TDK PS1240): this pin and GND; set "Buzzer" once it's fitted
   pin_buzzer: GPIO3          # pin printed "3"  strapping pin: a bare piezo adds no pull resistor
-  # --- Probe Modbus addresses (set with probe-readdress) ---
-  probe1_address: "0x01"
-  probe2_address: "0x02"
-  probe3_address: "0x03"
 
 esphome:
   on_boot:
@@ -45,11 +42,6 @@ esphome:
         # Pull the time from the battery-backed DS3231 before anything uses it
         - ds1307.read_time:
             id: rtc_time
-
-packages:
-  probe1: !include {file: xymd-probe.yaml, vars: {n: 1, address: "${probe1_address}"}}
-  probe2: !include {file: xymd-probe.yaml, vars: {n: 2, address: "${probe2_address}"}}
-  probe3: !include {file: xymd-probe.yaml, vars: {n: 3, address: "${probe3_address}"}}
 
 esp32:
   board: lolin_s3_pro
@@ -84,7 +76,7 @@ time:
         - ds1307.write_time:
             id: rtc_time
 
-# RS485 probe bus
+# RS485 probe bus: the controller polls each zone's probe itself (viv_control probe_bus below)
 uart:
   id: uart_rs485
   tx_pin: ${pin_rs485_tx}
@@ -93,14 +85,6 @@ uart:
   data_bits: 8
   parity: NONE
   stop_bits: 1
-
-modbus:
-  id: modbus_bus
-  uart_id: uart_rs485
-  send_wait_time: 200ms
-  turnaround_time: 100ms
-  # Uncomment only if your RS485 board has DE/RE pins (auto-direction boards don't):
-  # flow_control_pin: ${pin_rs485_de}
 
 output:
   # Optional piezo buzzer (TDK PS1240) between ${pin_buzzer} and GND. Silent until "Buzzer" is set.
@@ -200,6 +184,10 @@ binary_sensor:
 
 viv_control:
   network_time_id: sntp_time
+  probe_bus:
+    uart_id: uart_rs485
+    # Uncomment only if your RS485 board has DE/RE pins (auto-direction boards don't):
+    # flow_control_pin: ${pin_rs485_de}
   # Mains at the dimmer: its zero-cross pulses, counted in hardware on the same pin as the dimmer
   # (~100 Hz with the SCRAM relay closed, 0 open). Used by the relay self-tests.
   zero_cross_pin: ${pin_zero_cross}

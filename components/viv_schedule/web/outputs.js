@@ -1,46 +1,59 @@
 // The Heaters and Aux relays views: one item per heater or relay, opening to its settings.
 // Their number is fixed by the board (dimmer channels and relays), so there's no Add or Remove.
 
-import { $, h } from './dom.js';
+import { postForm } from './api.js';
+import { $, fill, h } from './dom.js';
 import { entitiesIn, entity } from './live.js';
 import { makeItem, syncList } from './lists.js';
 import { shortLabel, syncRows } from './controls.js';
-import { setSwitch } from './entities.js';
 import { jobsUsing } from './jobs.js';
 import { app } from './state.js';
 
-const LINK = /^Heater \d+ linked to zone (\d+)$/;
 const value = (domain, name) => entity(domain, name)?.value;
 
-function zoneName(n) {
-  return app.state?.zones[n - 1]?.name || `Zone ${n}`;
+/** Heater i heats exactly the zones ticked in its row (POST /api/links, by zone id). */
+async function saveLinks(i, control, status) {
+  const ids = [...control.querySelectorAll('input:checked')].map((x) => x.dataset.zone);
+  const { ok, data } = await postForm('/api/links', { heater: i + 1, zones: ids.join(',') });
+  if (ok) app.state.heaters[i].links = ids.map(Number);  // until the next state shows it
+  status.textContent = ok ? 'Saved' : data.error || 'Not saved';
+  status.className = ok ? 'saved' : 'saved err';
+  setTimeout(() => { status.textContent = ''; }, 2500);
 }
 
-/** The zones a heater heats, as tick boxes named after the zones (its "linked to zone N" switches). */
-function linksRow(box, links) {
+/** The zones a heater heats: a tick box per zone, by name, from the zone list. */
+function linksRow(box, ht, i) {
   let row = box.querySelector('.links');
   if (!row) {
-    row = h('div', { class: 'setting links' }, h('span', { class: 'label' }, 'Heats'), h('span', { class: 'control days' }));
+    row = h('div', { class: 'setting links' }, h('span', { class: 'label' }, 'Heats'),
+      h('span', { class: 'control' }, h('span', { class: 'days' }), h('span', { class: 'saved', role: 'status' })));
     box.prepend(row);
   }
-  const control = row.querySelector('.control');
-  for (const e of links) {
-    const n = Number(LINK.exec(e.name)[1]);
-    let input = control.querySelector(`input[data-zone="${n}"]`);
-    if (!input) {
-      input = h('input', { type: 'checkbox', dataset: { zone: n }, onchange: () => setSwitch(e.name, input.checked) });
-      control.append(h('label', {}, input, h('span', {}, zoneName(n))));
-    }
-    input.checked = e.value === true;
+  const control = row.querySelector('.days');
+  const status = row.querySelector('.saved');
+  const shown = [...control.querySelectorAll('input')].map((x) => `${x.dataset.zone}:${x.nextSibling.textContent}`);
+  const wanted = app.state.zones.map((z) => `${z.id}:${z.name}`);
+  if (shown.join('\n') !== wanted.join('\n')) {
+    fill(control, app.state.zones.map((z) => h('label', {},
+      h('input', { type: 'checkbox', dataset: { zone: z.id }, onchange: () => saveLinks(i, control, status) }),
+      h('span', {}, z.name))));
   }
+  if (!app.state.zones.length) fill(control, h('span', { class: 'msg' }, 'No zones yet: add them under Zones'));
+  for (const input of control.querySelectorAll('input')) {
+    if (document.activeElement !== input) input.checked = (ht.links || []).includes(Number(input.dataset.zone));
+  }
+}
+
+/** The names of the zones heater `ht` heats. */
+function heatsNames(ht) {
+  return app.state.zones.filter((z) => (ht.links || []).includes(z.id)).map((z) => z.name);
 }
 
 function heaterSummary(i, ht) {
   const n = i + 1;
   const out = typeof ht.output === 'number' ? `${ht.output.toFixed(0)} %` : '–';
   const mode = value('select', `Heater ${n} mode`);
-  const heats = entitiesIn(`Heater ${n}`).filter((e) => LINK.test(e.name) && e.value === true)
-    .map((e) => zoneName(Number(LINK.exec(e.name)[1])));
+  const heats = heatsNames(ht);
   return [out, mode, heats.length ? `heats ${heats.join(', ')}` : 'heats no zone'].filter(Boolean).join(' · ');
 }
 
@@ -59,11 +72,10 @@ export function renderHeaters(open) {
       item.extra.replaceChildren(faults(`Heater ${key}`, ['lamp or dimmer fault', "can't reach target", 'has no zone linked']) || '');
       item.setOpen(key === open);
       if (key !== open) return;
-      const all = entitiesIn(`Heater ${key}`);
       const box = item.body.querySelector('.settings') || item.body.appendChild(h('div', { class: 'settings' }));
-      linksRow(box, all.filter((e) => LINK.test(e.name)));
+      linksRow(box, ht, i);
       const rows = box.querySelector('.rows') || box.appendChild(h('div', { class: 'rows' }));
-      syncRows(rows, all.filter((e) => !LINK.test(e.name)), shortLabel(`Heater ${key}`));
+      syncRows(rows, entitiesIn(`Heater ${key}`), shortLabel(`Heater ${key}`));
     });
   return items;
 }

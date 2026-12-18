@@ -106,6 +106,9 @@ class Vivarium : public ControllerIo {
     this->in.aux_modes.assign(aux_relays, AuxMode::JOBS);
     this->in.aux_job_demand.assign(aux_relays, false);
     for (int z = 0; z < zones; z++) {
+      this->in.zones[z].id = static_cast<uint16_t>(z + 1);
+      this->in.zones[z].probe = static_cast<uint8_t>(z + 1);
+      this->in.zones[z].name = "Zone " + std::to_string(z + 1);
       this->in.zones[z].min = 18.0f;
       this->in.zones[z].max = 45.0f;
       this->in.zones[z].scheduled = 30.0f;
@@ -147,6 +150,40 @@ class Vivarium : public ControllerIo {
       }
       this->ctl->loop(this->in);
     }
+  }
+
+  /// Adds a zone at the end of the list, as the page does: no heater linked, its probe reporting.
+  void add_zone(uint16_t id, const std::string &name, uint8_t probe) {
+    ZoneInput z;
+    z.id = id;
+    z.probe = probe;
+    z.name = name;
+    z.min = 18.0f;
+    z.max = 45.0f;
+    z.scheduled = 30.0f;
+    this->in.zones.push_back(z);
+    this->temp.push_back(22.0f);
+    this->probe_ok.push_back(true);
+    this->stuck_probe.push_back(false);
+    this->nz_++;
+  }
+
+  /// Removes the zone at position `z`, as the page does: the controller is told first, then the
+  /// zone and every heater's link to it go, and the links to later zones move up one.
+  void remove_zone(int z) {
+    this->ctl->removing_zone(this->in.zones[z].id);
+    for (auto &h : this->in.heaters) {
+      IndexSet links;
+      for (int k = 0; k < this->nz_; k++)
+        if (k != z && h.links.has(k))
+          links.add(k < z ? k : k - 1);
+      h.links = links;
+    }
+    this->in.zones.erase(this->in.zones.begin() + z);
+    this->temp.erase(this->temp.begin() + z);
+    this->probe_ok.erase(this->probe_ok.begin() + z);
+    this->stuck_probe.erase(this->stuck_probe.begin() + z);
+    this->nz_--;
   }
 
   /// Runs until `done()` or the limit; returns whether it happened.

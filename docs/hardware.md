@@ -57,7 +57,7 @@ Probe ports: four GX16-4 panel connectors (pins on the box), all on the one RS48
 | 3 | RS485 A |
 | 4 | RS485 B |
 
-- Any port takes one probe or a star hub at the vivarium feeding several. Every probe needs its own address, across all ports (8 at most).
+- Any port takes one probe or a star hub at the vivarium feeding several. Every probe needs its own address, across all ports (8 at most, for the 5 V supply). Each probe is a zone on the controller's page, by its address; the controller polls them itself.
 - Keep the total cable under about 50 m. No termination resistors.
 - Switch off before plugging or unplugging a probe: GX16 pins can short 5 V to GND as they mate. The PTC limits it to that port either way.
 - Check 5 V at the furthest probe (4.8 V or more). A PTC drops a little with several probes behind it, so spread big stars across ports.

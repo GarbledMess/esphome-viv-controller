@@ -1,8 +1,8 @@
 #pragma once
 // Test-only: a simulated vivarium for the host build (tests/integration). Lamps heat zones,
-// probes report, the relays and the watcher behave like the real ones, and Home Assistant
-// (the test) can break things through the "fake" action. fake("box", <°C>, true) sets the
-// controller box temperature.
+// probes answer as they would on the RS485 bus, the relays and the watcher behave like the real ones, and Home
+// Assistant (the test) can break things through the "fake" action. fake("box", <°C>, true) sets the controller box
+// temperature.
 
 #include <array>
 #include <string>
@@ -36,10 +36,7 @@ class SimOutput : public output::FloatOutput {
 class VivSim : public Component, public api::CustomAPIDevice {
  public:
   void set_controller(viv_control::VivControl *c) { this->controller_ = c; }
-  void add_zone(sensor::Sensor *temp, sensor::Sensor *humidity) {
-    this->temp_sensors_.push_back(temp);
-    this->humidity_sensors_.push_back(humidity);
-  }
+  void add_probe(uint8_t address) { this->probes_.push_back(address); }
   void add_dimmer(SimOutput *o) { this->dimmers_.push_back(o); }
   void set_relays(switch_::Switch *scram, switch_::Switch *watcher_test, binary_sensor::BinarySensor *watcher_ok) {
     this->scram_ = scram;
@@ -57,8 +54,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
   void step_();
 
   viv_control::VivControl *controller_{nullptr};
-  std::vector<sensor::Sensor *> temp_sensors_;
-  std::vector<sensor::Sensor *> humidity_sensors_;
+  std::vector<uint8_t> probes_;
   std::vector<SimOutput *> dimmers_;
   switch_::Switch *scram_{nullptr};
   switch_::Switch *watcher_test_{nullptr};

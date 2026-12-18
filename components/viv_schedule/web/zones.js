@@ -4,7 +4,6 @@ import { postForm } from './api.js';
 import { bounds, clearChart, drawChart, hourTicks } from './chart.js';
 import { $, cssVar, fill, h, hm, legendItem } from './dom.js';
 import { clampTarget, scheduleAt, scheduleText, sortedPoints } from './schedule-math.js';
-import { entity } from './live.js';
 import { app, seriesClass, seriesVar } from './state.js';
 
 const MAX_POINTS = 12;
@@ -29,7 +28,7 @@ export function confirmDiscard() {
 const pct = (v, lo, hi) => (hi > lo ? Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100)) : 0);
 export const isNum = (v) => typeof v === 'number' && !Number.isNaN(v);
 
-function zoneTile(z, i) {
+function zoneTile(z) {
   const fill = h('span', { class: 'fill' });
   const mark = h('span', { class: 'mark', title: 'Target' });
   // Only the data goes in: the positions are worked out in style.css from these.
@@ -38,7 +37,7 @@ function zoneTile(z, i) {
   else mark.hidden = true;
   const temp = isNum(z.temp) ? [z.temp.toFixed(1), h('small', {}, ' °C')] : h('span', { class: 'bad' }, 'No reading');
   const extra = isNum(z.humidity) ? ` · ${z.humidity.toFixed(0)} % RH` : '';
-  return h('a', { class: 'zone-tile', href: `#zones/${i + 1}` },
+  return h('a', { class: 'zone-tile', href: `#zones/${z.id}` },
   h('span', { class: 'name' }, z.name),
   h('span', { class: 'temp' }, temp),
   h('span', { class: 'sub' }, `Target ${fmtTemp(z.target)}${extra}`),
@@ -48,8 +47,9 @@ function zoneTile(z, i) {
 
 /** The overview's zone tiles; each opens its zone. */
 export function renderTiles() {
-  fill($('#tiles'), app.state.zones.map(zoneTile));
-  $('#dayhead').textContent = `${app.state.zones[app.zone].name} today`;
+  const zones = app.state.zones;
+  fill($('#tiles'), zones.length ? zones.map(zoneTile) : h('a', { class: 'msg', href: '#zones' }, 'No zones yet: add one'));
+  if (zones[app.zone]) $('#dayhead').textContent = `${zones[app.zone].name} today`;
 }
 
 function lampRow(ht, i) {
@@ -65,14 +65,15 @@ function lampRow(ht, i) {
 
 const figure = (value, label) => h('div', { class: 'figure' }, h('b', {}, value), h('span', {}, label));
 
-/** Whether heater i heats the zone shown (its "linked to zone" switch, from the live entities). */
-const heats = (i) => entity('switch', `Heater ${i + 1} linked to zone ${app.zone + 1}`)?.value === true;
+/** Whether heater `ht` heats zone `z`. */
+const heats = (ht, z) => (ht.links || []).includes(z.id);
 
 export function renderKpis() {
-  const z = app.state.zones[app.zone];
   fill($('#kpis'), app.state.heaters.map(lampRow));
+  const z = app.state.zones[app.zone];
+  if (!z) return;
   fill($('#figures'), figure(fmtTemp(z.min), 'Zone min'), figure(fmtTemp(z.max), 'Zone max'));
-  const mine = app.state.heaters.map((ht, i) => [ht, i]).filter(([, i]) => heats(i));
+  const mine = app.state.heaters.map((ht, i) => [ht, i]).filter(([ht]) => heats(ht, z));
   fill($('#zheaters'), mine.length ? mine.map(([ht, i]) => lampRow(ht, i)) : h('p', { class: 'msg' }, 'No heater is linked to this zone.'));
 }
 
@@ -144,6 +145,7 @@ function todayFromHistory() {
 
 export function drawDay() {
   const z = app.state.zones[app.zone];
+  if (!z) return;
   const points = sortedPoints(app.edit.filter((p) => !Number.isNaN(p.t)));
   const plan = [];
   for (let m = 0; m <= MINUTES_PER_DAY; m += 5) plan.push([m, clampTarget(z, scheduleAt(points, m % MINUTES_PER_DAY))]);
@@ -208,7 +210,7 @@ function invalidReason(points) {
 }
 
 async function postSchedule(zone, text) {
-  const { ok } = await postForm('/api/schedule', { zone: zone + 1, s: text });
+  const { ok } = await postForm('/api/schedule', { zone: app.state.zones[zone].id, s: text });
   return ok;
 }
 

@@ -200,7 +200,7 @@ TEST_CASE("a dimmer channel stuck on: the zone keeps rising with it off, SCRAM n
   v.run(300);
   v.shorted[1] = true;
   REQUIRE(v.run_until([&] { return v.ctl->scram_latched(); }, 900));
-  CHECK(v.reason.find("Heater 2 dimmer channel stuck on: zone 2 kept rising with it off") == 0);
+  CHECK(v.reason.find("Heater 2 dimmer channel stuck on: Zone 2 kept rising with it off") == 0);
   CHECK(v.ctl->lamp_fault(1) == LampFault::STUCK_ON);
   CHECK(v.ctl->self_test_summary().find("Heater 2 dimmer channel stuck on") != std::string::npos);
 }
@@ -510,4 +510,109 @@ TEST_CASE("tests settings: times and limits apply, clamped to their ranges, NAN 
   v.in.tests.lamp_watch_min = NAN;
   v.run(2);
   CHECK(v.ctl->timing().lamp_watch == Timing().lamp_watch);
+}
+
+// ---------------------------------------------------------------------------
+// The zone list changing while the controller runs (zones added and removed on the page)
+// ---------------------------------------------------------------------------
+TEST_CASE("zones: one added at run time reports, can be linked, and heats; the others carry on") {
+  Vivarium v;
+  v.in.auto_tune = false;
+  v.run(300);
+  v.add_zone(7, "Basking", 4);  // id 7: ids aren't positions
+  v.run(1);
+  CHECK(v.ctl->zones() == 4);
+  CHECK(v.ctl->zone_index(7) == 3);
+  CHECK(v.ctl->scram_closed());  // nothing linked to it yet: no reason to stop
+  v.run(10);
+  CHECK(v.ctl->zone_fresh(3, v.now));  // its probe reports
+  v.in.heaters[3].mode = HeaterMode::AUTO;
+  v.in.heaters[3].links = IndexSet::of({3});
+  v.in.heaters[3].kp = 0.07f;
+  v.in.heaters[3].ki = 0.0001f;
+  v.run(3600);
+  CHECK(v.temp[3] == doctest::Approx(30.0f).epsilon(0.02));
+  CHECK(v.temp[0] == doctest::Approx(30.0f).epsilon(0.02));
+  CHECK(v.ctl->alarms().empty());
+  CHECK_FALSE(v.ctl->scram_latched());
+}
+
+TEST_CASE("zones: a new zone whose probe never answers is reported by its name, and trips nothing unlinked") {
+  Vivarium v;
+  v.run(120);
+  v.add_zone(4, "Hide", 9);
+  v.probe_ok[3] = false;
+  v.run(600);
+  CHECK(v.ctl->alarms().find("Hide probe not reporting") != std::string::npos);
+  CHECK_FALSE(v.ctl->scram_latched());  // no active heater uses it
+}
+
+TEST_CASE("zones: removing one with heaters linked sets them to 0 at once, drops the links, trips nothing") {
+  Vivarium v;
+  v.in.auto_tune = false;
+  v.in.heaters[3].mode = HeaterMode::AUTO;  // heater 4 heats zones 1 and 3
+  v.in.heaters[3].links = IndexSet::of({0, 2});
+  v.in.heaters[3].kp = 0.07f;
+  v.in.heaters[3].ki = 0.0001f;
+  v.in.zones[0].scheduled = 40.0f;  // so heater 1 is well on when the zone goes
+  v.run(600);
+  REQUIRE(v.ctl->applied(0) > 0.1f);
+  v.remove_zone(0);
+  CHECK(v.setting[0] == 0.0f);  // straight away, before the next loop
+  CHECK(v.ctl->applied(0) == 0.0f);
+  CHECK(v.logged("Heater 1 set to 0: Zone 1, a zone it heats, removed"));
+  CHECK(v.logged("Heater 4 set to 0: Zone 1, a zone it heats, removed"));
+  v.run(1);
+  CHECK(v.ctl->zones() == 2);
+  CHECK(v.ctl->zone_id(0) == 2);
+  v.run(900);                           // well past the 5 min a lost probe takes to trip
+  CHECK_FALSE(v.ctl->scram_latched());  // a removed zone isn't a lost probe
+  CHECK(v.ctl->scram_closed());         // heaters 2 and 4 still heat
+  CHECK(v.ctl->applied(0) == 0.0f);     // heater 1 has no zone left: it stays at 0
+  CHECK(v.ctl->no_zone_linked(0));
+  CHECK(v.ctl->alarms().find("Zone 1") == std::string::npos);
+  CHECK(v.ctl->applied(3) > 0.0f);  // heater 4 carries on with Zone 3
+}
+
+TEST_CASE("zones: a new probe address is a lost probe until the new address reports") {
+  Vivarium v;
+  v.run(300);
+  v.in.zones[1].probe = 12;  // nothing answers on 12 yet
+  v.probe_ok[1] = false;
+  v.run(2);
+  CHECK(v.logged("Zone 2 now reads probe 12: lost until it reports"));
+  CHECK_FALSE(v.ctl->zone_fresh(1, v.now));
+  v.run(1);
+  CHECK(v.ctl->applied(1) == 0.0f);  // its heater at once
+  CHECK(v.ctl->applied(0) > 0.0f);
+  v.run(310);  // the lost-probe rule applies as to any lost probe (here: SCRAM)
+  CHECK(v.ctl->scram_latched());
+  CHECK(v.reason == "Zone 2 probe lost for 5 min");
+}
+
+TEST_CASE("zones: a new probe address that answers is live again at its next report") {
+  Vivarium v;
+  v.run(300);
+  v.in.zones[1].probe = 12;  // the probe was readdressed and answers on 12
+  v.run(1);
+  CHECK_FALSE(v.ctl->zone_fresh(1, v.now));
+  v.run(6);
+  CHECK(v.ctl->zone_fresh(1, v.now));
+  v.run(600);
+  CHECK_FALSE(v.ctl->scram_latched());
+  CHECK(v.ctl->applied(1) > 0.0f);
+}
+
+TEST_CASE("zones: a heater's tune stays valid when another zone is removed, and not when its own links change") {
+  Vivarium v(quick());
+  v.in.zones[0].scheduled = 30.0f;
+  REQUIRE(v.run_until([&] { return v.stored.tuned.size() > 2 && v.stored.tuned[2].tuned; }, 7200));
+  const uint32_t tuned_links = v.stored.tuned[2].links;
+  CHECK(tuned_links == IndexSet::of({2}).fingerprint());  // zone id 3, as firmware with fixed zones stored it
+  v.remove_zone(0);                                       // heater 3 heats zone id 3, now at position 1
+  v.run(2);
+  const int tunes = v.pids[2].autotunes;
+  v.run(1800);
+  CHECK(v.pids[2].autotunes == tunes);  // nothing it heats changed: no retune
+  CHECK(v.stored.tuned[2].links == tuned_links);
 }

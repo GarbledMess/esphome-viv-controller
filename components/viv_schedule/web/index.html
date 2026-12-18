@@ -71,8 +71,29 @@
     <section id="view-zones" role="tabpanel" aria-labelledby="tab-zones" data-view="zones" hidden>
       <div class="view-head">
         <h2>Zones</h2>
-        <p>Open a zone to see its day, edit its schedule, look back over its history or change its settings.</p>
+        <p>One per probe. Open a zone to see its day, edit its schedule, look back over its history or change its settings.</p>
+        <span class="sp"></span>
+        <span class="st" id="zcount"></span>
+        <button class="btn pri" id="zadd">Add zone</button>
       </div>
+      <p class="note" id="zhanote" role="status" hidden>Home Assistant doesn't have these changes yet: rebuild and install from ESPHome. <span class="tip" tabindex="0" data-tip="Home Assistant's entities for each zone and job are made when the firmware is built, from the lists then. The controller already uses the changes; until a rebuild, a new zone or job has no entities and a removed one's stop reporting.">Why</span></p>
+      <div class="card" id="znew" hidden>
+        <h3>New zone</h3>
+        <div class="jg zone-form">
+          <label>Name<input type="text" id="znname" maxlength="24" placeholder="e.g. Basking spot"></label>
+          <label><span class="tip" tabindex="0" data-tip="The probe's Modbus address, 1–247: each probe on the bus needs its own (set it on the probe with probe-readdress).">Probe address</span><input type="number" id="znaddr" min="1" max="247" step="1"></label>
+          <label>Min (°C)<input type="number" id="znmin" min="5" max="50" step="0.5" value="20"></label>
+          <label>Max (°C)<input type="number" id="znmax" min="20" max="55" step="0.5" value="40"></label>
+        </div>
+        <p class="note">It starts with the first zone's schedule and no heater: choose the heaters that heat it under Heaters.</p>
+        <div class="btns">
+          <button class="btn" id="zncancel">Cancel</button>
+          <span class="sp"></span>
+          <span class="msg" id="znmsg"></span>
+          <button class="btn pri" id="znsave">Add zone</button>
+        </div>
+      </div>
+      <p class="msg" id="zempty" hidden>No zones yet. Add one for each probe.</p>
       <ul class="items" id="zonelist" aria-label="Zones"></ul>
       <div class="park" id="zpark" hidden>
         <div id="zdetail">
@@ -166,7 +187,20 @@
           </div>
           </div>
           <div id="zp-settings" role="tabpanel" aria-labelledby="ztab-settings" hidden>
-            <div class="card"><div class="settings" id="zsettings"></div></div>
+            <div class="card">
+              <div class="jg zone-form">
+                <label>Name<input type="text" id="zsname" maxlength="24"></label>
+                <label><span class="tip" tabindex="0" data-tip="The probe's Modbus address, 1–247. A new address is treated as a lost probe until a probe answers on it: the heaters on this zone stay at 0 until then.">Probe address</span><input type="number" id="zsaddr" min="1" max="247" step="1"></label>
+                <label><span class="tip" tabindex="0" data-tip="Below this, the heaters on this zone run flat out until it's 0.5 °C above.">Min (°C)</span><input type="number" id="zsmin" min="5" max="50" step="0.5"></label>
+                <label><span class="tip" tabindex="0" data-tip="Heaters on this zone throttle to 0 over the last 1 °C below it. SCRAM trips at max plus the SCRAM margin (58 °C at most).">Max (°C)</span><input type="number" id="zsmax" min="20" max="55" step="0.5"></label>
+              </div>
+              <div class="btns">
+                <button class="btn danger" id="zsremove">Remove zone</button>
+                <span class="sp"></span>
+                <span class="msg" id="zsmsg"></span>
+                <button class="btn pri" id="zssave">Save zone</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -196,6 +230,7 @@
         <h2>Jobs</h2>
         <p>Lights, foggers, rain, watering, fans and alerts, on a timer or a reading. Jobs on an aux relay run on the controller with or without Home Assistant.</p>
       </div>
+      <p class="note" id="jhanote" role="status" hidden>Home Assistant doesn't have these changes yet: rebuild and install from ESPHome. <span class="tip" tabindex="0" data-tip="Home Assistant's entities for each zone and job are made when the firmware is built, from the lists then. The controller already uses the changes; until a rebuild, a new zone or job has no entities and a removed one's stop reporting.">Why</span></p>
       <div class="card">
         <div class="card-head">
           <h3>Your jobs</h3>
@@ -271,7 +306,7 @@
                   <textarea id="jdata" rows="3" placeholder="message=Reptiles: {alarms}"></textarea></label>
               </div>
             </fieldset>
-            <label class="raw"><span class="tip" tabindex="0" data-tip="The job as one line of text, as Home Assistant's job entity holds it. Edit it here if you prefer: the fields above follow.">As text</span>
+            <label class="raw"><span class="tip" tabindex="0" data-tip="The job as one line of text, as the controller stores it. Edit it here if you prefer: the fields above follow.">As text</span>
               <textarea id="jraw" rows="2" maxlength="255"></textarea></label>
             <div class="btns">
               <button class="btn" id="jcancel">Cancel</button>

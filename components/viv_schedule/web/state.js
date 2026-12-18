@@ -7,6 +7,7 @@ export const app = {
   edit: null,      // schedule points being edited for that zone
   dirty: false,    // unsaved schedule changes
   dayView: false,  // long-term chart is showing one day from a search
+  openZoneNamed: '',  // a zone just added: opened when it appears
 };
 
 const SERIES = 6;  // heater line colours in style.css: --s1 … --s6

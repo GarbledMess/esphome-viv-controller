@@ -1,7 +1,8 @@
 #pragma once
 // The vivarium controller: zones (probes) and heaters (dimmer channels), linked any-to-any.
 //
-//   Zone N   = probe N (temperature/humidity), with a scheduled target, min and max.
+//   Zone     = a probe (temperature/humidity), with a scheduled target, min and max. Zones are
+//              the user's list: added and removed at run time, each with a stable id (Inputs).
 //   Heater M = dimmer channel M. Each heater can be linked to any set of zones.
 //   A heater in Auto regulates on the average / coolest / hottest of its linked zones.
 //   Max limit: linked heaters throttle to 0 over the last 1 C below max.
@@ -48,6 +49,9 @@ struct Persistent {
 };
 
 struct ZoneInput {
+  uint16_t id{0};    ///< stable id; 0 = position + 1 (a fixed list)
+  uint8_t probe{0};  ///< the probe's Modbus address: a change means a new probe, lost until it reports
+  std::string name;  ///< for messages; "" = "Zone <id>"
   float temp{NAN};
   float min{NAN};
   float max{NAN};
@@ -80,6 +84,8 @@ struct TestSettings {
 
 struct Inputs {
   uint32_t now{0};
+  /// The zones, in list order. When the list changes (a zone added, removed or moved), the
+  /// controller follows it on its next loop, keeping each zone's state by id (see loop()).
   std::vector<ZoneInput> zones;
   std::vector<HeaterInput> heaters;
   std::vector<AuxMode> aux_modes;
@@ -107,17 +113,26 @@ struct Inputs {
 
 class Controller {
  public:
+  /// `zones` zones numbered 1..zones to start with; the zones in Inputs replace them.
   Controller(int zones, int heaters, int aux, ControllerIo &io, const Timing &timing = Timing());
 
   /// Call once at boot with the stored state.
   void begin(uint32_t now, const Persistent &stored);
   const Persistent &persistent() const { return this->persist_; }
 
-  /// A probe reported (on every reading, valid or not).
+  /// A probe reported (on every reading, valid or not): zone by position.
   void probe_reading(int zone, float value, uint32_t now);
+  /// The same, zone by id (ignored if there's no such zone).
+  void probe_reading_id(uint16_t id, float value, uint32_t now) {
+    this->probe_reading(this->zone_index(id), value, now);
+  }
+  /// Zone `id` is about to be removed: every heater linked to it goes to 0 now, before its links
+  /// are dropped. (The next loop forgets the zone once Inputs no longer has it.)
+  void removing_zone(uint16_t id);
   /// A PID reported a new demand (0..1).
   void set_demand(int heater, float demand);
-  /// Runs whichever control steps are due. Call from every main-loop iteration.
+  /// Runs whichever control steps are due. Call from every main-loop iteration. First it follows
+  /// any change to the zone list (sync_zones_).
   void loop(const Inputs &in);
 
   // --- Control steps (public so tests can drive them directly) ---
@@ -150,13 +165,16 @@ class Controller {
   void set_clock_ok_at_boot(bool ok) { this->clock_ok_at_boot_ = ok; }
 
   // --- State, for entities and jobs ---
-  int zones() const { return this->nz_; }
+  int zones() const { return static_cast<int>(this->zs_.size()); }
   int heaters() const { return this->nh_; }
+  uint16_t zone_id(int zone) const { return this->zs_[zone].id; }
+  /// Position of zone `id`, or -1.
+  int zone_index(uint16_t id) const;
   bool zone_fresh(int zone, uint32_t now) const;
-  bool zone_stuck(int zone) const { return this->stuck_[zone].stuck(); }
+  bool zone_stuck(int zone) const { return this->zs_[zone].stuck.stuck(); }
   bool zone_below_min(int zone) const;
   bool zone_at_max(int zone) const;
-  float zone_target(int zone) const { return this->target_[zone]; }
+  float zone_target(int zone) const { return this->zs_[zone].target; }
   float applied(int heater) const { return this->out_[heater].applied(); }
   bool tuning(int heater) const { return this->tuning_[heater]; }
   LampFault lamp_fault(int heater) const { return this->lamp_[heater].fault(); }
@@ -175,6 +193,25 @@ class Controller {
 
  protected:
   void log_(const std::string &text) { this->io_.event(text); }
+  /// One zone's state, kept by id while the list changes.
+  struct Zone {
+    uint16_t id{0};
+    uint8_t probe{0};
+    std::string name;
+    uint32_t last_ok{0};
+    StuckProbe stuck;
+    ZoneGuard guard;
+    float target{NAN};
+    ZoneInput last_in;
+  };
+  void sync_zones_(const Inputs &in);
+  bool zones_match_(const Inputs &in) const;
+  static std::string zone_label_(uint16_t id, const std::string &name);
+  void follow_probe_(Zone &z, const ZoneInput &zi);
+  static uint16_t input_id_(const Inputs &in, int z);
+  /// Heater h's links as a fingerprint of zone ids (TuneRecord::links): it changes only when the
+  /// zones it heats do. For zones 1..N it's the number firmware with fixed zones stored.
+  uint32_t links_key_(const Inputs &in, int h) const;
   bool heater_power_ok_(uint32_t now) const;
   std::vector<ZoneReading> readings_(const Inputs &in) const;
   std::vector<IndexSet> links_(const Inputs &in) const;
@@ -203,7 +240,6 @@ class Controller {
   bool zone_heaters_off_(const Inputs &in, int z) const;
   bool links_reporting_(const Inputs &in, int h) const;
 
-  const int nz_;
   const int nh_;
   const int naux_;
   ControllerIo &io_;
@@ -233,12 +269,8 @@ class Controller {
   Cadence outputs_every_{500};
   Cadence supervise_every_{SECOND_MS};
 
-  // Zones
-  std::vector<uint32_t> last_ok_;
-  std::vector<StuckProbe> stuck_;
-  std::vector<ZoneGuard> guard_;
-  std::vector<float> target_;
-  std::vector<ZoneInput> last_zone_in_;
+  // Zones, in the order of Inputs::zones
+  std::vector<Zone> zs_;
 
   // Heaters
   std::vector<OutputStage> out_;

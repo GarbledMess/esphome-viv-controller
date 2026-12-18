@@ -5,8 +5,9 @@ import { entitiesIn, groups } from './live.js';
 import { makeItem, syncList } from './lists.js';
 import { syncRows } from './controls.js';
 
-// Sections shown on their own views (Overview, Zones, Heaters, Aux relays, Jobs).
-const ELSEWHERE = /^(Status|Zone \d+|Heater \d+|Aux relays|Jobs)$/;
+// Sections shown on their own views (Overview, Heaters, Aux relays), and the zones' and jobs'
+// Home Assistant entities (the Zones and Jobs views show the zones and jobs themselves).
+const ELSEWHERE = /^(Status|Heater \d+|Aux relays|Zone entities|Job entities)$/;
 const OTHER = 'Other';
 const TITLES = { Settings: 'General' };  // "Settings" inside Settings says nothing
 const slug = (name) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-');

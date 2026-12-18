@@ -7,26 +7,32 @@ components/                ESPHome external components
   viv_core/                plain C++ logic, no ESPHome headers, unit-tested on a PC
                              controller.cpp runs the controller; zone_guard, lamp_check,
                              relay_check, output_stage, self_tune and buzzer_policy each own one
-                             rule; schedule, jobs, rlog, watch_logic and modbus_sniff serve the
-                             other components
-  viv_control/             the controller as an ESPHome component: entities in, hardware out
-  viv_schedule/            schedules, jobs, history, SD logging, the web page and its API
+                             rule; zone_list and job_list are the page's lists (ids, rules),
+                             probe_poll polls the probes; schedule, jobs, rlog, watch_logic and
+                             modbus_sniff serve the other components
+  viv_control/             the controller as an ESPHome component: entities in, hardware out,
+                             probe_bus polls the RS485 probes
+  viv_schedule/            the zone and job lists in flash (zones_glue, jobs_glue), schedules,
+                             history, SD logging, the web page and its API; ha_items.py and
+                             ha_items.cpp: Home Assistant's per-zone and per-job entities, built
+                             from the running controller's lists
     web/                   the page: index.html, style.css and ES modules
   viv_watcher/             the independent watcher
 packages/                  ESPHome configuration
   viv-controller.yaml      the controller (all but name and network): what an instance imports
   viv-watcher.yaml         the watcher, likewise
   probe-readdress.yaml     the one-off probe re-addressing tool, likewise
-  hardware/                the board and the probes
-  controller/              the controller's entities: core, and one file per zone, heater, aux
-                           relay and job; vivarium.yaml lists how many of each
+  hardware/                the board, the probes' bus and the optional box fans
+  controller/              the controller's entities: core, and one file per heater and aux
+                           relay; vivarium.yaml lists how many of each, and what a new device
+                           starts with (zones and jobs are kept on the device)
   standalone/              for the ESPHome command line: network, secrets template, device configs
 docs/                      user documentation and the design and wiring drawings
 tests/
   unit/                    doctest, CMake; sim.h is a simulated vivarium
   integration/             the controller on ESPHome's host platform, driven like Home Assistant
   web/                     the page in Chromium against mock_device.py
-  python/                  tools/rlog2csv.py
+  python/                  tools/rlog2csv.py, and reading the lists for HA entities (ha_items.py)
   ci/                      dummy secrets for CI builds
 tools/
   rlog2csv.py              decodes SD card logs on a PC

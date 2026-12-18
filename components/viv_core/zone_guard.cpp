@@ -29,6 +29,10 @@ StuckProbe::Change StuckProbe::update(float temp, float power, uint32_t now, con
   return Change::NONE;
 }
 
+std::string ZoneGuard::label_(const ZoneState &s) const {
+  return s.name != nullptr ? std::string(s.name) : format("Zone %d", this->zone_ + 1);
+}
+
 Trip ZoneGuard::update(const ZoneState &s, uint32_t now, const Timing &t) {
   Trip trip;
   const bool reading = s.fresh && !std::isnan(s.temp);
@@ -36,7 +40,7 @@ Trip ZoneGuard::update(const ZoneState &s, uint32_t now, const Timing &t) {
   const float trip_at = std::min(s.max + s.scram_margin, TRIP_CEILING);
   if (reading && s.temp >= trip_at) {
     trip.trip = true;
-    trip.reason = format("Zone %d over-temperature (%.1f C)", this->zone_ + 1, s.temp);
+    trip.reason = format("%s over-temperature (%.1f C)", this->label_(s).c_str(), s.temp);
     return trip;
   }
   this->check_lost_(s, now, t, trip);
@@ -48,10 +52,10 @@ Trip ZoneGuard::update(const ZoneState &s, uint32_t now, const Timing &t) {
 //    (output stage); this decides whether every other heater goes off too. A probe no active
 //    heater uses never gets here.
 void ZoneGuard::check_lost_(const ZoneState &s, uint32_t now, const Timing &t, Trip &trip) {
-  const int n = this->zone_ + 1;
+  const std::string name = this->label_(s);
   if (!s.linked_active || s.fresh) {
     if (this->lost_ && this->lost_reported_)
-      trip.notice = format("Zone %d probe reporting again: its heaters resume", n);
+      trip.notice = name + " probe reporting again: its heaters resume";
     this->lost_ = false;
     this->lost_reported_ = false;
     return;
@@ -64,7 +68,7 @@ void ZoneGuard::check_lost_(const ZoneState &s, uint32_t now, const Timing &t, T
   }
   if (!elapsed(now, this->lost_since_, t.probe_lost_trip))
     return;
-  const std::string what = format("Zone %d probe lost for %s", n, duration(t.probe_lost_trip).c_str());
+  const std::string what = name + " probe lost for " + duration(t.probe_lost_trip);
   if (s.lost_trips) {
     trip.trip = true;
     trip.reason = what;
@@ -90,14 +94,15 @@ void ZoneGuard::check_runaway_(const ZoneState &s, uint32_t now, const Timing &t
   const bool rose = s.temp - this->off_temp_ > t.runaway_rise && !std::isnan(s.target) && s.temp > s.target;
   if (!elapsed(now, this->off_since_, t.runaway) || !rose)
     return;
-  const int n = this->zone_ + 1;
+  const std::string name = this->label_(s);
   trip.trip = true;
   trip.stuck_heater = s.only_heater;
   if (s.only_heater >= 0) {
-    trip.reason = format("Heater %d dimmer channel stuck on: zone %d kept rising with it off (%.1f C)",
-                         s.only_heater + 1, n, s.temp);
+    trip.reason = format("Heater %d dimmer channel stuck on: %s kept rising with it off (%.1f C)", s.only_heater + 1,
+                         name.c_str(), s.temp);
   } else {
-    trip.reason = format("Zone %d rising with all its heaters off (%.1f C): a dimmer channel stuck on", n, s.temp);
+    trip.reason =
+        format("%s rising with all its heaters off (%.1f C): a dimmer channel stuck on", name.c_str(), s.temp);
   }
 }
 

@@ -2,11 +2,13 @@
 
 ## Jobs: lights, foggers, rain, watering, fans, alerts
 
-Eight job slots switch or adjust things on a schedule or when a reading crosses a threshold. A job drives either one of the controller's **aux relays** or **something in Home Assistant**: any action with any data (a switch, a light's brightness, a fan's speed, a thermostat's set-point, a script, a phone notification). Jobs can also **read** Home Assistant entities, and they check that the devices they switch really switched.
+Jobs switch or adjust things on a schedule or when a reading crosses a threshold. A job drives either one of the controller's **aux relays** or **something in Home Assistant**: any action with any data (a switch, a light's brightness, a fan's speed, a thermostat's set-point, a script, a phone notification). Jobs can also **read** Home Assistant entities, and they check that the devices they switch really switched.
 
-Set them up on the controller's page, on the **Jobs** tab: it lists the jobs that are set up, by name, each with what it does and its status. **Add job** opens a new one: pick what triggers it and what it switches, and the page writes the job's line of text for you. Open a job to change it, or **Remove job** to free its slot. Up to eight jobs can be set up at once (the controller keeps eight job slots; more slots are one line each in `packages/controller/vivarium.yaml`).
+Set them up on the controller's page, on the **Jobs** tab: it lists the jobs by name, each with what it does, its status, an on switch and **Run now**. **Add job** opens a new one at the top: pick what triggers it and what it switches, and the page writes the job's line of text for you. Open a job to change it, or **Remove job** to delete it. Up to 32 jobs; they're kept on the controller, so nothing needs rebuilding.
 
-Each slot is also a set of Home Assistant entities, so you can edit a job there or set it from an automation: "Job N" (its text), "Job N enabled" (switch), "Job N running", "Job N status" and a "Job N run now" button, where N is the slot. A free slot's text is empty and its status says "Unused".
+Each job has a stable id that never changes or gets reused, and that's how other jobs name it (`if=job4`): the page shows it by name. A job another job reads can't be removed until that job changes.
+
+**From Home Assistant:** each job has "<name> running", "<name> status", "<name> enabled" (a switch) and "<name> run now" entities, made when the firmware is built (see [interface.md](interface.md#home-assistant)). The actions `set_job(name, definition, enabled)` (adds the job, or changes the one with that name), `remove_job(name)` and `run_job(name)` work at once, with no rebuild.
 
 **What starts a job:**
 
@@ -15,7 +17,7 @@ Each slot is also a set of Home Assistant entities, so you can edit a job there 
 | During a time window | On from one time until another, e.g. lights 08:00–20:00 |
 | At set times | Runs for a set time at each listed time, e.g. watering 20 s at 07:30 and 19:00 |
 | Repeatedly | Every N minutes for a set time, e.g. rain 30 s every 2 hours, optionally only between two times |
-| When a reading crosses a threshold | Zone temperature, zone humidity, how far a zone is above its target, a heater's output, any alarm, SCRAM tripped, another job running, or **any Home Assistant entity** (below) |
+| When a reading crosses a threshold | Zone temperature, zone humidity, how far a zone is above its target (zones by id: `z4t`, `z4h`, `z4d`), a heater's output, any alarm, SCRAM tripped, another job running, or **any Home Assistant entity** (below) |
 | All the time | Useful with a run time and rest, as a repeating timer |
 
 **Limits on every job:**

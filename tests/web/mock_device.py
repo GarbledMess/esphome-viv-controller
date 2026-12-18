@@ -83,15 +83,24 @@ def day_number(text: str) -> int:
     return (d - datetime.date(1970, 1, 1)).days
 
 
+MAX_ZONES = 16
+MAX_JOBS = 32
+
+
 def initial_jobs() -> list[dict]:
+    """The jobs, by id: ids are stable, so they needn't be 1, 2, 3…"""
     return [
         {
+            "id": 1,
+            "name": "Lights",
             "def": "name=Lights;run=window;from=08:00;to=20:00;do=aux1",
             "en": True,
             "on": True,
             "status": "Running 412 min",
         },
         {
+            "id": 2,
+            "name": "Fogger",
             "def": (
                 "name=Fogger;run=when;if=z1h<08:00=70,20:00=85;hys=5;for=45s;rest=20;do=ha;entity=switch.viv1_fogger"
             ),
@@ -100,6 +109,8 @@ def initial_jobs() -> list[dict]:
             "status": "Resting, 12 min left",
         },
         {
+            "id": 3,
+            "name": "Alert",
             "def": (
                 "name=Alert;run=when;if=alarm;do=ha;start=notify.mobile_app_jack;"
                 "data=title=Reptiles&message=Alarm: {name}"
@@ -108,8 +119,42 @@ def initial_jobs() -> list[dict]:
             "on": False,
             "status": "Idle",
         },
-        {"def": "run=when;if=z9t>3;do=aux1", "en": False, "on": False, "status": "Error: if: unknown source z9t"},
-    ] + [{"def": "", "en": False, "on": False, "status": "Unused"} for _ in range(4)]
+        {
+            "id": 5,
+            "name": "Job 5",
+            "def": "run=when;if=z9t>3;do=aux1",
+            "en": False,
+            "on": False,
+            "status": "Error: if: e.g. z1h<60, z2t>32, alarm, !job2, ha:sensor.room_temperature<18",
+        },
+    ]
+
+
+def job_name(text: str, job_id: int) -> str:
+    found = re.search(r"(?:^|;)\s*name=([^;]*)", text)
+    return found.group(1).strip() if found and found.group(1).strip() else f"Job {job_id}"
+
+
+def initial_zones() -> list[dict]:
+    return [
+        {
+            "id": n,
+            "name": z,
+            "address": n,
+            "fresh": True,
+            "temp": 30.1,
+            "humidity": 60.0,
+            "target": 31,
+            "min": 20,
+            "max": 42,
+            "schedule": "07:30=34/ease-in/90;19:30=24/smooth/90",
+            "points": [
+                {"m": 450, "t": 34, "s": "ease-in", "r": 90},
+                {"m": 1170, "t": 24, "s": "smooth", "r": 90},
+            ],
+        }
+        for n, z in enumerate(ZONES, 1)
+    ]
 
 
 def num(value: float, lo: float, hi: float, step: float, uom: str) -> dict:
@@ -121,22 +166,8 @@ def sel(value: str, *options: str) -> dict:
     return {"value": value, "option": list(options)}
 
 
-def _zone_entities(n: int, name: str) -> dict[tuple[str, str], dict]:
-    return {
-        ("sensor", f"Zone {n} temperature"): {"value": 30.1, "uom": "°C"},
-        ("sensor", f"Zone {n} humidity"): {"value": 60.0, "uom": "%"},
-        ("number", f"Zone {n} min temperature"): num(20, 5, 40, 0.5, "°C"),
-        ("number", f"Zone {n} max temperature"): num(42, 20, 60, 0.5, "°C"),
-        ("sensor", f"Zone {n} current target"): {"value": 31.0, "uom": "°C"},
-        ("text_sensor", f"Zone {n} schedule"): {"value": f"{name}: 07:30=34/ease-in/90;19:30=24/smooth/90"},
-        ("binary_sensor", f"Zone {n} probe fault"): {"value": False},
-        ("binary_sensor", f"Zone {n} below min"): {"value": False},
-        ("binary_sensor", f"Zone {n} at max limit"): {"value": False},
-    }
-
-
 def _heater_entities(n: int) -> dict[tuple[str, str], dict]:
-    found = {
+    return {
         ("sensor", f"Heater {n} output"): {"value": 40.0, "uom": "%"},
         ("select", f"Heater {n} mode"): sel("Auto", "Auto", "Manual", "Off"),
         ("number", f"Heater {n} manual output"): num(0, 0, 100, 1, "%"),
@@ -150,9 +181,6 @@ def _heater_entities(n: int) -> dict[tuple[str, str], dict]:
         ("binary_sensor", f"Heater {n} has no zone linked"): {"value": False},
         ("button", f"Heater {n} retune now"): {},
     }
-    for z in range(1, len(ZONES) + 1):
-        found["switch", f"Heater {n} linked to zone {z}"] = {"value": z == min(n, len(ZONES))}
-    return found
 
 
 def _aux_entities(n: int) -> dict[tuple[str, str], dict]:
@@ -174,10 +202,8 @@ def grouped_entities() -> dict[tuple[str, str], dict]:
             ("button", "Silence buzzer"): {},
             ("binary_sensor", "Any alarm"): {"value": False},
         },
-        **{f"Zone {n}": _zone_entities(n, z) for n, z in enumerate(ZONES, 1)},
         **{f"Heater {n}": _heater_entities(n) for n in range(1, 5)},
         "Aux relays": {k: v for n in range(1, 5) for k, v in _aux_entities(n).items()},
-        "Jobs": {("text", "Job 1"): {"value": ""}, ("switch", "Job 1 enabled"): {"value": True}},
         "Settings": {
             ("number", "SCRAM margin above zone max"): num(3, 1, 10, 0.5, "°C"),
             ("switch", "Buzzer"): {"value": True},
@@ -264,7 +290,7 @@ LOG_LINES = [
     f"{ESC}[0;33m[W][modbus:1276]: Clearing buffer of 2 bytes - timeout after partial response{ESC}[0m",
     f"{ESC}[0;32m[I][viv_schedule:390]: Event: Relay check OK again{ESC}[0m",
     f"{ESC}[1;31m[20:33:15][E][viv_control:430]: SELF-TEST FAULT: SCRAM relay stuck closed{ESC}[0m",
-    f"{ESC}[0;36m[D][sensor:131]: 'Zone 1 temperature' >> 30.1 °C{ESC}[0m",
+    f"{ESC}[0;36m[D][sensor:131]: 'Heater 1 regulated temperature' >> 30.1 °C{ESC}[0m",
 ]
 
 
@@ -314,26 +340,20 @@ class Device:
         self.jobs = initial_jobs()
         self.entities = merge(grouped_entities(), initial_entities())
         self.posts: list[tuple[str, dict]] = []
+        self.next_zone = len(ZONES) + 1
+        self.next_job = 6
         self.state = {
             "valid": True,
             "now": (NOW % 86400) / 60,
             "styles": ["step", "linear", "smooth", "ease-in", "ease-out"],
-            "zones": [
-                {
-                    "name": z,
-                    "temp": 30.1,
-                    "target": 31,
-                    "min": 20,
-                    "max": 42,
-                    "schedule": "07:30=34/ease-in/90;19:30=24/smooth/90",
-                    "points": [
-                        {"m": 450, "t": 34, "s": "ease-in", "r": 90},
-                        {"m": 1170, "t": 24, "s": "smooth", "r": 90},
-                    ],
-                }
-                for z in ZONES
+            "zones": initial_zones(),
+            "max_zones": MAX_ZONES,
+            # Home Assistant's per-zone and per-job entities, made at build time: behind once the
+            # lists change (the controller compares their fingerprint with the build's).
+            "ha": {"items": True, "behind": False},
+            "heaters": [
+                {"name": f"Lamp {i}", "output": 40.0, "links": [i] if i <= len(ZONES) else []} for i in range(1, 5)
             ],
-            "heaters": [{"name": f"Lamp {i}", "output": 40.0} for i in range(1, 5)],
             "relays": [{"name": r, "on": r == "SCRAM", "count": 3, "hours": 120.5} for r in RELAYS],
             "sd": {"present": True, "free_mb": 29800, "total_mb": 30436, "dropped": 0},
             "events": ["2026-11-18 08:00:00,Controller started"],
@@ -341,10 +361,12 @@ class Device:
         }
 
 
-def history() -> dict:
+def history(device: Device) -> dict:
+    """The last 24 h: each zone in the list's temperature and target, then the heaters."""
+    zones = len(device.state["zones"])
     rows = [
         [t]
-        + [x for z in range(3) for x in (value(t, z * 3), value(t, z * 3 + 2))]
+        + [x for z in range(zones) for x in (value(t, (z % 3) * 3), value(t, (z % 3) * 3 + 2))]
         + [value(t, 9 + h) for h in range(4)]
         for t in range(NOW - 86400, NOW, 300)
     ]
@@ -401,19 +423,146 @@ def post_self_test(device: Device, q: dict) -> tuple[dict, str, int]:
     return {"ok": True}, "application/json", 200
 
 
-def post_job(device: Device, q: dict) -> tuple[dict, int]:
-    """POST /api/jobs: a job's new definition, enable switch or run-now, as the controller takes them."""
-    job = device.jobs[int(q["i"]) - 1]
+def job_limits(device: Device) -> dict:
+    zones = [{"id": z["id"], "name": z["name"]} for z in device.state["zones"]]
+    return {"zones": zones, "heaters": 4, "aux": 4, "max_jobs": MAX_JOBS}
+
+
+def lists(device: Device) -> dict:
+    """GET /api/lists: what a build reads to make the zones' and jobs' Home Assistant entities."""
+    return {
+        "fingerprint": 1,
+        "zones": [{"id": z["id"], "name": z["name"]} for z in device.state["zones"]],
+        "jobs": [{"id": j["id"], "name": j["name"]} for j in device.jobs],
+    }
+
+
+def job_text_problem(text: str) -> str:
+    """Roughly what the controller refuses."""
+    if not text.strip():
+        return "the job is empty"
+    if "run=every" in text and "for=" not in text:
+        return "every: needs for= (how long each run lasts)"
+    return ""
+
+
+def add_job(device: Device, q: dict) -> tuple[dict, int]:
+    if len(device.jobs) >= MAX_JOBS:
+        return {"error": "there are already 32 jobs, the most there can be"}, 400
+    problem = job_text_problem(q.get("def", ""))
+    if problem:
+        return {"error": problem}, 400
+    job_id = device.next_job
+    device.next_job += 1
+    device.jobs.append(
+        {"id": job_id, "name": job_name(q["def"], job_id), "def": q["def"], "en": q.get("en") == "1", "on": False}
+        | {"status": "Idle"}
+    )
+    return {"ok": True}, 200
+
+
+def edit_job(job: dict, q: dict) -> tuple[dict, int]:
     if "def" in q:
-        if "run=every" in q["def"] and "for=" not in q["def"]:
-            return {"error": "every: needs for= (how long each run lasts)"}, 400
+        problem = job_text_problem(q["def"])
+        if problem:
+            return {"error": problem}, 400
         job["def"] = q["def"]
-        job["status"] = "Idle" if q["def"] else "Unused"
+        job["name"] = job_name(q["def"], job["id"])
+        job["status"] = "Idle"
     if "en" in q:
         job["en"] = q["en"] == "1"
     if q.get("run") == "1":
         job["on"] = True
         job["status"] = "Running, 300 s left"
+    return {"ok": True}, 200
+
+
+def post_job(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/jobs: op=add (def, en), op=edit (id; def, en, run) or op=remove (id)."""
+    if q.get("op") == "add":
+        return add_job(device, q)
+    job = next((j for j in device.jobs if str(j["id"]) == q.get("id")), None)
+    if job is None:
+        return {"error": "there's no such job"}, 400
+    if q.get("op") == "remove":
+        users = [j["name"] for j in device.jobs if f"job{job['id']}" in j["def"] and j is not job]
+        if users:
+            return {"error": f"{users[0]} uses it: change that job first"}, 400
+        device.jobs.remove(job)
+        return {"ok": True}, 200
+    return edit_job(job, q)
+
+
+def zone_problem(device: Device, q: dict, self_id: int) -> str:
+    """What the controller would refuse in a zone (zone_list.cpp), roughly."""
+    others = [z for z in device.state["zones"] if z["id"] != self_id]
+    name = q.get("name", "").strip()
+    address = int(q.get("address") or 0)
+    if not name:
+        return "a zone needs a name"
+    if any(z["name"].lower() == name.lower() for z in others):
+        return f"there's already a zone called {name}"
+    if not 1 <= address <= 247:
+        return "the probe address must be 1–247"
+    owner = next((z for z in others if z["address"] == address), None)
+    if owner:
+        return f"probe {address} is already {owner['name']}'s"
+    if float(q["max"]) - float(q["min"]) < 1:
+        return "max must be at least 1 °C above min"
+    return ""
+
+
+def add_zone(device: Device, q: dict) -> tuple[dict, int]:
+    zones = device.state["zones"]
+    problem = "there are already 16 zones, the most there can be" if len(zones) >= MAX_ZONES else ""
+    problem = problem or zone_problem(device, q, 0)
+    if problem:
+        return {"error": problem}, 400
+    first = zones[0] if zones else initial_zones()[0]
+    zone = {
+        **first,
+        "id": device.next_zone,
+        "name": q["name"].strip(),
+        "address": int(q["address"]),
+        "min": float(q["min"]),
+        "max": float(q["max"]),
+        "fresh": False,
+        "temp": None,
+        "humidity": None,
+    }
+    device.next_zone += 1
+    zones.append(zone)
+    return {"ok": True}, 200
+
+
+def post_zone(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/zones: op=add (name, address, min, max), op=edit (id and those) or op=remove (id)."""
+    if q.get("op") == "add":
+        return add_zone(device, q)
+    zone = next((z for z in device.state["zones"] if str(z["id"]) == q.get("id")), None)
+    if zone is None:
+        return {"error": "there's no such zone"}, 400
+    if q.get("op") == "remove":
+        device.state["zones"].remove(zone)
+        for heater in device.state["heaters"]:
+            heater["links"] = [i for i in heater["links"] if i != zone["id"]]
+        return {"ok": True}, 200
+    problem = zone_problem(device, q, zone["id"])
+    if problem:
+        return {"error": problem}, 400
+    zone.update(name=q["name"].strip(), address=int(q["address"]), min=float(q["min"]), max=float(q["max"]))
+    return {"ok": True}, 200
+
+
+def post_links(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/links: heater=N (1-based) & zones=id,id."""
+    heaters = device.state["heaters"]
+    n = int(q.get("heater", 0))
+    ids = [int(x) for x in q.get("zones", "").split(",") if x]
+    known = {z["id"] for z in device.state["zones"]}
+    if not 1 <= n <= len(heaters) or not set(ids) <= known:
+        return {"error": "there's no such heater or zone"}, 400
+    heaters[n - 1]["links"] = ids
     return {"ok": True}, 200
 
 
@@ -445,9 +594,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.serve_file(url.path)
         route = {
             "/api/state": lambda: self.device.state,
-            "/api/history": history,
+            "/api/history": lambda: history(self.device),
             "/api/logs": log_files,
-            "/api/jobs": lambda: {"jobs": self.device.jobs, "limits": {"zones": 3, "heaters": 4, "aux": 4}},
+            "/api/jobs": lambda: {"jobs": self.device.jobs, "limits": job_limits(self.device)},
+            "/api/lists": lambda: lists(self.device),
             "/api/logdata": lambda: log_data(q),
             "/api/logsummary": lambda: log_summary(q),
         }.get(url.path)
@@ -503,8 +653,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(length).decode()
         q = {k: v[0] for k, v in urllib.parse.parse_qs(body, keep_blank_values=True).items()}
         self.device.posts.append((url.path, q))
-        if url.path == "/api/jobs":
-            reply, code = post_job(self.device, q)
+        posts = {"/api/jobs": post_job, "/api/zones": post_zone, "/api/links": post_links}
+        if url.path in posts:
+            reply, code = posts[url.path](self.device, q)
+            if code == 200 and url.path != "/api/links":
+                self.device.state["ha"]["behind"] = True
             return self.send(reply, code=code)
         if url.path == "/api/schedule":
             return self.send({"ok": True})

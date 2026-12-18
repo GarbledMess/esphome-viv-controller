@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from mock_device import WEB, embedded_assets, serve
+from mock_device import WEB, embedded_assets, initial_jobs, initial_zones, serve
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -56,21 +56,20 @@ def page(browser, mock):
     pg.close()
 
 
-def job_item(page, number: int):
-    """Job slot `number`'s item in the jobs list (only jobs that are set up are listed)."""
-    return page.locator(f"#job-{number}")
+def job_item(page, job_id: int):
+    """Job `job_id`'s item in the jobs list."""
+    return page.locator(f"#job-{job_id}")
 
 
-def open_job(page, number: int):
-    page.locator(f"#job-{number} .item-toggle").click()
-    page.wait_for_selector(f"#job-{number}-body #jed:not([hidden])")
+def open_job(page, job_id: int):
+    page.locator(f"#job-{job_id} .item-toggle").click()
+    page.wait_for_selector(f"#job-{job_id}-body #jed:not([hidden])")
 
 
-def add_job(page) -> int:
-    """Adds a job; returns the slot it took."""
+def add_job(page):
+    """Opens a new job in the editor, at the top of the list."""
     page.click("#jadd")
-    page.wait_for_selector("#jobs .item.open #jed:not([hidden])")
-    return int(page.get_attribute("#jobs .item.open", "id").removeprefix("job-"))
+    page.wait_for_selector("#job-new-body #jed:not([hidden])")
 
 
 # Every file the page names: ES module imports, and src= / href= on its own paths.
@@ -158,14 +157,15 @@ def test_schedule_edit_and_save(page, mock):
 
 
 def test_jobs_listed(page):
-    """Only the jobs that are set up are listed, by name, each with what it does."""
+    """The jobs, by name, each with what it does; no empty slots, no numbers."""
     go(page, "jobs")
     assert page.locator("#jobs > li").count() == 4
-    assert page.locator("#jobs .item-name").first.inner_text() == "Lights"
+    assert page.locator("#jobs .item-name").all_inner_texts() == ["Lights", "Fogger", "Alert", "Job 5"]
     assert job_item(page, 1).locator(".item-sub").inner_text() == "08:00–20:00 · Aux relay 1"
-    assert "fault" in job_item(page, 4).locator(".chip").get_attribute("class")
-    assert page.locator("#job-5").count() == 0
-    assert "room for 4 more" in page.inner_text("#jcount")
+    assert "Hot end humidity is below" in job_item(page, 2).locator(".item-sub").inner_text()
+    assert "fault" in job_item(page, 5).locator(".chip").get_attribute("class")
+    assert page.locator("#job-4").count() == 0
+    assert "4 set up · room for 28 more" in page.inner_text("#jcount")
     assert page.get_attribute("#job-1 .item-toggle", "aria-expanded") == "false"
 
 
@@ -183,17 +183,36 @@ def test_jobs_open_one_at_a_time_and_close(page):
 def test_add_and_remove_a_job(page, mock):
     _, device = mock
     go(page, "jobs")
-    slot = add_job(page)
+    add_job(page)
     assert page.inner_text("#jobs .item.open .item-name") == "New job"
+    assert page.locator("#jobs > li").first.get_attribute("id") == "job-new"  # at the top
     assert page.is_disabled("#jadd")
     assert not page.is_visible("#jclear")  # nothing to remove until it's saved
     page.click("#jcancel")
-    assert page.locator(f"#job-{slot}").count() == 0  # cancelled: the free slot isn't listed
+    assert page.locator("#job-new").count() == 0
     page.on("dialog", lambda d: d.accept())
     open_job(page, 3)
     page.click("#jclear")
     page.wait_for_function("!document.querySelector('#job-3')")
-    assert device.posts[-1] == ("/api/jobs", {"i": "3", "def": "", "en": "0"})
+    assert device.posts[-1] == ("/api/jobs", {"op": "remove", "id": "3"})
+    assert page.locator("#jobs .item-name").all_inner_texts() == ["Lights", "Fogger", "Job 5"]
+    device.jobs[:] = initial_jobs()
+    device.state["ha"]["behind"] = False
+
+
+def test_a_job_another_job_reads_is_not_removed(page, mock):
+    _, device = mock
+    follow = {"id": 9, "name": "Follow", "def": "name=Follow;run=when;if=job1;do=aux2", "en": True, "on": False}
+    device.jobs.append(follow | {"status": "Idle"})
+    page.reload()
+    go(page, "jobs")
+    page.on("dialog", lambda d: d.accept())
+    open_job(page, 1)
+    page.click("#jclear")
+    page.wait_for_selector("#jmsg .err")
+    assert page.inner_text("#jmsg") == "Follow uses it: change that job first"
+    assert page.locator("#job-1").count() == 1
+    device.jobs.pop()
 
 
 def test_job_editor_reads_the_text(page):
@@ -213,7 +232,7 @@ def test_job_editor_reads_the_text(page):
 def test_job_editor_builds_and_saves(page, mock):
     _, device = mock
     go(page, "jobs")
-    slot = add_job(page)
+    add_job(page)
     page.fill("#jn", "Watering")
     page.select_option("#jrun", "times")
     page.fill("#jat", "07:30, 19:00")
@@ -225,9 +244,11 @@ def test_job_editor_builds_and_saves(page, mock):
     page.wait_for_function("document.querySelector('#jmsg').textContent === 'Saved'")
     assert device.posts[-1] == (
         "/api/jobs",
-        {"i": str(slot), "def": "name=Watering;run=times;at=07:30,19:00;for=20s;do=ha;entity=switch.viv2_pump"},
+        {"op": "add", "def": "name=Watering;run=times;at=07:30,19:00;for=20s;do=ha;entity=switch.viv2_pump", "en": "1"},
     )
-    page.wait_for_selector(f"#job-{slot} .item-name:text('Watering')")
+    new_id = device.jobs[-1]["id"]
+    page.wait_for_selector(f"#job-{new_id} .item-name:text('Watering')")
+    device.jobs.pop()
 
 
 def test_job_rejected_shows_why(page):
@@ -248,6 +269,91 @@ def test_job_raw_text_fills_the_form(page):
     assert page.input_value("#jstart") == "fan.turn_on"
     assert page.input_value("#jdata") == "percentage=60"
     assert page.is_visible("#lhys")
+
+
+def restore_zones(device):
+    device.state["zones"] = initial_zones()
+    device.state["ha"]["behind"] = False
+    for i, heater in enumerate(device.state["heaters"], 1):
+        heater["links"] = [i] if i <= 3 else []
+
+
+def test_add_a_zone(page, mock):
+    """A zone is added from the page: name and probe address, checked before it's sent."""
+    _, device = mock
+    go(page, "zones")
+    assert page.inner_text("#zcount") == "3 of 16"
+    page.click("#zadd")
+    assert page.is_visible("#znew")
+    assert page.input_value("#znaddr") == "4"  # the first address no zone uses
+    page.fill("#znname", "Hide")
+    page.fill("#znaddr", "2")
+    page.click("#znsave")
+    assert page.inner_text("#znmsg") == "Probe 2 is already Cool end's"
+    page.fill("#znaddr", "4")
+    page.click("#znsave")
+    page.wait_for_selector("#zone-4 .item-name:text('Hide')")
+    assert device.posts[-1] == ("/api/zones", {"op": "add", "name": "Hide", "address": "4", "min": "20", "max": "40"})
+    page.wait_for_selector("#zone-4-body #zp-settings:not([hidden])")  # opened at its settings
+    assert page.input_value("#zsname") == "Hide"
+    assert page.inner_text("#zone-4 .chip") == "Probe not reporting"
+    go(page, "heaters")
+    page.click("#heater-4 .item-toggle")
+    page.wait_for_selector("#heater-4-body .links label:has-text('Hide')")  # can be linked at once
+    restore_zones(device)
+
+
+def test_change_a_zone(page, mock):
+    _, device = mock
+    open_zone(page, 2, "settings")
+    assert page.input_value("#zsaddr") == "2"
+    page.fill("#zsname", "Cool side")
+    page.fill("#zsmin", "21")
+    page.fill("#zsmax", "21.5")
+    page.click("#zssave")
+    assert page.inner_text("#zsmsg") == "Max must be at least 1 °C above min"
+    page.fill("#zsmax", "38")
+    page.click("#zssave")
+    page.wait_for_selector("#zone-2 .item-name:text('Cool side')")
+    assert device.posts[-1] == (
+        "/api/zones",
+        {"op": "edit", "id": "2", "name": "Cool side", "address": "2", "min": "21", "max": "38"},
+    )
+    restore_zones(device)
+
+
+def test_remove_a_zone_says_what_happens_to_its_heaters(page, mock):
+    _, device = mock
+    open_zone(page, 1, "settings")
+    said = []
+    page.once("dialog", lambda d: (said.append(d.message), d.accept()))
+    page.click("#zsremove")
+    page.wait_for_function("!document.querySelector('#zone-1')")
+    assert "Remove Hot end?" in said[0]
+    assert "Lamp 1 heats it: set to 0 at once and unlinked" in said[0]
+    assert "watcher" in said[0]
+    assert device.posts[-1] == ("/api/zones", {"op": "remove", "id": "1"})
+    assert page.url.endswith("#zones")
+    assert page.locator("#zonelist .item-name").all_inner_texts() == ["Cool end", "Basking"]
+    go(page, "heaters")
+    page.wait_for_selector("#heater-1 .item-sub:has-text('heats no zone')")
+    restore_zones(device)
+
+
+def test_home_assistant_behind_the_lists_says_so_quietly(page, mock):
+    _, device = mock
+    device.state["ha"]["behind"] = False
+    page.reload()
+    go(page, "zones")
+    assert not page.is_visible("#zhanote")
+    device.state["ha"]["behind"] = True  # a zone or job changed since the firmware was built
+    page.reload()
+    go(page, "zones")
+    page.wait_for_selector("#zhanote:not([hidden])")
+    assert "rebuild and install from ESPHome" in page.inner_text("#zhanote")
+    go(page, "jobs")
+    assert page.is_visible("#jhanote")
+    device.state["ha"]["behind"] = False
 
 
 def test_long_term_and_search(page):
@@ -305,11 +411,14 @@ def test_job_editor_offers_what_the_controller_has(page):
     go(page, "jobs")
     add_job(page)
     sources = page.eval_on_selector_all("#jsrc option", "o => o.map(x => x.value)")
+    labels = page.eval_on_selector_all("#jsrc option", "o => o.map(x => x.textContent)")
     assert "z3t" in sources
+    assert "Basking temperature" in labels  # zones by name
     assert "z4t" not in sources
     assert "h4" in sources
-    assert "job1" in sources  # a job that's set up, by name
-    assert "job8" not in sources  # a free slot isn't offered
+    assert "job1" in sources  # other jobs, by id, shown by name
+    assert "“Lights” running" in labels
+    assert "job4" not in sources  # no such job
     targets = page.eval_on_selector_all("#jdo option", "o => o.map(x => x.value)")
     assert targets == ["aux1", "aux2", "aux3", "aux4", "ha", "sound"]
 
@@ -405,8 +514,10 @@ def test_heaters_list_opens_to_settings_and_the_zones_it_heats(page, mock):
     assert {"Heats", "PID Kp", "Mode"} <= set(labels)
     assert not any(" linked to zone " in label for label in labels)  # the links are one row, by zone name
     page.locator("#heater-2-body .links label", has_text="Basking").click()
-    page.wait_for_function("() => true")
-    assert ("/switch/Heater%202%20linked%20to%20zone%203/turn_on", {}) in device.posts
+    page.wait_for_selector("#heater-2-body .links .saved:has-text('Saved')")
+    assert device.posts[-1] == ("/api/links", {"heater": "2", "zones": "2,3"})  # zones by id
+    assert device.state["heaters"][1]["links"] == [2, 3]
+    device.state["heaters"][1]["links"] = [2]
     kp = page.get_by_label("PID Kp").first
     assert kp.get_attribute("step") == "0.1"
     kp.fill("9.5")
@@ -536,6 +647,7 @@ OVERFLOW_CHECK = (Path(__file__).parent / "overflow-check.js").read_text()
 # Every view, and the parts of each that open.
 OVERFLOW_VIEWS = [
     "overview",
+    "zones",
     "zones/1/schedule",
     "zones/1/history",
     "zones/1/settings",
@@ -554,13 +666,16 @@ OVERFLOW_VIEWS = [
 
 @pytest.mark.parametrize("width", [1440, 1000, 820, 600, 390, 320])
 def test_nothing_spills_out_of_its_box(browser, mock, width):
-    base, _ = mock
+    base, device = mock
+    device.state["ha"]["behind"] = True  # with the notice that Home Assistant is behind
     pg = browser.new_page(viewport={"width": width, "height": 900})
     pg.goto(f"{base}/")
     pg.wait_for_selector("#tiles .zone-tile")
     problems = {}
     for view in OVERFLOW_VIEWS:
         visit(pg, view, "main > section:not([hidden])")
+        if view == "zones":
+            pg.click("#zadd")  # the new zone form
         if view == "jobs":
             open_job(pg, 2)
         if view == "tests/selftest":
@@ -572,4 +687,5 @@ def test_nothing_spills_out_of_its_box(browser, mock, width):
         if found:
             problems[view] = found
     pg.close()
+    device.state["ha"]["behind"] = False
     assert problems == {}

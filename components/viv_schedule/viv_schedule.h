@@ -1,7 +1,7 @@
 #pragma once
-// Viv Climate Controller: per-zone time-of-day temperature schedules with ramp styles, stored on
-// the device; jobs; a 24 h history ring buffer; SD card logging; and the /schedule page and its
-// JSON API.
+// Viv Climate Controller: the zones and jobs the user sets up on the page (stored on the device,
+// added and removed at run time), per-zone time-of-day temperature schedules with ramp styles,
+// a 24 h history ring buffer, SD card logging, and the page at / with its JSON API.
 
 #include "esphome/core/defines.h"
 
@@ -27,6 +27,10 @@
 #include "esphome/components/viv_core/schedule.h"
 #include "esphome/components/viv_core/cron.h"
 #include "esphome/components/viv_core/jobs.h"
+#include "esphome/components/viv_core/job_list.h"
+#include "esphome/components/viv_core/zone_list.h"
+#include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #ifdef USE_TEXT
@@ -49,8 +53,10 @@ namespace rlog = viv_core::rlog;
 static constexpr int HISTORY_SLOTS = 1440;  // 24 h at 1-minute resolution
 static constexpr int EVENT_RING = 40;
 
-/// One zone's schedule as stored: one record per zone, so any number of zones fits, and adding
-/// a zone leaves the others' schedules alone.
+static constexpr uint32_t STORE_MAGIC = 0x52535631;  // "RSV1"
+
+/// One zone's schedule as stored: one record per zone (keyed by its id), so adding or removing a
+/// zone leaves the others' schedules alone.
 struct __attribute__((packed)) ZoneScheduleStore {
   uint32_t magic;
   uint8_t count;
@@ -71,14 +77,27 @@ struct RelayConfig {
   uint32_t on_since_ms{0};
 };
 
-struct ZoneConfig {
+/// A zone as this component keeps it beside its definition (viv_core::ZoneList): its latest
+/// readings, its schedule and its column in the 24 h history. Same order as the list.
+struct ZoneRuntime {
+  uint16_t id{0};
+  float temp{NAN};
+  float humidity{NAN};
+  float target{NAN};
+  bool fresh{false};  ///< reporting and not stuck (from the controller)
+  ZoneScheduleStore sched{};
+  int slot{-1};  ///< its pair of columns in the history ring
+};
+
+/// A zone to create on the first boot with this firmware, when there's no zone list stored yet
+/// (from YAML: first_boot).
+struct StartingZone {
   std::string name;
-  sensor::Sensor *humidity{nullptr};
-  sensor::Sensor *temperature{nullptr};
-  sensor::Sensor *target{nullptr};
-  number::Number *min{nullptr};
-  number::Number *max{nullptr};
-  text_sensor::TextSensor *schedule_text{nullptr};
+  uint8_t address{0};
+  float min{20.0f};
+  float max{40.0f};
+  std::string schedule;
+  std::vector<int> heaters;  ///< 1-based
 };
 
 struct HeaterConfig {
@@ -87,6 +106,11 @@ struct HeaterConfig {
 };
 
 class VivSchedule;
+
+/// What the firmware before this one stored for an entity it no longer has: a template switch's
+/// state, or a template text's value (as job.yaml's "Job N" had it). False if nothing's stored.
+bool old_switch(const std::string &name, bool &out);
+bool old_text(const std::string &name, std::string &out);
 
 #ifdef VIV_SCHEDULE_WEB
 class ScheduleWebHandler : public AsyncWebHandler {
@@ -99,6 +123,8 @@ class ScheduleWebHandler : public AsyncWebHandler {
  protected:
   void get_api_(AsyncWebServerRequest *request, const std::string &u);
   void post_job_(AsyncWebServerRequest *request);
+  void post_zone_(AsyncWebServerRequest *request);
+  void post_links_(AsyncWebServerRequest *request);
   void post_self_test_(AsyncWebServerRequest *request);
   void post_schedule_(AsyncWebServerRequest *request);
 #ifdef VIV_SD
@@ -147,28 +173,35 @@ struct HaSubscription {
   std::string state;
 };
 
-struct JobSlot {
-#ifdef USE_TEXT
-  text::Text *def{nullptr};
-#endif
-  switch_::Switch *enabled{nullptr};
-  binary_sensor::BinarySensor *running{nullptr};
-  text_sensor::TextSensor *status{nullptr};
-  std::string ha_result;  // last Home Assistant answer for this job ("" = none / OK)
-  std::string last_status;
-  HaSubscription input;     // what its if= / level= reads
-  HaSubscription feedback;  // for on/off actions: the target's own state, to confirm it really switched
-  enum class Expect : uint8_t { NONE, ON, OFF };
-  Expect expect{Expect::NONE};  // what the feedback should show after the last on/off action
-  uint32_t expect_by{0};
-  int tries{0};
-  std::string fault;  // "switch.viv1_fogger didn't turn on (unavailable)"
+/// Home Assistant entities for one zone, made when the firmware was built from the device's list
+/// then (ha_entities_from in YAML). Bound to the zone's id: if the zone is removed they stop
+/// reporting until the next build drops them.
+struct HaZoneEntities {
+  uint16_t id{0};
+  sensor::Sensor *temperature{nullptr};
+  sensor::Sensor *humidity{nullptr};
+  sensor::Sensor *target{nullptr};
+  binary_sensor::BinarySensor *probe_fault{nullptr};
 };
 
-/// "Job N run now".
-class RunJobButton : public button::Button {
+/// A job's on/off, from Home Assistant.
+class JobEnableSwitch : public switch_::Switch {
  public:
-  void set_parent(VivSchedule *parent, int job) {
+  void set_parent(VivSchedule *parent, uint16_t job) {
+    this->parent_ = parent;
+    this->job_ = job;
+  }
+
+ protected:
+  void write_state(bool state) override;
+  VivSchedule *parent_{nullptr};
+  uint16_t job_{0};
+};
+
+/// A job's "run now", from Home Assistant.
+class JobRunButton : public button::Button {
+ public:
+  void set_parent(VivSchedule *parent, uint16_t job) {
     this->parent_ = parent;
     this->job_ = job;
   }
@@ -176,7 +209,31 @@ class RunJobButton : public button::Button {
  protected:
   void press_action() override;
   VivSchedule *parent_{nullptr};
-  int job_{0};
+  uint16_t job_{0};
+};
+
+/// Home Assistant entities for one job, as for a zone (HaZoneEntities).
+struct HaJobEntities {
+  uint16_t id{0};
+  binary_sensor::BinarySensor *running{nullptr};
+  text_sensor::TextSensor *status{nullptr};
+  JobEnableSwitch *enabled{nullptr};
+  JobRunButton *run_now{nullptr};
+};
+
+/// What this component keeps for each job beside its definition (viv_core::JobList), in the same
+/// order: its Home Assistant subscriptions and what it last heard back.
+struct JobRuntime {
+  uint16_t id{0};
+  std::string ha_result;  // last Home Assistant answer for this job ("" = none / OK)
+  std::string status;
+  HaSubscription *input{nullptr};     // what its if= / level= reads
+  HaSubscription *feedback{nullptr};  // for on/off actions: the target's own state, to confirm it switched
+  enum class Expect : uint8_t { NONE, ON, OFF };
+  Expect expect{Expect::NONE};  // what the feedback should show after the last on/off action
+  uint32_t expect_by{0};
+  int tries{0};
+  std::string fault;  // "switch.viv1_fogger didn't turn on (unavailable)"
 };
 
 class VivSchedule : public PollingComponent
@@ -191,41 +248,74 @@ class VivSchedule : public PollingComponent
   void update() override;  // history sampling
   void dump_config() override;
 
-  // --- Jobs (aux relays or Home Assistant actions, on a schedule or a condition) ---
-#ifdef USE_TEXT
-  void add_job(text::Text *def, switch_::Switch *en, binary_sensor::BinarySensor *run, text_sensor::TextSensor *st) {
-    JobSlot j;
-    j.def = def;
-    j.enabled = en;
-    j.running = run;
-    j.status = st;
-    this->jobs_.push_back(j);
+  // --- First boot: what to start with when nothing is stored, and the old entities to read ---
+  void add_starting_zone(const StartingZone &z) { this->starting_zones_.push_back(z); }
+  void add_starting_job(const std::string &text) { this->starting_jobs_.push_back(text); }
+  /// How many "Job N" slots the firmware before this one had (their stored text is imported).
+  void set_old_job_slots(int n) { this->old_job_slots_ = n; }
+  /// The fixed hardware: how many heaters and aux relays (set by viv_control at its setup).
+  void set_hardware(int heaters, int aux);
+
+  // --- Home Assistant entities per zone and job, made at build time (ha_items.cpp) ---
+  void add_ha_zone(const HaZoneEntities &e) { this->ha_zones_.push_back(e); }
+  void add_ha_job(const HaJobEntities &e) { this->ha_jobs_.push_back(e); }
+  /// The lists' fingerprint (viv_core::lists_fingerprint) when the firmware was built.
+  void set_built_lists(uint32_t fingerprint) {
+    this->built_lists_ = fingerprint;
+    this->ha_items_ = true;
   }
-#endif
+  /// The lists' fingerprint now: differs from the built one once a zone or job is added, removed
+  /// or renamed, until the firmware is rebuilt.
+  uint32_t lists_fingerprint() const;
+  /// GET /api/lists: the zones and jobs by id and name, with their fingerprint (what the build
+  /// reads to make the entities). Thread-safe.
+  std::string lists_json();
+  /// From Home Assistant (main loop): job `id` on or off, or run it now.
+  void ha_job_enabled(uint16_t id, bool on);
+  void ha_job_run(uint16_t id);
+
+  // --- Zones (the user's list; viv_control reads it every 100 ms) ---
+  const viv_core::ZoneList &zone_list() const { return this->zones_; }
+  const ZoneRuntime &zone_runtime(int index) const { return this->zrt_[index]; }
+  /// A probe's reading for zone `id` (from viv_control, which polls the probes).
+  void set_zone_reading(uint16_t id, float temp, float humidity);
+  /// Zone at `index` as the controller sees it now: reporting (and not stuck), and its target.
+  void set_zone_state(int index, bool fresh, float target);
+  /// Called just before a zone is removed (viv_control sets its heaters to 0).
+  void set_zone_removing_handler(std::function<void(uint16_t)> &&f) { this->zone_removing_ = std::move(f); }
+  /// Main loop: apply a change to the zones (op "add", "edit" or "remove"). Returns "" or why not.
+  std::string apply_zone_change(const std::string &op, const viv_core::ZoneDef &z);
+  /// Main loop: heater `h` (0-based) heats these zones (ids). Returns "" or why not.
+  std::string apply_links(int h, const std::vector<uint16_t> &ids);
+  /// Thread-safe (web server task): checks a change to the zones and, if it can be made, makes
+  /// it on the main loop. Returns "" or why not.
+  std::string queue_zone_change(const std::string &op, const viv_core::ZoneDef &z);
+  std::string queue_links(int h, const std::vector<uint16_t> &ids);
+
+  // --- Jobs (aux relays or Home Assistant actions, on a schedule or a condition) ---
   /// Controller state the jobs can react to; call every second.
   void set_job_inputs(bool alarm, bool scram, const std::string &alarm_text) {
     this->job_alarm_ = alarm;
     this->job_scram_ = scram;
     this->job_alarm_text_ = alarm_text;
   }
-  /// What job text may refer to (z1..zN, h1..hN, aux1..auxN). Called by viv_control at setup.
-  void set_job_limits(int zones, int heaters, int aux) {
-    this->engine_.set_limits({zones, heaters, aux, static_cast<int>(this->jobs_.size())});
-  }
+  /// What job text may refer to now: the zones and jobs by id and name, the heaters and aux relays.
+  viv_core::jobs::Limits job_limits() const;
   /// Jobs whose Home Assistant device didn't do what it was told ("" if none). Part of the alarms.
   std::string job_faults() const;
-  /// A zone's probe is live (reporting, not stuck). Stale zones read as "no reading".
-  void set_zone_fresh(int zone, bool fresh) {
-    if (zone >= 0 && zone < static_cast<int>(this->zone_fresh_.size()))
-      this->zone_fresh_[zone] = fresh;
-  }
-  void job_run_now(int i) {
-    if (i >= 0 && i < static_cast<int>(this->jobs_.size()))
-      this->engine_.run_now(i, millis());
-  }
   /// Any running job wants aux relay a (0-based) on.
   bool job_aux_demand(int a) const;
-  bool job_running(int i) const { return this->engine_.running(i); }
+  /// Main loop: change the jobs. op "add" (text, enabled), "edit" (id; text if set_text, enabled
+  /// if >= 0, run now if run_now) or "remove" (id). Returns "" or why not; `id` gets a new job's id.
+  struct JobChange {
+    std::string op;
+    uint16_t id{0};
+    bool set_text{false};
+    std::string text;
+    int enabled{-1};
+    bool run_now{false};
+  };
+  std::string apply_job_change(const JobChange &c, uint16_t *id = nullptr);
   /// Plays a job's sound (set from YAML, where the buzzer lives).
   void set_sound_handler(std::function<void(const std::string &)> &&f) { this->sound_handler_ = std::move(f); }
   /// Home Assistant (re)connected: re-send every job's current state a few seconds later.
@@ -233,31 +323,16 @@ class VivSchedule : public PollingComponent
     this->resync_at_ = millis() + 5000;
     this->resync_pending_ = true;
   }
-  /// Thread-safe (web server task): apply on the main loop. enabled: -1 leave, 0 off, 1 on.
-  /// Returns why the definition was refused, "" if accepted.
-  std::string queue_job(int i, bool set_def, const std::string &def, int enabled, bool run_now);
+  /// Thread-safe (web server task): checks the change and makes it on the main loop.
+  /// Returns "" or why it was refused.
+  std::string queue_job_change(const JobChange &c);
   /// The jobs list for the web page (JSON). Thread-safe.
   std::string jobs_json();
-  int job_count() const { return static_cast<int>(this->jobs_.size()); }
 
-  float get_setup_priority() const override { return setup_priority::LATE; }
+  // Before viv_control (LATE), which reads the zone list at its setup.
+  float get_setup_priority() const override { return setup_priority::LATE + 1.0f; }
 
   void set_time(time::RealTimeClock *t) { this->time_ = t; }
-  void add_zone(const std::string &name, sensor::Sensor *temp, sensor::Sensor *target, number::Number *mn,
-                number::Number *mx, text_sensor::TextSensor *txt) {
-    ZoneConfig z;
-    z.name = name;
-    z.temperature = temp;
-    z.target = target;
-    z.min = mn;
-    z.max = mx;
-    z.schedule_text = txt;
-    this->zones_.push_back(z);
-  }
-  void set_zone_humidity(int zone, sensor::Sensor *s) {
-    if (zone >= 0 && zone < static_cast<int>(this->zones_.size()))
-      this->zones_[zone].humidity = s;
-  }
   void add_relay(const std::string &name, switch_::Switch *sw) {
     RelayConfig r;
     r.name = name;
@@ -283,15 +358,7 @@ class VivSchedule : public PollingComponent
     h.output = out;
     this->heaters_.push_back(h);
   }
-  void set_default_schedule(int zone, const std::string &s) {
-    if (zone < 0)
-      return;
-    if (zone >= static_cast<int>(this->defaults_.size()))
-      this->defaults_.resize(zone + 1);
-    this->defaults_[zone] = s;
-  }
-
-  // --- Schedule engine ---
+  // --- Schedule engine (zones by position in the list) ---
   /// Raw scheduled target at minute-of-day (fractional), NAN if no points.
   float scheduled_target(int zone, float minute) const;
   /// Scheduled target at the current time, or the coolest scheduled temperature
@@ -305,20 +372,22 @@ class VivSchedule : public PollingComponent
   long utc_day() const;
 
   /// Replace a zone's schedule from text: "HH:MM=temp/style/ramp;HH:MM=...".
-  /// Returns false (and changes nothing) if the text is invalid.
+  /// Returns false (and changes nothing) if the text is invalid. Zone by position.
   bool set_schedule_string(int zone, const std::string &text);
   /// "Self-test schedule" (cron text), for the page's picker.
   void set_test_schedule(text::Text *t) { this->test_schedule_ = t; }
   /// Thread-safe: checks `cron` and, if it's good, sets "Self-test schedule" on the main loop.
   /// Returns "" or why it was refused.
   std::string queue_test_schedule(const std::string &cron);
-  /// Thread-safe: apply a (pre-validated) schedule on the main loop.
-  void queue_schedule(int zone, const std::string &text) {
-    this->defer([this, zone, text]() { this->set_schedule_string(zone, text); });
+  /// Thread-safe: apply a (pre-validated) schedule to zone `id` on the main loop.
+  void queue_schedule(uint16_t id, const std::string &text) {
+    this->defer([this, id, text]() { this->set_schedule_string(this->zones_.index_of(id), text); });
   }
   std::string get_schedule_string(int zone) const;
 
-  int zone_count() const { return static_cast<int>(this->zones_.size()); }
+  int zone_count() const { return this->zones_.size(); }
+  /// Thread-safe: zone `id` exists.
+  bool has_zone(uint16_t id);
 
   /// A file of the controller's page (from __init__.py, at build time).
   void add_web_asset(const char *path, const char *content_type, const uint8_t *data, size_t size) {
@@ -328,18 +397,57 @@ class VivSchedule : public PollingComponent
   const WebAsset *find_web_asset(const char *path, size_t len) const;
 
   // --- JSON for the web UI / API ---
-  std::string state_json() const;
+  /// Thread-safe (web server task).
+  std::string state_json();
   std::string logs_json();
-  std::string history_json(int step) const;
+  /// Thread-safe (web server task).
+  std::string history_json(int step);
 
-  // Home Assistant action
+  // Home Assistant actions
   void api_set_zone_schedule(int32_t zone, std::string schedule);
+  void api_set_job(std::string name, std::string definition, bool enabled);
+  void api_remove_job(std::string name);
+  void api_run_job(std::string name);
 
  protected:
+  // Zones: the list in flash (zones_glue.cpp)
+  void load_zones_();
+  bool read_zone_list_();
+  void read_zone_(uint16_t id);
+  void read_links_(int h);
+  /// Zone `id`'s runtime entry, or nullptr; fresh_zone_: only if its probe is reporting.
+  const ZoneRuntime *zone_rt_(uint16_t id) const;
+  const ZoneRuntime *fresh_zone_(uint16_t id) const;
+  void first_boot_zones_();
+  bool add_starting_zone_(size_t k);
+  int starting_links_(size_t k, std::vector<std::vector<uint16_t>> &links);
+  ZoneRuntime make_runtime_(uint16_t id, const std::string &schedule);
+  void save_zone_(uint16_t id);
+  void save_zone_index_();
+  void save_links_(int h);
+  void forget_record_(const std::string &key);
+  std::string apply_zone_add_(const viv_core::ZoneDef &z);
+  std::string apply_zone_edit_(const viv_core::ZoneDef &z);
+  std::string apply_zone_remove_(uint16_t id);
+  int free_history_slot_() const;
+  void jobs_limits_changed_();
+  // Jobs: the list in flash, and running them (jobs_glue.cpp)
+  void load_jobs_();
+  void first_boot_jobs_();
+  void save_job_(uint16_t id);
+  void save_job_index_();
+  void sync_job_runtime_();
+  JobRuntime *job_runtime_(uint16_t id);
+  int find_job_by_name_(const std::string &name) const;
+  std::string apply_job_edit_(const JobChange &c);
+  std::string apply_job_remove_(uint16_t id);
   void jobs_tick_();
   void jobs_publish_(bool force);
-  void apply_job_change_(int i, bool set_def, const std::string &def, int enabled, bool run_now);
+  void publish_ha_items_();
+  void publish_ha_zone_(const HaZoneEntities &e);
+  void publish_ha_job_(const HaJobEntities &e);
   std::string job_status_(int i, uint32_t now) const;
+  std::string job_label_(int i) const;
   float job_value_(const viv_core::jobs::Source &s) const;
   void log_transitions_(bool &any_ha_change);
   void ha_sync_(uint32_t now, bool resync);
@@ -349,12 +457,25 @@ class VivSchedule : public PollingComponent
   void ha_send_(int i, bool start);
   uint32_t ask_ha_to_confirm_(int i, const std::string &action);
   std::string ha_data_value_(int i, const std::string &text) const;
-  void sync_subscription_(int i, HaSubscription &sub, const std::string &entity, const std::string &attribute,
-                          bool is_input);
-  void register_subscription_(int i, HaSubscription &sub, bool is_input);
+  void sync_subscription_(HaSubscription &sub, const std::string &entity, const std::string &attribute, bool is_input);
+  void register_subscription_(HaSubscription &sub, bool is_input);
+  HaSubscription *take_subscription_();
   std::string job_key_(int i) const;
-  std::vector<JobSlot> jobs_;
+  viv_core::JobList jobs_list_;
+  std::vector<JobRuntime> jrt_;  // same order as jobs_list_
+  // Subscriptions are registered with the API for good (it keeps pointers into them), so they
+  // live here for the life of the program and a removed job's go back to be reused.
+  std::deque<HaSubscription> subs_;
+  std::vector<HaSubscription *> free_subs_;
   viv_core::jobs::Engine engine_;
+  std::vector<std::string> starting_jobs_;
+  int old_job_slots_{0};
+  int heater_count_{0};
+  int aux_count_{0};
+  std::vector<HaZoneEntities> ha_zones_;
+  std::vector<HaJobEntities> ha_jobs_;
+  bool ha_items_{false};  // built with ha_entities_from
+  uint32_t built_lists_{0};
   bool job_alarm_{false};
   bool job_scram_{false};
   uint32_t resubscribe_ms_{0};
@@ -364,7 +485,6 @@ class VivSchedule : public PollingComponent
   void check_feedback_(int i, uint32_t now);
   std::string job_alarm_text_;
   std::function<void(const std::string &)> sound_handler_;
-  std::vector<bool> zone_fresh_;       // sized at setup
   std::map<std::string, bool> ha_on_;  // last state sent per Home Assistant entity (or one-shot key)
   uint32_t jobs_tick_ms_{0};
   uint32_t jobs_pub_ms_{0};
@@ -372,19 +492,22 @@ class VivSchedule : public PollingComponent
   bool resync_pending_{false};
   int ha_unanswered_{0};
   std::mutex jobs_json_mutex_;
+  // Held while the zone or job list changes (main loop) and while the web server task reads them.
+  std::mutex lists_mutex_;
   text::Text *test_schedule_{nullptr};
   std::string jobs_json_cache_;
   bool api_connected_{false};
   void setup_relay_stats_();
   void record_history_();
   void add_zone_json_(JsonObject o, int z) const;
+  void add_heaters_json_(JsonArray heaters) const;
+  void add_history_row_(JsonArray row, const float *values) const;
   void relay_switched_(size_t i, bool state);
 #ifdef VIV_SD
   void setup_sd_();
 #endif
   void save_(int zone);
-  void load_schedules_();
-  void publish_texts_();
+  void load_schedule_(ZoneRuntime &rt, const std::string &fallback);
   std::string timestamp_str_() const;
   void save_relays_();
 #ifdef VIV_SD
@@ -392,7 +515,12 @@ class VivSchedule : public PollingComponent
 #endif
 
   time::RealTimeClock *time_{nullptr};
-  std::vector<ZoneConfig> zones_;
+  viv_core::ZoneList zones_;
+  std::vector<ZoneRuntime> zrt_;  // same order as zones_
+  std::vector<StartingZone> starting_zones_;
+  std::function<void(uint16_t)> zone_removing_;
+  std::vector<uint16_t> sd_zone_ids_;                 // the zones in the SD log's columns (fixed at boot)
+  std::map<std::string, ESPPreferenceObject> prefs_;  // by key, made once each
   std::vector<HeaterConfig> heaters_;
   std::vector<RelayConfig> relays_;
   std::vector<RelayStats> relay_stats_;  // one per relay
@@ -406,12 +534,10 @@ class VivSchedule : public PollingComponent
 #ifdef VIV_SD
   SdLogger sd_;
 #endif
-  std::vector<std::string> defaults_;
+  ESPPreferenceObject &pref_(const std::string &key, size_t size);
 
-  std::vector<ZoneScheduleStore> store_;  // one per zone
-  std::vector<ESPPreferenceObject> prefs_;
-
-  // History ring buffer (PSRAM when available)
+  // History ring buffer (PSRAM when available): two columns per zone slot (MAX_ZONES of them, so
+  // a zone added at run time has room), then one per heater.
   float *hist_{nullptr};
   uint32_t *hist_time_{nullptr};
   int hist_series_{0};

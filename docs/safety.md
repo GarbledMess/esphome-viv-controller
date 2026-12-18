@@ -17,6 +17,7 @@
 
 - A SCRAM trip latches and survives reboots, including a power cut straight after the trip (the latch is written to flash at once, not at the next periodic save). Only "SCRAM reset" clears it. The watcher's own cut is saved the same way.
 - A probe that no active heater is linked to never trips anything: it raises "probe not reporting", and any job using it stops.
+- Zones are added and removed at run time. A new zone's probe counts as not reporting until it answers. Removing a zone sets the heaters that heat it to 0 before their links go: it never counts as a lost probe and trips nothing. Changing a zone's probe address is a lost probe until the new address answers. Every rule here applies to whatever zones there are, exactly as to a fixed set.
 
 ## Lost probe response
 

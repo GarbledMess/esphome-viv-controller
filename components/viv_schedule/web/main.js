@@ -2,7 +2,7 @@
 // the page up to date.
 
 import { getJson } from './api.js';
-import { $, fill, h, hm } from './dom.js';
+import { $, fill, h, hm, show } from './dom.js';
 import { initDeviceLog, renderDeviceLog } from './devicelog.js';
 import { getEntity, press } from './entities.js';
 import { initHistory, invalidateLongTerm, loadLongTerm } from './history.js';
@@ -18,6 +18,7 @@ import { route, selectTab, wireTablist } from './tabs.js';
 import { initTestList, openTest } from './testlist.js';
 import { initTests, showTests } from './tests.js';
 import { initTheme } from './theme.js';
+import { initZoneEditor } from './zoneedit.js';
 import { renderZones, showZones, zoneTab } from './zoneview.js';
 import { drawDay, drawLast24h, initScheduleEditor, renderRows } from './zones.js';
 
@@ -47,8 +48,16 @@ function drawCharts() {
 }
 
 /** The views that list things, brought up to date (state, entities or jobs changed). */
+/** The quiet notice that Home Assistant's per-zone and per-job entities are behind the lists. */
+function renderHaNotice() {
+  const behind = app.state.ha?.behind === true;
+  show($('#zhanote'), behind);
+  show($('#jhanote'), behind);
+}
+
 function renderLists() {
   if (!app.state) return;
+  renderHaNotice();
   renderOverview();
   renderZones();
   renderHeaters(view() === 'heaters' ? parts[1] : '');
@@ -59,7 +68,8 @@ function renderLists() {
 function render() {
   renderLog();
   renderSelfTest();
-  if (!app.edit) {
+  if (app.zone >= app.state.zones.length) app.zone = 0;
+  if (!app.edit && app.state.zones[app.zone]) {
     app.edit = app.state.zones[app.zone].points.map((p) => ({ ...p }));
     renderRows();
   }
@@ -159,6 +169,7 @@ function redraw() {
 
 initTheme(redraw);
 initScheduleEditor({ render, reload: loadState });
+initZoneEditor({ reload: loadState });
 initHistory();
 initJobs(renderLists);
 initSelfTest();

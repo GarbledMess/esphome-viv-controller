@@ -498,6 +498,11 @@ legend { font-size: 14px; font-weight: 700; padding: 0 6px; }
 .jg label > span:not(.tip), .jg .field > span:not(.tip) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--ink); }
 .jg label.wide, .jg .field.wide { grid-column: 1 / -1; }
 .jg .tip { align-self: flex-start; }
+
+/* A zone's four settings side by side on a wide screen, two or one on a narrow one. */
+.jg.zone-form { grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); }
+.zone-form input { width: 100%; }
+#zhanote, #jhanote { margin: 0 0 12px; }
 #jha { width: 15em; }
 #jthr { width: 12em; }
 label.raw { margin-top: 12px; }

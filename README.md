@@ -6,10 +6,11 @@ schedules, jobs for lights, foggers, rain and anything in Home Assistant, SD car
 its own web page. It runs on its own: Home Assistant, Wi-Fi and the internet can all be down and
 the vivariums are still controlled and protected.
 
-- **Hardware:** Wemos LOLIN S3 PRO, RobotDyn 4-channel dimmer, 3 × XY-MD0x probes, DS3231 clock,
+- **Hardware:** Wemos LOLIN S3 PRO, RobotDyn 4-channel dimmer, XY-MD0x RS485 probes, DS3231 clock,
   DFRobot DFR0251 relays; optional piezo buzzer and optional independent watcher (ESP32-C3).
-- **Control:** 3 zones and 4 heaters, linked any-to-any; self-tuning PI per heater; per-zone
-  schedules with ramp styles; min/max limits.
+- **Control:** zones (one per probe) and jobs set up on the page, added and removed with no
+  rebuild; 4 heaters linked to zones any-to-any; self-tuning PI per heater; per-zone schedules
+  with ramp styles; min/max limits.
 - **Safety:** SCRAM on over-temperature, lost or stuck probes, a dimmer channel stuck on, or the
   watcher; scheduled proof test of the relays (cron, daily by default); lamp checks from the heat itself.
 

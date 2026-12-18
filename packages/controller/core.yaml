@@ -1,4 +1,4 @@
-# The controller itself: SCRAM, self-tests, buzzer, schedules, history and the /schedule page.
+# The controller itself: SCRAM, self-tests, buzzer, zones, jobs, schedules, history and the page.
 # Hardware-independent: the hardware package supplies scram_relay, watcher_ok, watcher_test,
 # buzzer_out and the clocks (rtc_time, network time).
 
@@ -12,7 +12,9 @@ api:
   # and check that the devices they switch really did switch.
   homeassistant_states: true
   # The controller's own actions for Home Assistant (Developer tools > Actions):
-  #   play_tune(tune), set_zone_schedule(zone, schedule), set_heater_links(heater, zones)
+  #   play_tune(tune), set_zone_schedule(zone, schedule), set_heater_links(heater, zones),
+  #   set_job(name, definition, enabled), remove_job(name), run_job(name)
+  # Zones are named by their id, shown on the page (Zones, open a zone, Settings).
   custom_services: true
 
 rtttl:
@@ -38,7 +40,7 @@ switch:
 
 # When the relay self-test runs: a cron schedule (minute hour day-of-month month day-of-week).
 # The default is 12:00 every day; "30 3 * * 0" is 03:30 on Sundays. The minute must be a single
-# number. Easiest set from the picker on /schedule; text the controller can't read raises an alarm
+# number. Easiest set from the picker on the page (Tests); text the controller can't read raises an alarm
 # and the last good schedule stays in use.
 text:
   - platform: template
@@ -115,7 +117,7 @@ button:
     name: "Restart"
     entity_category: config
 
-# Schedules, jobs, 24 h history and the /schedule page
+# Zones, jobs, schedules, 24 h history and the page
 viv_schedule:
   id: sched
   time_id: rtc_time

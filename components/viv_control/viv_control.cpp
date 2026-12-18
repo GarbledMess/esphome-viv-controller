@@ -1,6 +1,7 @@
 #include "viv_control.h"
 #include "esphome/core/defines.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 
@@ -54,13 +55,12 @@ float state_or_nan(number::Number *n) { return n != nullptr ? n->state : NAN; }
 
 bool starts_with(const std::string &s, const char *prefix) { return s.rfind(prefix, 0) == 0; }
 
-HeaterInput read_heater(const HeaterEntities &e) {
+/// A heater's settings; `links` are the zones it heats, as positions in the zone list.
+HeaterInput read_heater(const HeaterEntities &e, const IndexSet &links) {
   HeaterInput hi;
   hi.mode = selected(e.mode, HeaterMode::OFF);
   hi.regulate = selected(e.regulate, Aggregate::HOTTEST);
-  for (size_t z = 0; z < e.links.size(); z++)
-    if (e.links[z]->state)
-      hi.links.add(static_cast<int>(z));
+  hi.links = links;
   hi.manual = e.manual != nullptr && !std::isnan(e.manual->state) ? e.manual->state / 100.0f : 0.0f;
   hi.kp = state_or_nan(e.kp);
   hi.ki = state_or_nan(e.ki);
@@ -99,8 +99,9 @@ void PidAdapter::set_target(float target) {
 // Setup and loop
 // ---------------------------------------------------------------------------
 void VivControl::setup() {
-  this->ctl_ = make_unique<Controller>(static_cast<int>(this->zones_.size()), static_cast<int>(this->heaters_.size()),
-                                       static_cast<int>(this->aux_.size()), *this, this->timing_);
+  // The zones are the user's list (viv_schedule, set up before this): the controller follows it.
+  this->ctl_ = make_unique<Controller>(0, static_cast<int>(this->heaters_.size()), static_cast<int>(this->aux_.size()),
+                                       *this, this->timing_);
   for (auto &h : this->heaters_)
     this->pids_.push_back(make_unique<PidAdapter>(h.pid, h.regulated));
 
@@ -123,23 +124,17 @@ void VivControl::setup() {
       this->ctl_->set_test_schedule(this->test_schedule_->state);
   }
 
-  for (int z = 0; z < static_cast<int>(this->zones_.size()); z++)
-    this->zones_[z].temperature->add_on_state_callback(
-        [this, z](float x) { this->ctl_->probe_reading(z, x, millis()); });
-
   if (this->rtttl_ != nullptr && this->buzzer_volume_ != nullptr) {
     this->buzzer_volume_->add_on_state_callback([this](float v) { this->rtttl_->set_gain(v / 100.0f); });
     if (this->buzzer_volume_->has_state())
       this->rtttl_->set_gain(this->buzzer_volume_->state / 100.0f);
   }
-  if (this->sched_ != nullptr) {
-    // What job text may refer to: z1..zN, h1..hN, aux1..auxN.
-    this->sched_->set_job_limits(static_cast<int>(this->zones_.size()), static_cast<int>(this->heaters_.size()),
-                                 static_cast<int>(this->aux_.size()));
-  }
-  if (this->sched_ != nullptr)
-    this->sched_->set_sound_handler(
-        [this](const std::string &tune) { this->ctl_->play_if_allowed(tune, this->buzzer_mode_now_()); });
+  // What job text may refer to: the zones (the list), h1..hN, aux1..auxN.
+  this->sched_->set_hardware(static_cast<int>(this->heaters_.size()), static_cast<int>(this->aux_.size()));
+  this->sched_->set_sound_handler(
+      [this](const std::string &tune) { this->ctl_->play_if_allowed(tune, this->buzzer_mode_now_()); });
+  // A zone being removed: its heaters to 0 before their links go.
+  this->sched_->set_zone_removing_handler([this](uint16_t id) { this->ctl_->removing_zone(id); });
 
   this->zc_.setup();
 
@@ -170,18 +165,11 @@ void VivControl::loop() {
 void VivControl::read_inputs_(uint32_t now) {
   Inputs &in = this->in_;
   in.now = now;
-  in.zones.resize(this->zones_.size());
-  for (size_t z = 0; z < this->zones_.size(); z++) {
-    const ZoneEntities &e = this->zones_[z];
-    ZoneInput &zi = in.zones[z];
-    zi.temp = e.temperature->state;
-    zi.min = state_or_nan(e.min);
-    zi.max = state_or_nan(e.max);
-    zi.scheduled = this->sched_ != nullptr ? this->sched_->current_target(static_cast<int>(z)) : NAN;
-  }
+  this->read_zones_(in);
+  const viv_core::ZoneList &zones = this->sched_->zone_list();
   in.heaters.resize(this->heaters_.size());
   for (size_t h = 0; h < this->heaters_.size(); h++)
-    in.heaters[h] = read_heater(this->heaters_[h]);
+    in.heaters[h] = read_heater(this->heaters_[h], zones.link_indices(static_cast<int>(h)));
   in.aux_modes.resize(this->aux_.size());
   in.aux_job_demand.resize(this->aux_.size());
   for (size_t a = 0; a < this->aux_.size(); a++) {
@@ -199,6 +187,50 @@ void VivControl::read_inputs_(uint32_t now) {
   in.watcher_ok = this->watcher_ok_ != nullptr && this->watcher_ok_->state;
   in.mains_hz = this->mains_source_ ? this->mains_source_() : this->zc_.hz();
   in.buzzer = this->buzzer_mode_now_();
+}
+
+/// The zones, from the list the user keeps on the page, and their probes' latest readings. A
+/// changed list also changes which probes are polled.
+void VivControl::read_zones_(Inputs &in) {
+  const viv_core::ZoneList &zones = this->sched_->zone_list();
+  const int n = zones.size();
+  in.zones.resize(n);
+  std::vector<uint8_t> addresses(n);
+  for (int z = 0; z < n; z++) {
+    const viv_core::ZoneDef &d = zones.zones()[z];
+    ZoneInput &zi = in.zones[z];
+    zi.id = d.id;
+    zi.probe = d.address;
+    if (zi.name != d.name)
+      zi.name = d.name;
+    zi.temp = this->sched_->zone_runtime(z).temp;
+    zi.min = d.min;
+    zi.max = d.max;
+    zi.scheduled = this->sched_->current_target(z);
+    addresses[z] = d.address;
+  }
+  if (addresses == this->probe_addresses_)
+    return;
+  this->probe_addresses_ = addresses;
+#ifdef VIV_PROBE_BUS
+  if (this->probe_bus_ != nullptr)
+    this->probe_bus_->set_addresses(addresses);
+#endif
+}
+
+void VivControl::probe_answer(const viv_core::ProbeAnswer &a, uint32_t now) {
+  const viv_core::ZoneList &zones = this->sched_->zone_list();
+  for (const viv_core::ZoneDef &d : zones.zones()) {
+    if (d.address != a.address)
+      continue;
+    if (!a.ok) {
+      ESP_LOGV(TAG, "%s: probe %u didn't answer", d.name.c_str(), a.address);
+      return;
+    }
+    this->sched_->set_zone_reading(d.id, a.temperature, a.humidity);
+    this->ctl_->probe_reading_id(d.id, a.temperature, now);
+    return;
+  }
 }
 
 /// The Tests settings; a missing entity keeps the built-in value.
@@ -282,17 +314,18 @@ void VivControl::publish_(uint32_t now) {
   this->publish_slow_();
 }
 
-/// Each zone's and heater's fault and state lines.
+/// Each zone's state (to the zone list, for the page, history and jobs) and probe-fault changes
+/// (to the event log); each heater's fault and state lines.
 void VivControl::publish_zones_heaters_(uint32_t now) {
   Controller &c = *this->ctl_;
-  for (int z = 0; z < c.zones(); z++) {
-    const ZoneEntities &e = this->zones_[z];
-    const std::string name = format("Zone %d", z + 1);
-    this->publish_change_(e.probe_fault, !c.zone_fresh(z, now), name + " probe fault");
-    this->publish_change_(e.below_min, c.zone_below_min(z), name + " below min");
-    this->publish_change_(e.at_max, c.zone_at_max(z), name + " at max limit");
-    if (this->sched_ != nullptr)
-      this->sched_->set_zone_fresh(z, c.zone_fresh(z, now));
+  const int n = std::min(c.zones(), this->sched_->zone_count());
+  for (int z = 0; z < n; z++) {
+    const bool fresh = c.zone_fresh(z, now);
+    this->sched_->set_zone_state(z, fresh, c.zone_target(z));
+    const auto was = this->zone_fault_.find(c.zone_id(z));
+    if (was != this->zone_fault_.end() && was->second != !fresh)
+      this->event(this->sched_->zone_list().zones()[z].name + " probe fault" + (fresh ? " cleared" : " raised"));
+    this->zone_fault_[c.zone_id(z)] = !fresh;
   }
   for (int h = 0; h < c.heaters(); h++) {
     const HeaterEntities &e = this->heaters_[h];
@@ -308,9 +341,6 @@ void VivControl::publish_zones_heaters_(uint32_t now) {
 /// Targets, outputs and the self-test summary, every SLOW_PUBLISH_PERIOD_MS.
 void VivControl::publish_slow_() {
   Controller &c = *this->ctl_;
-  for (int z = 0; z < c.zones(); z++)
-    if (this->zones_[z].target != nullptr)
-      this->zones_[z].target->publish_state(c.zone_target(z));
   for (int h = 0; h < c.heaters(); h++)
     if (this->heaters_[h].output != nullptr)
       this->heaters_[h].output->publish_state(c.applied(h) * 100.0f);
@@ -320,8 +350,8 @@ void VivControl::publish_slow_() {
 }
 
 void VivControl::dump_config() {
-  ESP_LOGCONFIG(TAG, "Vivarium controller: %u zones, %u heaters, %u aux relays", (unsigned) this->zones_.size(),
-                (unsigned) this->heaters_.size(), (unsigned) this->aux_.size());
+  ESP_LOGCONFIG(TAG, "Vivarium controller: %d zones (set up on the page), %u heaters, %u aux relays",
+                this->sched_->zone_count(), (unsigned) this->heaters_.size(), (unsigned) this->aux_.size());
   ESP_LOGCONFIG(TAG, "  Watcher input: %s, buzzer: %s, zero-cross: %s", YESNO(this->watcher_ok_ != nullptr),
                 YESNO(this->rtttl_ != nullptr), YESNO(this->zc_.configured() || this->mains_source_));
 }
@@ -360,23 +390,17 @@ void VivControl::api_play_tune(std::string tune) {  // NOLINT(performance-unnece
   this->play(tune);
 }
 
+// heater: 1-based; zones: zone ids (as the page shows them; zones from the fixed-zone firmware
+// keep their old numbers).
 void VivControl::api_set_heater_links(int32_t heater,
                                       std::vector<int32_t> zones) {  // NOLINT(performance-unnecessary-value-param)
-  if (heater < 1 || heater > static_cast<int32_t>(this->heaters_.size())) {
-    ESP_LOGW(TAG, "set_heater_links: no heater %d", (int) heater);
-    return;
-  }
-  auto &links = this->heaters_[heater - 1].links;
-  for (size_t z = 0; z < links.size(); z++) {
-    bool want = false;
-    for (int32_t v : zones)
-      want |= v == static_cast<int32_t>(z) + 1;
-    if (want) {
-      links[z]->turn_on();
-    } else {
-      links[z]->turn_off();
-    }
-  }
+  std::vector<uint16_t> ids;
+  for (const int32_t v : zones)
+    if (v > 0 && v <= UINT16_MAX)
+      ids.push_back(static_cast<uint16_t>(v));
+  const std::string err = this->sched_->apply_links(heater - 1, ids);
+  if (!err.empty())
+    ESP_LOGW(TAG, "set_heater_links: %s", err.c_str());
 }
 
 // ---------------------------------------------------------------------------

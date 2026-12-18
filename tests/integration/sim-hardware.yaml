@@ -1,5 +1,5 @@
 # Test stand-in for packages/hardware/lolin-s3-pro.yaml: the same entity ids, driven by the simulated
-# vivarium (components/viv_sim) instead of real pins and probes.
+# vivarium (components/viv_sim) instead of real pins, and simulated probes instead of the RS485 bus.
 
 host:
 
@@ -9,30 +9,6 @@ time:
     timezone: Europe/London
 
 sensor:
-  - platform: template
-    id: z1_temp
-    name: "Zone 1 temperature"
-    update_interval: never
-  - platform: template
-    id: z1_humidity
-    name: "Zone 1 humidity"
-    update_interval: never
-  - platform: template
-    id: z2_temp
-    name: "Zone 2 temperature"
-    update_interval: never
-  - platform: template
-    id: z2_humidity
-    name: "Zone 2 humidity"
-    update_interval: never
-  - platform: template
-    id: z3_temp
-    name: "Zone 3 temperature"
-    update_interval: never
-  - platform: template
-    id: z3_humidity
-    name: "Zone 3 humidity"
-    update_interval: never
   # Controller box sensor (packages/hardware/box-fans.yaml has an AHT20 here)
   - platform: template
     id: box_temperature
@@ -91,15 +67,10 @@ binary_sensor:
     id: watcher_ok
     name: "Watcher allows heating"
 
+# The probes answer as the RS485 bus would: probe n is heated by heater n.
 viv_sim:
   controller: viv
-  zones:
-    - temperature: z1_temp
-      humidity: z1_humidity
-    - temperature: z2_temp
-      humidity: z2_humidity
-    - temperature: z3_temp
-      humidity: z3_humidity
+  probes: [1, 2, 3]
   dimmers: [dim1, dim2, dim3, dim4]
   scram_relay: scram_relay
   watcher_test: watcher_test
