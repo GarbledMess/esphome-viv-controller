@@ -456,6 +456,8 @@ class VivSchedule : public PollingComponent
   const ZoneRuntime *fresh_zone_(uint16_t id) const;
   void first_boot_zones_();
   bool add_starting_zone_(size_t k);
+  void remove_old_starters_();
+  bool remove_old_zone_(uint16_t id);
   int starting_links_(size_t k, std::vector<std::vector<uint16_t>> &links);
   ZoneRuntime make_runtime_(uint16_t id, const std::string &schedule);
   void save_zone_(uint16_t id);

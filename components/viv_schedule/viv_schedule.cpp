@@ -105,6 +105,7 @@ void VivSchedule::setup() {
 
   this->load_zones_();
   this->load_jobs_();
+  this->defer([this]() { this->remove_old_starters_(); });  // once everything is set up
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
 
   this->setup_relay_stats_();

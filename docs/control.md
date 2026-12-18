@@ -85,7 +85,10 @@ garble each other. Add them one at a time:
 Changing the address of a probe a zone uses takes the zone with it: the zone's heaters are at 0
 until the probe, unplugged and plugged back in, answers at its new address.
 
-A new controller has no zones and no jobs: there are none until you add them.
+A new controller has no zones and no jobs: there are none until you add them. Earlier firmware
+set up Zone 1–3 and a "Lights" job by itself on every controller; the first start with this one
+removes them where they're still as that firmware made them (a zone still named "Zone N", the job's
+text unchanged). Their heaters go to 0 first. A zone you renamed or a job you changed is kept.
 
 If more than one probe answers at the same address, their replies collide and none can be read.
 **Find probes** (and the zones' own readings) notice a reply that comes back garbled and the page

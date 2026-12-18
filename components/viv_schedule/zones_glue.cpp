@@ -23,6 +23,10 @@ static constexpr uint32_t ZONE_MAGIC_V1 = 0x565A5231;     // "VZR1"
 static constexpr uint32_t ZONE_MAGIC = 0x565A5232;        // "VZR2"
 static constexpr uint32_t LINKS_MAGIC = 0x564C4B31;       // "VLK1"
 static const char *const ZONE_INDEX_KEY = "viv_zones_v1";
+static const char *const CLEANED_KEY = "viv_cleaned_v1";  // the starters below were removed
+/// What earlier firmware set up by itself on every controller: Zone 1-3 (ids 1-3) and this job.
+static constexpr uint16_t OLD_STARTING_ZONES = 3;
+static const char *const OLD_STARTING_JOB = "name=Lights;run=window;from=08:00;to=20:00;do=aux1";
 static const char *const ZONE_KEY_V1 = "viv_zone_v1_";        // + zone id: before the watcher cut-off
 static const char *const ZONE_KEY = "viv_zone_v2_";           // + zone id
 static const char *const LINKS_KEY = "viv_links_v1_h";        // + heater number
@@ -503,6 +507,42 @@ std::string VivSchedule::apply_links(int h, const std::vector<uint16_t> &ids) {
     names += (names.empty() ? "" : " / ") + this->zones_.find(id)->name;  // the event log has no commas
   this->log_event(this->heaters_[h].name + " heats: " + (names.empty() ? std::string("no zone") : names));
   return "";
+}
+
+/// Once (main loop, after start-up): removes the zones and job that earlier firmware set up by
+/// itself on every controller, where they're still as it made them (a zone still named "Zone N"
+/// with id N; the job's text unchanged) and the YAML no longer lists them. Removing a zone sets
+/// its heaters to 0 first, so this only ever takes heat away.
+void VivSchedule::remove_old_starters_() {
+  uint8_t done = 0;
+  ESPPreferenceObject &flag = this->pref_(CLEANED_KEY, sizeof(done));
+  if (flag.load(&done) && done == 1)
+    return;
+  int removed = 0;
+  for (uint16_t id = 1; id <= OLD_STARTING_ZONES; id++)
+    removed += this->remove_old_zone_(id) ? 1 : 0;
+  std::vector<uint16_t> jobs;
+  for (const viv_core::JobDef &j : this->jobs_list_.jobs())
+    if (j.text == OLD_STARTING_JOB && this->starting_jobs_.empty())
+      jobs.push_back(j.id);
+  for (const uint16_t id : jobs)
+    removed += this->apply_job_remove_(id).empty() ? 1 : 0;
+  done = 1;
+  flag.save(&done);
+  global_preferences->sync();
+  if (removed > 0)
+    this->log_event("Removed " + std::to_string(removed) + " zones and jobs the firmware had set up by itself");
+}
+
+bool VivSchedule::remove_old_zone_(uint16_t id) {
+  const std::string name = "Zone " + std::to_string(id);
+  const ZoneDef *z = this->zones_.find(id);
+  if (z == nullptr || z->name != name)
+    return false;  // gone, or renamed: yours
+  for (const StartingZone &sz : this->starting_zones_)
+    if (sz.name == name)
+      return false;  // the YAML still asks for it (the host tests)
+  return this->apply_zone_remove_(id).empty();
 }
 
 }  // namespace viv_schedule
