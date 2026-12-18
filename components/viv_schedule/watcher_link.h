@@ -64,7 +64,8 @@ class WatcherLink {
   void set_proof_open(bool open);
   /// It hasn't taken the latest settings for 10 min (while fitted).
   bool behind(uint32_t now);
-  /// "in_step", "waiting", "unreachable" or "off" (not fitted).
+  /// "in_step", "waiting", "unreachable" (nothing at all comes back), "garbled" (something comes
+  /// back on pin 18, but no valid answer) or "off" (not fitted).
   std::string sync_state(uint32_t now);
   WatcherStatus status();
 
@@ -91,6 +92,8 @@ class WatcherLink {
   viv_core::watch::WatchSync sync_{viv_core::watch::SyncTiming{2000, 5000, 10000, 10 * 60 * 1000}};
   bool fitted_{false};
   bool reset_wanted_{false};
+  bool heard_{false};     // any byte at all from the watcher yet
+  uint32_t heard_ms_{0};  // when the last one came
   WatcherStatus status_;
 };
 
