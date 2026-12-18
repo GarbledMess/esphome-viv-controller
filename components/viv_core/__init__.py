@@ -19,13 +19,13 @@ they share: entity(), ref(), ref_id() and web_section(), which lays out the devi
 
 import esphome.codegen as cg
 from esphome.const import CONF_ID, CONF_VERSION
-from esphome.const import __version__ as ESPHOME_VERSION
+from esphome.const import __version__ as esphome_version
 from esphome.core import CORE
 
 # From 2026.12, ESPHome builds web_server's sorting groups into fixed tables from its own YAML,
 # so a component can no longer add sections while generating code. The controller's own page (at
 # /) doesn't use them; ESPHome's entity list (/?entities) is then simply unsectioned.
-_RUNTIME_SECTIONS = tuple(int(p) for p in __version__.split(".")[:2]) < (2026, 12)
+_RUNTIME_SECTIONS = tuple(int(p) for p in esphome_version.split(".")[:2]) < (2026, 12)
 
 CODEOWNERS = ["@GarbledMess"]
 
