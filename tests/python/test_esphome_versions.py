@@ -12,11 +12,7 @@ MIN_VERSION = re.compile(r"^\s*min_version: (\S+)", re.MULTILINE)
 
 
 def test_ci_builds_on_the_oldest_esphome_the_packages_accept() -> None:
-    mins = {
-        p.name: m.group(1)
-        for p in (ROOT / "packages").glob("*.yaml")
-        if (m := MIN_VERSION.search(p.read_text()))
-    }
+    mins = {p.name: m.group(1) for p in (ROOT / "packages").glob("*.yaml") if (m := MIN_VERSION.search(p.read_text()))}
     assert mins, "no package sets min_version"
     oldest = set(mins.values())
     assert len(oldest) == 1, f"the packages disagree on their oldest ESPHome: {mins}"
