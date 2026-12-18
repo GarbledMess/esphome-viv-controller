@@ -17,7 +17,7 @@
         <span class="st num" id="clock">Connecting…</span>
       </div>
       <span class="sp"></span>
-      <span class="status offline" id="status" role="status">Connecting</span>
+      <button class="status offline" id="status" aria-live="polite" aria-expanded="false" aria-controls="alarms" disabled>Connecting</button>
       <div class="tools">
         <button class="btn icon" id="theme" aria-pressed="false">Light mode</button>
         <a class="btn icon" href="/?entities" id="devsettings">All entities</a>
@@ -41,6 +41,13 @@
       <b id="bannertitle">SCRAM tripped</b>
       <p id="bannertext"></p>
       <button class="btn danger" id="bannerreset">Reset SCRAM</button>
+    </div>
+  </div>
+
+  <div class="alarms" id="alarms" hidden>
+    <div>
+      <b>Alarms</b>
+      <ul id="alarmlist"></ul>
     </div>
   </div>
 

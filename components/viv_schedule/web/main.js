@@ -83,15 +83,16 @@ function render() {
 }
 
 async function loadState() {
+  const first = !app.state;
   try {
-    const first = !app.state;
     app.state = await getJson('/api/state');
-    render();
-    if (first) showRoute();
   } catch {
     $('#clock').textContent = 'Not connected';
     setStatus('offline', 'Offline');
+    return;
   }
+  render();  // a fault here is the page's, not the connection's: it shows in the browser console
+  if (first) showRoute();
 }
 
 async function loadHistory() {
@@ -135,7 +136,20 @@ async function loadStatus() {
   } else if (tripped || alarms) {
     setStatus('', 'All OK');
   }
-  $('#status').title = list.join('\n');
+  showAlarms(list);
+}
+
+/** The status in the header opens the list of alarms (when there are any). */
+function showAlarms(list) {
+  const pill = $('#status');
+  pill.disabled = list.length === 0;
+  fill($('#alarmlist'), ...list.map((a) => h('li', {}, a)));
+  if (list.length === 0) setAlarmsOpen(false);
+}
+
+function setAlarmsOpen(open) {
+  $('#alarms').hidden = !open;
+  $('#status').setAttribute('aria-expanded', String(open));
 }
 
 // ---------------------------------------------------------------------------
@@ -184,6 +198,7 @@ initProbes();
 initLogs();
 initDeviceLog();
 for (const list of document.querySelectorAll('[role=tablist]')) wireTablist(list);
+$('#status').addEventListener('click', () => setAlarmsOpen($('#alarms').hidden));
 $('#bannerreset').addEventListener('click', async () => {
   await press('SCRAM reset');
   setTimeout(loadStatus, 1500);

@@ -2,7 +2,7 @@
 // Test-only: a simulated vivarium for the host build (tests/integration). Lamps heat zones,
 // probes answer as they would on the RS485 bus, the relays and the watcher behave like the real ones, and Home
 // Assistant (the test) can break things through the "fake" action. fake("box", <°C>, true) sets the controller box
-// temperature.
+// temperature; fake("json") logs the page's /api/state in numbered pieces ("json <i>/<n> <text>").
 
 #include <array>
 #include <string>
@@ -14,6 +14,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/viv_control/viv_control.h"
+#include "esphome/components/viv_schedule/viv_schedule.h"
 #include "esphome/core/component.h"
 
 namespace esphome {
@@ -44,6 +45,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
     this->watcher_ok_ = watcher_ok;
   }
   void set_box(sensor::Sensor *temp) { this->box_sensor_ = temp; }
+  void set_schedule(viv_schedule::VivSchedule *s) { this->schedule_ = s; }
   void setup() override;
   void loop() override;
   float get_setup_priority() const override { return setup_priority::DATA; }
@@ -52,6 +54,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
   void fake(std::string what, int32_t heater, bool flag);
   bool mains_() const;
   void step_();
+  void log_state_json_();
 
   viv_control::VivControl *controller_{nullptr};
   std::vector<uint8_t> probes_;
@@ -64,6 +67,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
   std::array<bool, 8> shorted_{};
   bool watcher_trip_{false};
   sensor::Sensor *box_sensor_{nullptr};
+  viv_schedule::VivSchedule *schedule_{nullptr};
   float box_temp_{25.0f};
   uint32_t last_step_{0};
   uint32_t last_report_{0};

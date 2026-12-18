@@ -11,6 +11,7 @@ ns = cg.esphome_ns.namespace("viv_sim")
 VivSim = ns.class_("VivSim", cg.Component)
 SimOutput = ns.class_("SimOutput", output.FloatOutput)
 VivControl = cg.esphome_ns.namespace("viv_control").class_("VivControl")
+VivSchedule = cg.esphome_ns.namespace("viv_schedule").class_("VivSchedule")
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -23,6 +24,8 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required("watcher_test"): cv.use_id(switch.Switch),
         cv.Required("watcher_ok"): cv.use_id(binary_sensor.BinarySensor),
         cv.Optional("box_temperature"): cv.use_id(sensor.Sensor),
+        # The page's API: fake("json") logs its /api/state, to check the firmware's real JSON.
+        cv.Optional("schedule"): cv.use_id(VivSchedule),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -44,3 +47,5 @@ async def to_code(config):
     )
     if "box_temperature" in config:
         cg.add(var.set_box(await cg.get_variable(config["box_temperature"])))
+    if "schedule" in config:
+        cg.add(var.set_schedule(await cg.get_variable(config["schedule"])))

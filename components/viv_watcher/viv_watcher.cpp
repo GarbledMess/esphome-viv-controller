@@ -21,6 +21,8 @@ static constexpr float PROBE_MAX = 90.0f;
 /// second, so a wire pulled out mid-test can't leave the watcher open (and stopped heating) for
 /// longer than this.
 static constexpr uint32_t PROOF_HOLD_MS = 5000;
+/// How often the log says the controller hasn't been heard (it asks every 2 s).
+static constexpr uint32_t LINK_REPORT_MS = 60 * 1000;
 
 using viv_core::watch::WatchEntry;
 using viv_core::watch::WatchProbe;
@@ -151,6 +153,7 @@ void VivWatcher::loop() {
   const uint32_t now = millis();
   this->read_bus_(now);
   this->read_link_(now);
+  this->report_link_(now);
   if (now - this->decided_ms_ >= DECIDE_EVERY_MS) {
     this->decided_ms_ = now;
     this->decide_(now);
@@ -235,9 +238,25 @@ void VivWatcher::read_link_(uint32_t now) {
   uint8_t b;
   int budget = READ_BUDGET;
   while (budget-- > 0 && this->link_->available() && this->link_->read_byte(&b)) {
-    if (this->reader_.feed(b))
+    this->link_bytes_++;
+    if (this->reader_.feed(b)) {
+      this->link_messages_++;
       this->on_message_(this->reader_.type(), this->reader_.payload(), now);
+    }
   }
+}
+
+/// Once a minute, if nothing valid came from the controller: says so in the log (its USB-C port),
+/// with whether any bytes came at all, so a wiring fault can be told from a firmware mismatch.
+void VivWatcher::report_link_(uint32_t now) {
+  if (this->link_ == nullptr || now - this->link_report_ms_ < LINK_REPORT_MS)
+    return;
+  this->link_report_ms_ = now;
+  if (this->link_messages_ == 0)
+    ESP_LOGW(TAG, "Nothing valid from the controller in the last minute (%u bytes came on the wire from its pin 42)",
+             static_cast<unsigned>(this->link_bytes_));
+  this->link_bytes_ = 0;
+  this->link_messages_ = 0;
 }
 
 /// A message from the controller: acted on, then answered with how it is now.

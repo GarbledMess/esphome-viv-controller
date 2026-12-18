@@ -146,8 +146,12 @@ a { color: var(--heat); text-underline-offset: 2px; }
   font-weight: 600;
   background: var(--surface);
   color: var(--ink);
+  font-family: inherit;
   cursor: default;
 }
+
+.status:enabled { cursor: pointer; }
+.status:enabled:hover { border-color: var(--heat); }
 
 .status::before {
   content: "";
@@ -230,6 +234,23 @@ a { color: var(--heat); text-underline-offset: 2px; }
 
 .banner b { color: var(--danger); }
 .banner p { margin: 0; flex: 1 1 280px; overflow-wrap: anywhere; }
+
+/* The alarm list, opened from the status in the header */
+.alarms {
+  max-width: 1240px;
+  margin: 16px auto 0;
+  padding: 0 20px;
+}
+
+.alarms > div {
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--heat);
+  background: var(--surface);
+}
+
+.alarms ul { margin: 6px 0 0; padding-left: 20px; }
+.alarms li { margin: 2px 0; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------------------------------
    Layout

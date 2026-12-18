@@ -85,6 +85,7 @@ class VivWatcher : public Component, public uart::UARTDevice {
   void save_tripped_(bool tripped);
   void read_bus_(uint32_t now);
   void read_link_(uint32_t now);
+  void report_link_(uint32_t now);
   void on_message_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload, uint32_t now);
   void answer_(uint32_t now);
   bool proof_open_(uint32_t now) const;
@@ -103,6 +104,9 @@ class VivWatcher : public Component, public uart::UARTDevice {
   ControllerLink *link_{nullptr};
   viv_core::watch::WireReader reader_;
   uint32_t proof_until_{0};  // open for the proof test until then (0 = not open)
+  uint32_t link_bytes_{0};   // from the controller since the last report
+  uint32_t link_messages_{0};
+  uint32_t link_report_ms_{0};
   WatchDecision last_{};
   binary_sensor::BinarySensor *allowing_{nullptr};
   binary_sensor::BinarySensor *tripped_{nullptr};

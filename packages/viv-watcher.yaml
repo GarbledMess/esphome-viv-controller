@@ -40,6 +40,9 @@ substitutions:
   # Not a strapping pin (those are 2, 8 and 9: Espressif's ESP32-C3 datasheet), not the board's
   # LED (8) and not UART0's default TX (21, which prints boot messages).
   pin_link_tx: GPIO10
+  # Many ESP32-C3 SuperMinis have a poorly matched chip antenna, and drop off Wi-Fi at full power;
+  # 8.5 dB is the usual fix. On a board with a good antenna, raise it (up to 20dB).
+  wifi_output_power: 8.5dB
 
 esphome:
   min_version: 2026.11.0
@@ -58,6 +61,7 @@ api:
 
 wifi:
   reboot_timeout: 0s   # works with no Wi-Fi
+  output_power: ${wifi_output_power}
 
 # Its own small page (state, reset), behind the same login as the controller's page.
 web_server:
