@@ -65,7 +65,7 @@ Each job has a stable id that never changes or gets reused, and that's how other
 
 **Aux relays:** each has a mode, "Off", "On" or **"Jobs"** (the default). In "Jobs", the relay is on while any job that switches it is running.
 
-**Which to use:** aux relay jobs run on the controller with or without Home Assistant or Wi-Fi. Home Assistant jobs need both, and if the connection drops mid-run, HA can't be told to switch off until it's back. Put anything that must never be left running (water, foggers) on an aux relay. The aux relays are fed through SCRAM, so any of them can switch a heat source, and every aux output goes off on a SCRAM trip or watcher cut, and for 10–25 s during each relay self-test (12:00 daily by default; see "Self-test schedule" in [safety.md](safety.md)).
+**Which to use:** aux relay jobs run on the controller with or without Home Assistant or Wi-Fi. Home Assistant jobs need both, and if the connection drops mid-run, HA can't be told to switch off until it's back. Put anything that must never be left running (water, foggers) on an aux relay. The aux relays are fed through SCRAM, so any of them can switch a heat source, and every aux output goes off on a SCRAM trip or watcher cut, and for 15–35 s during each relay self-test (12:00 daily by default; see "Self-test schedule" in [safety.md](safety.md)).
 
 ## Buzzer (optional)
 

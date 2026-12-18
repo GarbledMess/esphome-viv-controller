@@ -36,7 +36,7 @@ const char *proof_relay_result(RelayFault f) {
 /// The fault for what the mains detector sees, given the relays' states. A fault is kept until
 /// the opposite is seen, so a borderline reading doesn't flicker it.
 RelayFault judge_relay(RelayFault was, bool relay_on, bool watcher_open, float mains_hz) {
-  const bool mains = mains_hz > MAINS_PRESENT_HZ;
+  const bool mains = mains_hz >= MAINS_MIN_HZ && mains_hz <= MAINS_MAX_HZ;
   const bool no_mains = mains_hz < MAINS_ABSENT_HZ;
   if (!relay_on && mains)
     return RelayFault::STUCK_CLOSED;
@@ -64,10 +64,19 @@ void RelayMonitor::update(bool relay_on, bool watcher_open, float mains_hz, uint
     return;
 
   const RelayFault f = judge_relay(this->fault_, relay_on, watcher_open, mains_hz);
-  if (f != this->fault_) {
-    this->fault_ = f;
-    log(relay_fault_message(f));
+  if (f == this->fault_) {
+    this->candidate_ = f;
+    return;
   }
+  if (f != this->candidate_) {
+    this->candidate_ = f;
+    this->candidate_ms_ = now;
+    return;
+  }
+  if (!elapsed(now, this->candidate_ms_, RELAY_CONFIRM_MS))
+    return;
+  this->fault_ = f;
+  log(relay_fault_message(f));
 }
 
 ProofTest::Command ProofTest::update(const Input &in, uint32_t now, const Timing &t, const Log &log) {

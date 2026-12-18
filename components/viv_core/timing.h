@@ -27,8 +27,8 @@ struct Timing {
 
   // Proof test of the relays (run on the Self-test schedule)
   uint32_t proof_outputs_off = 1500;
-  uint32_t proof_relay_open = 5 * SECOND_MS;
-  uint32_t proof_relay_closed = 5 * SECOND_MS;
+  uint32_t proof_relay_open = 7 * SECOND_MS;
+  uint32_t proof_relay_closed = 7 * SECOND_MS;
   uint32_t proof_watcher_open = 5 * SECOND_MS;
   uint32_t proof_watcher_back = 15 * SECOND_MS;
 

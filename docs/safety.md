@@ -50,7 +50,8 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 | Lamp or dimmer channel gives no heat: an Auto heater at 80 %+ for 20 min, 1 °C or more under target, and its zone not warming | Whenever that happens (at most every 2 h per heater) | The heater is switched off for 5 min. If its zone cools faster than it already was, the lamp works but can't keep up: "Heater N can't reach target". If nothing changes, the lamp gives no heat: "Heater N lamp or dimmer fault" (blown or unplugged lamp, or dead channel). Clears once the zone warms 1 °C with the heater on |
 | Dimmer channel stuck on: every heater on a zone at 0 for 5 min, yet the zone rose 2 °C and is above target | Continuously | SCRAM trip, naming the heater when it's the only one on that zone |
 
-- **Proof test** (on the [Self-test schedule](#self-test-schedule), 12:00 daily by default): lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 10–25 s with heat and the aux outputs interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
+- **Proof test** (on the [Self-test schedule](#self-test-schedule), 12:00 daily by default): lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 15–35 s with heat and the aux outputs interrupted; the PID state is held, so heating resumes where it was. It's postponed while a heater is self-tuning. **Run self-test** runs it on demand.
+- **What counts as mains at the dimmer:** the zero-cross pulse rate must be 80–135 per second (100 on 50 Hz mains, 120 on 60 Hz); under 5 means none. A rate in between or above, as an unconnected or noisy Z-C wire gives, is not judged at all, and a verdict must still hold on the next 1 s reading before it's reported, so interference can't raise "stuck closed" or flip it on and off. The **Dimmer mains (zero-cross)** sensor shows the rate.
 - **Lamp checks use the heat itself**, so they need nothing extra but take time: a blown lamp shows up within about 25 minutes of its zone falling below target, a stuck channel within about 5 minutes of its zone overshooting.
 - **Results:** every result goes to the event log. "Self-test" in HA shows "All OK" or lists the faults, and every fault counts as an alarm ("Alarms", "Any alarm", and the jobs' "any alarm" trigger).
 
@@ -63,7 +64,7 @@ day-of-month, month, day-of-week (0 or 7 is Sunday); `30 3 * * 0` is 03:30 on Su
 `0 12 1 * *` is noon on the 1st of each month. The minute must be a single number, so it runs at
 most once an hour. Text the controller can't read is refused on the page; set from Home Assistant,
 it raises an alarm saying why, and the last good schedule stays in use. **Run self-test** still runs
-it at once. Each test takes the lamps and aux outputs off for 10–25 s, so pick a quiet time.
+it at once. Each test takes the lamps and aux outputs off for 15–35 s, so pick a quiet time.
 
 ## The Tests settings
 
