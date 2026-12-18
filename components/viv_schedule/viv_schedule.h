@@ -585,8 +585,9 @@ class VivSchedule : public PollingComponent
 
   WatcherLink *watcher_{nullptr};
   viv_core::ProbePoller *probes_{nullptr};
-  std::mutex probes_mutex_;  // probes_json_
+  std::mutex probes_mutex_;  // probes_json_, probes_garbled_
   std::string probes_json_;
+  std::vector<uint8_t> probes_garbled_;  // a copy of the poller's, for queue_readdress
   switch_::Switch *watcher_fitted_{nullptr};
   number::Number *scram_margin_{nullptr};
   number::Number *watcher_box_cut_{nullptr};

@@ -1,11 +1,13 @@
 // The page's Probes tab: every probe on the RS485 bus (viv_core/probe_poll.h finds them between
-// the zones' own polls), which zone uses each, and changing a probe's address.
+// the zones' own polls), which zone uses each, addresses where more than one probe answers at
+// once, and changing a probe's address.
 //
 // The poller lives on the main loop (viv_control's probe bus); the web server's task only reads a
 // copy taken here every second (/api/probes) and asks for a scan or a change through defer().
 #include "viv_schedule.h"
 #include "esphome/core/defines.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace esphome {
@@ -58,6 +60,9 @@ void VivSchedule::probes_tick_() {
     else
       o["zone"] = nullptr;
   }
+  JsonArray garbled = doc["garbled"].to<JsonArray>();
+  for (const uint8_t a : p.garbled())
+    garbled.add(a);
   JsonObject re = doc["readdress"].to<JsonObject>();
   re["state"] = readdress_text(p.readdress_state());
   re["from"] = p.readdress_from();
@@ -66,6 +71,7 @@ void VivSchedule::probes_tick_() {
   serializeJson(doc, out);
   std::lock_guard<std::mutex> lock(this->probes_mutex_);
   this->probes_json_ = std::move(out);
+  this->probes_garbled_ = p.garbled();
 }
 
 std::string VivSchedule::probes_json() {
@@ -103,6 +109,13 @@ std::string VivSchedule::queue_readdress(long from, long to) {
   }
   const auto f = static_cast<uint8_t>(from);
   const auto t = static_cast<uint8_t>(to);
+  {
+    std::lock_guard<std::mutex> lock(this->probes_mutex_);
+    const auto &g = this->probes_garbled_;
+    if (std::find(g.begin(), g.end(), f) != g.end())
+      return "more than one probe answers at address " + std::to_string(f) +
+             ": changing it would change them all. Leave only one connected at that address";
+  }
   this->defer([this, f, t]() {
     if (this->probes_->readdress(f, t))
       this->log_event("Probe " + std::to_string(f) + " asked to change to address " + std::to_string(t));

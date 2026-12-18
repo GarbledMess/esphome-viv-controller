@@ -1,6 +1,7 @@
 // The Probes tab: every probe on the RS485 bus (GET /api/probes), found with "Find probes", which
 // zone uses each, and changing a probe's address (POST /api/probes). XY-MD02s come set to address
-// 1 and take a new address at their next power-on, so new ones are added one at a time.
+// 1 and take a new address at their next power-on, so new ones are added one at a time; an
+// address where several answer at once is flagged (their replies collide).
 
 import { getJson, postForm } from './api.js';
 import { $, h, show } from './dom.js';
@@ -79,6 +80,15 @@ function readdressText(r) {
   return texts[r.state] || '';
 }
 
+/** The warning for addresses where the replies came back garbled. */
+function garbledText(addresses) {
+  if (addresses.length === 0) return '';
+  const where = addresses.length === 1 ? `address ${addresses[0]}` : `addresses ${addresses.join(', ')}`;
+  return `More than one probe seems to be answering at ${where}: their replies collide, so none can be read. `
+    + 'Leave only one probe at each address connected, give it a new address, then connect the next. '
+    + 'If only one is connected there, check its wiring.';
+}
+
 function render() {
   if (!probes) return;
   const missing = probes.available === false;
@@ -96,6 +106,9 @@ function render() {
   const re = readdressText(probes.readdress || {});
   $('#pre').textContent = re;
   show($('#pre'), re !== '');
+  const garbled = garbledText(probes.garbled || []);
+  $('#pgarbled').textContent = garbled;
+  show($('#pgarbled'), garbled !== '');
   syncList($('#probelist'), found.map((p) => [String(p.address), p]), makeProbe, updateProbe);
 }
 

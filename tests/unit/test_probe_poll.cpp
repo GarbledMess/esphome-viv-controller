@@ -218,3 +218,54 @@ TEST_CASE("probe poll: a scan's silences aren't reported as a zone's probe") {
   }
   CHECK_FALSE(reported);
 }
+
+namespace {
+/// Two probes answering at once: on RS485 the line is driven both ways where they differ, and the
+/// controller reads a mix; here each bit low wins (any mix that breaks the CRC does the same).
+std::vector<uint8_t> collided(const std::vector<uint8_t> &x, const std::vector<uint8_t> &y) {
+  std::vector<uint8_t> out;
+  for (size_t i = 0; i < x.size(); i++)
+    out.push_back(static_cast<uint8_t>(x[i] & y[i]));
+  return out;
+}
+}  // namespace
+
+TEST_CASE("probe poll: probes answering together at one address are flagged, and kept from a change") {
+  ProbePoller p;
+  p.set_addresses({1});
+  ProbeAnswer a;
+  REQUIRE_FALSE(p.next_request(0).empty());
+  CHECK_FALSE(feed_all(p, collided(answer(1, 251, 560), answer(1, 236, 610)), 20, a));
+  CHECK(p.timed_out(600, a));
+  CHECK_FALSE(a.ok);
+  CHECK(p.garbled() == std::vector<uint8_t>{1});
+  CHECK_FALSE(p.readdress(1, 5));  // it would change every probe there
+
+  REQUIRE_FALSE(p.next_request(5000).empty());
+  REQUIRE(feed_all(p, answer(1, 251, 560), 5020, a));  // only one left
+  CHECK(p.garbled().empty());
+  CHECK(p.readdress(1, 5));
+}
+
+TEST_CASE("probe poll: the request's own echo and a stray byte aren't a garbled answer") {
+  ProbePoller p;
+  p.set_addresses({3});
+  ProbeAnswer a;
+  const ProbePoller::Frame f = p.next_request(0);
+  feed_all(p, f, 5, a);       // an RS485 board that hears itself
+  feed_all(p, {0x00}, 6, a);  // and one glitch
+  CHECK(p.timed_out(600, a));
+  CHECK(p.garbled().empty());
+}
+
+TEST_CASE("probe poll: a scan flags garbled addresses afresh") {
+  ProbePoller p;
+  p.start_scan();
+  ProbeAnswer a;
+  REQUIRE(p.next_request(0) == ProbePoller::request_for(1));
+  feed_all(p, collided(answer(1, 200, 500), answer(1, 210, 400)), 10, a);
+  p.timed_out(600, a);
+  CHECK(p.garbled() == std::vector<uint8_t>{1});
+  p.start_scan();
+  CHECK(p.garbled().empty());
+}

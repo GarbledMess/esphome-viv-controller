@@ -384,6 +384,8 @@ class Device:
         self.bus = {1: (30.1, 60.0), 2: (30.1, 60.0), 3: (30.1, 60.0), 7: (24.5, 71.0)}
         self.probes = {"available": True, "scanning": False, "at": 0, "max": PROBE_ADDRESS_MAX, "found": []}
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
+        self.probes["garbled"] = []
+        self.collide: set[int] = set()  # addresses where several probes answer at once
 
 
 WATCH_CUT_MIN = 25.0
@@ -444,20 +446,25 @@ def finish_scan(device: Device) -> None:
     """What a finished scan finds (the mock doesn't take 3 minutes)."""
     device.probes["scanning"] = False
     device.probes["at"] = PROBE_ADDRESS_MAX
-    device.probes["found"] = [{"address": a, "temp": t, "rh": rh} for a, (t, rh) in sorted(device.bus.items())]
+    device.probes["found"] = [
+        {"address": a, "temp": t, "rh": rh} for a, (t, rh) in sorted(device.bus.items()) if a not in device.collide
+    ]
+    device.probes["garbled"] = sorted(device.collide)
 
 
 def post_probes(device: Device, q: dict) -> tuple[dict, int]:
     """POST /api/probes: op=scan, or op=readdress (from, to): the probe takes the address at once
     here (a real XY-MD02 needs a power cycle)."""
     if q.get("op") == "scan":
-        device.probes.update(scanning=True, at=0, found=[])
+        device.probes.update(scanning=True, at=0, found=[], garbled=[])
         return {"ok": True}, 200
     if q.get("op") != "readdress":
         return {"error": "op must be scan or readdress"}, 400
     src, dst = int(q.get("from", 0)), int(q.get("to", 0))
     if not 1 <= dst <= PROBE_ADDRESS_MAX or src == dst:
         return {"error": "addresses are 1 to 247"}, 400
+    if src in device.probes["garbled"]:
+        return {"error": f"more than one probe answers at address {src}"}, 400
     if any(z["address"] == dst for z in device.state["zones"]):
         return {"error": f"a zone already uses probe {dst}"}, 400
     device.bus[dst] = device.bus.pop(src)

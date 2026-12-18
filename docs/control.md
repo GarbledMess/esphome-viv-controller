@@ -82,6 +82,14 @@ garble each other. Add them one at a time:
    address filled in.
 5. Repeat for the next probe.
 
+If more than one probe answers at the same address, their replies collide and none can be read.
+**Find probes** (and the zones' own readings) notice a reply that comes back garbled and the page
+says which address it was. Changing the address there is refused, since every probe sharing it
+would take the new address: leave only one of them connected, give it a new address, then connect
+the next. A garbled reply with only one probe there means a wiring fault. Two probes that happen to
+send exactly the same reading at the same moment can't be told from one; a later reading (or
+another Find probes) usually shows them.
+
 `packages/probe-readdress.yaml` (a one-off firmware just for re-addressing) is no longer needed,
 but still works.
 

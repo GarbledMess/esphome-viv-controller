@@ -807,6 +807,20 @@ def test_probes_are_found_and_shown_with_their_zone(page, mock):
     assert page.is_hidden("#pprogress")
 
 
+def test_probes_answering_together_are_flagged(page, mock):
+    _, device = mock
+    device.collide = {12}
+    finish_scan(device)
+    go(page, "probes")
+    page.wait_for_selector("#pgarbled:not([hidden])")
+    assert "answering at address 12" in page.inner_text("#pgarbled")
+    device.collide = set()
+    finish_scan(device)
+    page.click("#pfind")
+    finish_scan(device)
+    page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)
+
+
 def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
     _, device = mock
     finish_scan(device)

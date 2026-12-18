@@ -41,6 +41,11 @@ static constexpr uint32_t READDRESS_SETTLE_MS = 300;
 /// told to power-cycle the probe: XY-MD02s take a new address at their next power-on.
 static constexpr int READDRESS_TRIES = 3;
 static constexpr uint32_t READDRESS_RETRY_MS = 1000;
+/// Bytes heard while waiting for an answer that never came out whole, from which the address
+/// counts as garbled: usually two or more probes answering at once at the same address (or a
+/// wiring fault). A real answer is 9 bytes; a lone glitch is a byte or two. An echo of the
+/// request itself (an RS485 board that hears its own sending) isn't counted.
+static constexpr uint16_t GARBLED_MIN_BYTES = 4;
 
 /// Where a change of address has got to.
 enum class Readdress : uint8_t {
@@ -94,8 +99,12 @@ class ProbePoller {
   /// What has answered since the scan started (or that answered the last scan), by address.
   const std::vector<ProbeAnswer> &found() const { return this->found_; }
   /// Asks the probe at `from` to change to `to`. False (nothing done) if either is out of
-  /// 1-PROBE_ADDRESS_MAX, they're the same, or a change is still going on.
+  /// 1-PROBE_ADDRESS_MAX, they're the same, a change is still going on, or `from` is garbled
+  /// (every probe sharing it would take the new address).
   bool readdress(uint8_t from, uint8_t to);
+  /// Addresses that answered garbled when last asked, since the last scan started. Cleared for an
+  /// address when it next answers cleanly.
+  const std::vector<uint8_t> &garbled() const { return this->garbled_; }
   Readdress readdress_state() const { return this->re_state_; }
   uint8_t readdress_from() const { return this->re_from_; }
   uint8_t readdress_to() const { return this->re_to_; }
@@ -117,6 +126,9 @@ class ProbePoller {
   Frame scan_due_(uint32_t now);
   bool polled_(uint8_t address) const;
   void remember_(const ProbeAnswer &a);
+  bool is_garbled_(uint8_t address) const;
+  void set_garbled_(uint8_t address, bool garbled);
+  void count_heard_(uint8_t b);
 
   bool is_used_(uint8_t address) const;
   std::vector<Due> due_;
@@ -128,6 +140,10 @@ class ProbePoller {
   bool scanning_{false};
   uint8_t scan_at_{0};
   std::vector<ProbeAnswer> found_;
+  std::vector<uint8_t> garbled_;
+  uint16_t heard_{0};  ///< bytes heard since the last request, its echo aside
+  Frame sent_;         ///< the last request, to tell its echo apart
+  size_t echo_at_{0};  ///< how much of sent_ has come back as an echo
   Readdress re_state_{Readdress::IDLE};
   uint8_t re_from_{0};
   uint8_t re_to_{0};

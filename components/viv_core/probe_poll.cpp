@@ -93,7 +93,10 @@ ProbePoller::Frame ProbePoller::ask_(uint8_t address, Ask why, uint32_t now) {
   this->waiting_ = address;
   this->waiting_for_ = why;
   this->asked_ms_ = now;
-  return request_for(address);
+  this->heard_ = 0;
+  this->sent_ = request_for(address);
+  this->echo_at_ = 0;
+  return this->sent_;
 }
 
 /// The change itself: no answer is waited for (the probe echoes it, or doesn't); the bus is left
@@ -136,12 +139,13 @@ void ProbePoller::start_scan() {
   this->scanning_ = true;
   this->scan_at_ = 0;
   this->found_.clear();
+  this->garbled_.clear();
 }
 
 bool ProbePoller::readdress(uint8_t from, uint8_t to) {
   const auto valid = [](uint8_t a) { return a >= 1 && a <= PROBE_ADDRESS_MAX; };
   const bool busy = this->re_state_ == Readdress::PENDING || this->re_state_ == Readdress::CHECKING;
-  if (!valid(from) || !valid(to) || from == to || busy)
+  if (!valid(from) || !valid(to) || from == to || busy || this->is_garbled_(from))
     return false;
   this->re_from_ = from;
   this->re_to_ = to;
@@ -161,12 +165,40 @@ void ProbePoller::remember_(const ProbeAnswer &a) {
   this->found_.insert(std::upper_bound(this->found_.begin(), this->found_.end(), a, by_address), a);
 }
 
+bool ProbePoller::is_garbled_(uint8_t address) const {
+  return std::find(this->garbled_.begin(), this->garbled_.end(), address) != this->garbled_.end();
+}
+
+void ProbePoller::set_garbled_(uint8_t address, bool garbled) {
+  const auto it = std::lower_bound(this->garbled_.begin(), this->garbled_.end(), address);
+  const bool listed = it != this->garbled_.end() && *it == address;
+  if (garbled && !listed)
+    this->garbled_.insert(it, address);
+  else if (!garbled && listed)
+    this->garbled_.erase(it);
+}
+
+/// A byte heard while waiting: the request's own echo first (if the board echoes), anything else
+/// counts towards a garbled answer.
+void ProbePoller::count_heard_(uint8_t b) {
+  if (this->waiting_ == 0)
+    return;
+  if (this->echo_at_ < this->sent_.size() && b == this->sent_[this->echo_at_]) {
+    this->echo_at_++;
+    return;
+  }
+  this->echo_at_ = this->sent_.size();  // not an echo: none follows
+  if (this->heard_ < UINT16_MAX)
+    this->heard_++;
+}
+
 void ProbePoller::finish_(uint32_t now) {
   this->waiting_ = 0;
   this->quiet_until_ = now + POLL_GAP_MS;
 }
 
 bool ProbePoller::feed(uint8_t b, uint32_t now, ProbeAnswer &out) {
+  this->count_heard_(b);
   watch::ModbusSniffer::Reply r{};
   if (!this->parser_.feed(b, r) || this->waiting_ == 0 || r.addr != this->waiting_ || r.count != ANSWER_BYTES)
     return false;
@@ -177,6 +209,7 @@ bool ProbePoller::feed(uint8_t b, uint32_t now, ProbeAnswer &out) {
     this->remember_(out);
   if (this->waiting_for_ == Ask::VERIFY)
     this->re_state_ = Readdress::DONE;
+  this->set_garbled_(r.addr, false);
   this->finish_(now);
   return true;
 }
@@ -191,6 +224,8 @@ bool ProbePoller::timed_out(uint32_t now, ProbeAnswer &out) {
     return false;
   out = {this->waiting_, false, 0.0f, 0.0f};
   const Ask why = this->waiting_for_;
+  if (this->heard_ >= GARBLED_MIN_BYTES)
+    this->set_garbled_(this->waiting_, true);
   if (why == Ask::VERIFY) {
     this->re_next_ = now + READDRESS_RETRY_MS;
     if (this->re_tries_ >= READDRESS_TRIES)
