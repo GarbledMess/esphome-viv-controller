@@ -15,11 +15,11 @@ device config to change it.
 | Dimmer channels (heaters 1–4) | 5, 6, 7, 15 | Dimmer **D1**, **D2**, **D3**, **D4** |
 | SCRAM relay (on the dimmer's live feed) | 16 | DFR0251 #1 **D** |
 | Aux 1–4 | 17, 8, SDA 9, SCL 10 | DFR0251 #2–#5 **D** |
-| Box fan 3 (optional, box-fans.yaml) | 18 | Fan control wire. Glitches high at power-up, so a fan here may blip on for a moment; nothing else goes on it |
 | RS485 TX / RX | 40 / 41 | RS485 board **RXD** / **TXD** |
 | I²C SDA / SCL (DS3231) | 1 / 2 | DS3231 **D** / **C** |
 | Watcher "allows heating" (optional) | 39 (input) | C3 SuperMini **6** |
-| Watcher proof-test request (optional) | 42 | C3 SuperMini **7** |
+| Serial to the watcher (optional) | 42 (out) | C3 SuperMini **7** |
+| Serial from the watcher (optional) | 18 (in) | C3 SuperMini **10**. 18 glitches high at power-up, harmless on an input |
 | Box fans 1 and 2 (optional, box-fans.yaml) | TXD0 43, RXD0 44 | Fan control wires (fan + to 5 V, − to GND) |
 | Box sensor (optional, box-fans.yaml) | 1 / 2 (shared with the DS3231) | AHT20 module **SDA** / **SCL**, its power from 3V3 |
 | Piezo buzzer (optional) | 3 | PS1240, other leg to GND (3 is a strapping pin, so nothing with a pull resistor goes on it) |
@@ -95,8 +95,8 @@ address is fixed at 0x38, so it can share the DS3231's bus (0x68); the BMP280 si
 the box will do.
 
 **Fans.** 5 V fans with their own control wire, such as the Pi Hut 30 mm "software controllable"
-fan (0.2 A max each): + to 5 V, − to GND, control wire to pin 43 (and 44, 18 for a second and
-third). All the fan pins switch together. Before relying on it, measure what the control wire
+fan (0.2 A max each): + to 5 V, − to GND, control wire to pin 43 (and 44 for a second; pin 18
+now carries the watcher's answers, so two is the most). Both fan pins switch together. Before relying on it, measure what the control wire
 draws at 3.3 V: the listing doesn't say, and a LOLIN pin is only meant for a few mA.
 
 | Setting (main board) | Default | What it does |

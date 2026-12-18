@@ -92,7 +92,7 @@ export const TESTS = [
   {
     id: 'watcher',
     title: 'Independent watcher',
-    what: 'A separate small controller with its own relay. It listens to the probes and cuts power itself if a zone overheats, a probe goes silent or this controller stops polling. Its relay is checked in the relay self-test. This controller tells it what to watch over Wi-Fi.',
+    what: 'A separate small controller with its own relay. It listens to the probes and cuts power itself if a zone overheats, a probe goes silent or this controller stops polling. Its relay is checked in the relay self-test. This controller tells it what to watch over the wire between them.',
     fault: /Watcher/,
     settings: [
       toggle('Independent watcher fitted', 'Fitted'),

@@ -1,6 +1,6 @@
 #pragma once
 // What the independent watcher watches: worked out by the controller from its zones and heater
-// links, sent to the watcher over Wi-Fi, and stored by the watcher (pure C++, unit-tested).
+// links, sent to the watcher over the wire between them, and stored by the watcher (pure C++, unit-tested).
 //
 // The watcher watches exactly the probes of zones that at least one heater heats: a probe that
 // nothing heats can't overheat anything, so it's left alone, and a probe that isn't fitted never

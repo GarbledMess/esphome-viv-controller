@@ -7,10 +7,9 @@
 # A cut latches (survives restarts) until "Reset watcher" is pressed.
 #
 # What it watches is automatic: the main controller sends it the probe of every zone a heater
-# heats, with each one's cut-off, over Wi-Fi (its web server, with the same login as the
-# controller's page: web_username and web_password). It keeps them in flash, so it goes on
-# watching after a restart with no Wi-Fi. Everything is set on the controller's page (Tests,
-# Independent watcher); see docs/watcher.md.
+# heats, with each one's cut-off, over the wire between them (below). It keeps them in flash, so
+# it goes on watching after a restart even with that wire unplugged. Everything is set on the
+# controller's page (Tests, Independent watcher); see docs/watcher.md.
 #
 # It covers what the main controller can't check in itself: a firmware bug or a
 # wrong setting that leaves the SCRAM relay closed while a zone overheats.
@@ -21,7 +20,8 @@
 #   ${pin_relay}    -> watcher relay (DFR0251) D. Its contacts sit between the
 #                      supply live and the SCRAM relay's COM.
 #   ${pin_ok}       -> main board pin printed "39": high = the watcher allows heating
-#   ${pin_test}     <- main board pin printed "42": the scheduled proof test asks it to open
+#   ${pin_link_rx}  <- main board pin printed "42": settings, proof test and Reset from the controller
+#   ${pin_link_tx}  -> main board pin printed "18": its answers (state, readings, which settings it has)
 # Then turn on "Independent watcher fitted" on the main controller.
 #
 # Import it like packages/viv-controller.yaml (see the top of that file), or run it with the
@@ -36,7 +36,10 @@ substitutions:
   pin_rx: GPIO20
   pin_relay: GPIO5
   pin_ok: GPIO6
-  pin_test: GPIO7
+  pin_link_rx: GPIO7
+  # Not a strapping pin (those are 2, 8 and 9: Espressif's ESP32-C3 datasheet), not the board's
+  # LED (8) and not UART0's default TX (21, which prints boot messages).
+  pin_link_tx: GPIO10
 
 esphome:
   min_version: 2026.11.0
@@ -48,6 +51,7 @@ esp32:
     type: esp-idf
 
 logger:
+  hardware_uart: USB_SERIAL_JTAG  # the USB-C port: both UARTs are in use below
 
 api:
   reboot_timeout: 0s   # works with no Home Assistant
@@ -55,8 +59,7 @@ api:
 wifi:
   reboot_timeout: 0s   # works with no Wi-Fi
 
-# Its own page (state, reset) and the controller's way in (/api/watch): both behind this login,
-# which must match the controller's (the same two secrets).
+# Its own small page (state, reset), behind the same login as the controller's page.
 web_server:
   port: 80
   version: 3
@@ -67,22 +70,28 @@ web_server:
     username: !secret web_username
     password: !secret web_password
 
-# Receive only: the watcher never drives the bus.
 uart:
-  id: uart_bus
-  rx_pin: ${pin_rx}
-  baud_rate: 9600
-  data_bits: 8
-  parity: NONE
-  stop_bits: 1
-  rx_buffer_size: 512
+  # The probe bus, receive only: the watcher never drives it.
+  - id: uart_bus
+    rx_pin: ${pin_rx}
+    baud_rate: 9600
+    data_bits: 8
+    parity: NONE
+    stop_bits: 1
+    rx_buffer_size: 512
+  # The wire to and from the controller (viv_core/watch_wire.h): 9600 baud like the bus.
+  - id: uart_link
+    tx_pin: ${pin_link_tx}
+    rx_pin: ${pin_link_rx}
+    baud_rate: 9600
+    rx_buffer_size: 1024
 
 viv_watcher:
   id: watch
   uart_id: uart_bus
   relay: watcher_relay
   ok_line: ok_line
-  test_line: test_line
+  link_uart_id: uart_link
   allowing_heating:
     name: "Watcher allows heating"
   tripped:
@@ -103,19 +112,6 @@ switch:
     pin: ${pin_ok}
     restore_mode: ALWAYS_OFF
     internal: true
-
-binary_sensor:
-  - platform: gpio
-    id: test_line
-    name: "Proof test requested"
-    entity_category: diagnostic
-    pin:
-      number: ${pin_test}
-      mode:
-        input: true
-        pulldown: true
-    filters:
-      - delayed_on_off: 100ms
 
 button:
   - platform: restart

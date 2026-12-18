@@ -2,11 +2,11 @@
 // Independent watcher: listens to the RS485 probe bus (receive only, never transmits), reads each
 // probe's answers to the main controller, and drives its own relay from watch_logic.cpp.
 //
-// What it watches comes from the main controller over Wi-Fi (POST /api/watch, behind the web
-// server's login) and is kept in flash, so it applies after a restart without Wi-Fi. GET
-// /api/watch tells the controller how it is; POST /api/watch/reset is "Reset watcher".
+// What it watches comes from the main controller over a wire of its own (viv_core/watch_wire.h:
+// controller pin 42 -> C3 pin 7, C3 pin 10 -> controller pin 18) and is kept in flash, so it
+// applies after a restart even with the wire unplugged. Each message from the controller gets a
+// STATUS back: which settings it holds, its state and readings.
 
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -16,12 +16,12 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/uart/uart.h"
-#include "esphome/components/web_server_base/web_server_base.h"
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/components/viv_core/modbus_sniff.h"
 #include "esphome/components/viv_core/watch_config.h"
 #include "esphome/components/viv_core/watch_logic.h"
+#include "esphome/components/viv_core/watch_wire.h"
 
 namespace esphome {
 namespace viv_watcher {
@@ -47,29 +47,16 @@ class ResetButton : public button::Button {
   VivWatcher *parent_{nullptr};
 };
 
-/// /api/watch: the controller sends settings and asks how the watcher is. Runs on the web
-/// server's task: changes go to the main loop.
-class WatchWebHandler : public AsyncWebHandler {
- public:
-  explicit WatchWebHandler(VivWatcher *parent) : parent_(parent) {}
-  bool canHandle(AsyncWebServerRequest *request) const override;
-  void handleRequest(AsyncWebServerRequest *request) override;
-  void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) override;
-  bool isRequestHandlerTrivial() const override { return false; }
-
- protected:
-  void post_settings_(AsyncWebServerRequest *request);
-  VivWatcher *parent_;
-  std::string body_;
-};
+/// The wire from the controller (and back): just a UART device; VivWatcher reads and answers it.
+class ControllerLink : public uart::UARTDevice {};
 
 class VivWatcher : public Component, public uart::UARTDevice {
  public:
-  void set_outputs(switch_::Switch *relay, switch_::Switch *ok_line, binary_sensor::BinarySensor *test_line) {
+  void set_outputs(switch_::Switch *relay, switch_::Switch *ok_line) {
     this->relay_ = relay;
     this->ok_line_ = ok_line;
-    this->test_line_ = test_line;
   }
+  void set_link(ControllerLink *link) { this->link_ = link; }
   void set_status(binary_sensor::BinarySensor *allowing, binary_sensor::BinarySensor *tripped,
                   text_sensor::TextSensor *state) {
     this->allowing_ = allowing;
@@ -91,23 +78,18 @@ class VivWatcher : public Component, public uart::UARTDevice {
   float get_setup_priority() const override { return setup_priority::DATA; }
   void reset();
 
-  // --- From the web server's task ---
-  /// Applies settings from the controller on the main loop. Returns their fingerprint, as they'll
-  /// be applied (made safe first: watch_config.h sanitised()).
-  uint32_t queue_settings(const WatchConfig &c);
-  void queue_reset();
-  /// How it is, as JSON (built on the main loop every second).
-  std::string status_json();
-
  protected:
   void load_settings_();
   bool import_old_settings_(WatchConfig &c) const;
   void apply_settings_(const WatchConfig &c);
   void save_tripped_(bool tripped);
   void read_bus_(uint32_t now);
+  void read_link_(uint32_t now);
+  void on_message_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload, uint32_t now);
+  void answer_(uint32_t now);
+  bool proof_open_(uint32_t now) const;
   void decide_(uint32_t now);
   void publish_(const WatchDecision &d);
-  void build_status_(const WatchDecision &d, uint32_t now);
   std::vector<WatchedZone> watched_(uint32_t now) const;
 
   ModbusSniffer sniff_;
@@ -118,7 +100,10 @@ class VivWatcher : public Component, public uart::UARTDevice {
   std::vector<uint8_t> old_addresses_;
   switch_::Switch *relay_{nullptr};
   switch_::Switch *ok_line_{nullptr};
-  binary_sensor::BinarySensor *test_line_{nullptr};
+  ControllerLink *link_{nullptr};
+  viv_core::watch::WireReader reader_;
+  uint32_t proof_until_{0};  // open for the proof test until then (0 = not open)
+  WatchDecision last_{};
   binary_sensor::BinarySensor *allowing_{nullptr};
   binary_sensor::BinarySensor *tripped_{nullptr};
   text_sensor::TextSensor *state_{nullptr};
@@ -128,8 +113,6 @@ class VivWatcher : public Component, public uart::UARTDevice {
   uint32_t bus_last_ms_{0};
   uint32_t frames_seen_{0};
   uint32_t decided_ms_{0};
-  std::mutex status_mutex_;
-  std::string status_;
 };
 
 }  // namespace viv_watcher

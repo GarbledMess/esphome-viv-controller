@@ -1,12 +1,13 @@
 #pragma once
 // The controller's side of keeping the independent watcher's settings up to date (pure C++,
 // unit-tested). It decides when to send the settings and when to ask the watcher how it is; the
-// ESPHome side does the HTTP and reports back.
+// ESPHome side does the talking (watcher_link.cpp, over the wire) and reports back.
 //
-//   - New settings are sent at once; settings the watcher hasn't taken are sent again every
-//     5 min, and at once when the watcher answers again after a send that didn't get through.
-//   - In between, the watcher is asked how it is every 30 s (its state and readings, for the page,
-//     and which settings it has: their fingerprint).
+//   - New settings are sent at once; settings the watcher hasn't taken are sent again (every 5 s
+//     on the wire: SyncTiming defaults are slower), and at once when the watcher answers again
+//     after a send that didn't get through.
+//   - In between, the watcher is asked how it is (every 2 s on the wire): its state and readings,
+//     for the page, and which settings it has, by fingerprint.
 //   - If it hasn't taken the latest settings 10 min after they changed (or after start-up, or
 //     after it was fitted), that's an alarm.
 

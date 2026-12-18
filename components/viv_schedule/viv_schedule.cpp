@@ -70,6 +70,8 @@ void VivSchedule::loop() {
     this->jobs_tick_();
   }
   this->watcher_tick_(now);
+  if (this->watcher_ != nullptr)
+    this->watcher_->loop(now);
 }
 
 void VivSchedule::setup() {
@@ -100,9 +102,6 @@ void VivSchedule::setup() {
   this->register_service(&VivSchedule::api_remove_job, "remove_job", {"name"});
   this->register_service(&VivSchedule::api_run_job, "run_job", {"name"});
 #endif
-
-  if (this->watcher_ != nullptr)
-    this->watcher_->start();
 
 #ifdef VIV_SCHEDULE_WEB
   this->handler_ = new ScheduleWebHandler(this);  // NOLINT(cppcoreguidelines-owning-memory)

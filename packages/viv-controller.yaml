@@ -26,11 +26,6 @@
 # Assistant integration (native API and actions). The logic is in components/; this YAML and
 # the files it includes only say what's connected where.
 
-substitutions:
-  # The independent watcher, if fitted: its address on the network (its device name + .local, or
-  # its IP address). Override it in your device config if your watcher has another name.
-  watcher_host: viv-watcher.local
-
 esphome:
   min_version: 2026.11.0
 
@@ -76,12 +71,13 @@ viv_schedule:
     username: !secret web_username
     password: !secret web_password
   # What the independent watcher watches, worked out here (the probe of every zone a heater heats,
-  # with each one's cut-off) and sent to it over Wi-Fi while "Independent watcher fitted" is on.
-  # It uses the watcher's page login, which is the same two secrets.
+  # with each one's cut-off) and sent to it over the wire between them (pins 42 and 18) while
+  # "Independent watcher fitted" is on.
   watcher:
-    host: ${watcher_host}
-    username: !secret web_username
-    password: !secret web_password
+    uart_id: uart_watcher
+    test:
+      id: watcher_test
+      name: "Watcher proof test"
     fitted: watcher_fitted
     margin: scram_margin
     box_cut_off: watcher_box_cut

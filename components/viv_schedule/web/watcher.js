@@ -16,7 +16,7 @@ const fmt = (v) => (typeof v === 'number' ? `${v.toFixed(1)} °C` : '–');
 const SYNC_TEXT = {
   in_step: ['Up to date', 'ok'],
   waiting: ['Waiting for the watcher to take them', ''],
-  unreachable: ['Can\'t reach the watcher', 'err'],
+  unreachable: ['No reply from the watcher: check the wire to pin 18', 'err'],
   off: ['Not sent: the watcher isn\'t fitted', ''],
   none: ['Not sent: this build has no link to the watcher', ''],
 };
@@ -117,8 +117,7 @@ function updateZone(item, z, open, w) {
 
 function syncText(w) {
   const [text, cls] = SYNC_TEXT[w.sync] || SYNC_TEXT.waiting;
-  const where = w.sync === 'unreachable' ? ` at ${w.host}` : '';
-  return [text + where + (w.behind ? ' (for over 10 minutes)' : ''), cls];
+  return [text + (w.behind ? ' (for over 10 minutes)' : ''), cls];
 }
 
 /** Brings the card up to date from /api/state; `open`: the zone item open (its id), or ''. */

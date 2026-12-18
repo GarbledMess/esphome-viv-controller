@@ -18,7 +18,7 @@ substitutions:
   # Everything that switches mains (dimmer and relays) is on the 3V3…VIN header; the
   # low-voltage parts are on the GND…GND header. Relays are active high, so they sit on pins
   # whose only power-up glitch is low (ESP32-S3 datasheet, table "Power-Up Glitches on Pins").
-  # GPIO18 glitches high at power-up, so it drives no relay (only, optionally, box fan 3).
+  # GPIO18 glitches high at power-up, so it drives no relay: it's an input (the watcher's answers).
   pin_scram: GPIO16          # pin printed "16"  SCRAM relay, on the live feed to the dimmer (self-tested)
   pin_aux1: GPIO17           # pin printed "17"
   pin_aux2: GPIO8            # pin printed "8"
@@ -26,12 +26,12 @@ substitutions:
   pin_aux4: GPIO10           # pin printed "SCL 10" (just a label)
   pin_rs485_tx: GPIO40       # pin printed "40"  -> RS485 board RXD
   pin_rs485_rx: GPIO41       # pin printed "41"  <- RS485 board TXD (no power-up glitch)
-  pin_rs485_de: GPIO18       # pin printed "18"  only for an RS485 board with DE/RE (unused; box fan 3 in box-fans.yaml)
   pin_i2c_sda: GPIO1         # pin printed "1"   DS3231 D
   pin_i2c_scl: GPIO2         # pin printed "2"   DS3231 C
   # Optional independent watcher: only used with "Independent watcher fitted" on
   pin_watcher_ok: GPIO39     # pin printed "39"  input: high = the watcher allows heating
-  pin_watcher_test: GPIO42   # pin printed "42"  output: asks the watcher to open its relay (scheduled proof test)
+  pin_watcher_tx: GPIO42     # pin printed "42"  -> watcher C3 pin 7: settings, proof test, Reset (serial)
+  pin_watcher_rx: GPIO18     # pin printed "18"  <- watcher C3 pin 10: its answers (serial)
   # Optional piezo buzzer (TDK PS1240): this pin and GND; set "Buzzer" once it's fitted
   pin_buzzer: GPIO3          # pin printed "3"  strapping pin: a bare piezo adds no pull resistor
 
@@ -78,13 +78,24 @@ time:
 
 # RS485 probe bus: the controller polls each zone's probe itself (viv_control probe_bus below)
 uart:
-  id: uart_rs485
-  tx_pin: ${pin_rs485_tx}
-  rx_pin: ${pin_rs485_rx}
-  baud_rate: 9600
-  data_bits: 8
-  parity: NONE
-  stop_bits: 1
+  - id: uart_rs485
+    tx_pin: ${pin_rs485_tx}
+    rx_pin: ${pin_rs485_rx}
+    baud_rate: 9600
+    data_bits: 8
+    parity: NONE
+    stop_bits: 1
+  # The wire to the independent watcher, if fitted (viv_core/watch_wire.h). Unconnected, it's
+  # harmless: nothing answers, and the page says so.
+  - id: uart_watcher
+    tx_pin: ${pin_watcher_tx}
+    rx_pin:
+      number: ${pin_watcher_rx}
+      mode:
+        input: true
+        pullup: true  # idle high with the watcher unplugged
+    baud_rate: 9600
+    rx_buffer_size: 1024
 
 output:
   # Optional piezo buzzer (TDK PS1240) between ${pin_buzzer} and GND. Silent until "Buzzer" is set.
@@ -161,12 +172,6 @@ switch:
     pin: ${pin_aux4}
     restore_mode: ALWAYS_OFF
     internal: true
-  # Asks the watcher to open its relay, for the scheduled proof test (only driven when it's fitted)
-  - platform: gpio
-    id: watcher_test
-    pin: ${pin_watcher_test}
-    restore_mode: ALWAYS_OFF
-    internal: true
 
 binary_sensor:
   # Independent watcher (optional ESP32-C3 with its own relay in series): high = it allows heating
@@ -186,8 +191,8 @@ viv_control:
   network_time_id: sntp_time
   probe_bus:
     uart_id: uart_rs485
-    # Uncomment only if your RS485 board has DE/RE pins (auto-direction boards don't):
-    # flow_control_pin: ${pin_rs485_de}
+    # An RS485 board with DE/RE pins would need flow_control_pin: on a free pin. Auto-direction
+    # boards (the one this build uses) don't, and the header has no pin left over for it.
   # Mains at the dimmer: its zero-cross pulses, counted in hardware on the same pin as the dimmer
   # (~100 Hz with the SCRAM relay closed, 0 open). Used by the relay self-tests.
   zero_cross_pin: ${pin_zero_cross}

@@ -332,7 +332,7 @@ class VivSchedule : public PollingComponent
   /// The jobs list for the web page (JSON). Thread-safe.
   std::string jobs_json();
 
-  // --- The independent watcher's settings, sent to it over Wi-Fi (watcher_link.h) ---
+  // --- The independent watcher's settings, sent to it over the wire between them (watcher_link.h) ---
   /// `fitted`: "Independent watcher fitted"; `margin`: the SCRAM margin (for the default cut-offs);
   /// `box_cut_off`: the watcher's controller box cut-off (optional).
   void set_watcher(WatcherLink *link, switch_::Switch *fitted, number::Number *margin, number::Number *box_cut_off) {

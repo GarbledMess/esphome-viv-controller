@@ -2,8 +2,8 @@
 heater power.
 
 The decisions are plain C++ in components/viv_core/watch_logic.cpp. What it watches is not set
-here: the main controller works it out from its zones and heater links and sends it over Wi-Fi
-(POST /api/watch on this device's web server, behind its login); the watcher keeps it in flash.
+here: the main controller works it out from its zones and heater links and sends it over the
+wire between them (`link_uart_id`, viv_core/watch_wire.h); the watcher keeps it in flash.
 """
 
 import esphome.codegen as cg
@@ -12,12 +12,13 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_STATE, CONF_TEMPERATURE
 
 CODEOWNERS = ["@GarbledMess"]
-DEPENDENCIES = ["uart", "web_server_base"]
-AUTO_LOAD = ["viv_core", "sensor", "binary_sensor", "button", "text_sensor", "json"]
+DEPENDENCIES = ["uart"]
+AUTO_LOAD = ["viv_core", "sensor", "binary_sensor", "button", "text_sensor"]
 
 CONF_RELAY = "relay"
 CONF_OK_LINE = "ok_line"
-CONF_TEST_LINE = "test_line"
+CONF_LINK_UART_ID = "link_uart_id"
+CONF_LINK_ID = "link_id"
 CONF_ALLOWING = "allowing_heating"
 CONF_TRIPPED = "tripped"
 CONF_RESET = "reset"
@@ -30,6 +31,7 @@ CONF_OLD_ADDRESSES = "old_addresses"
 ns = cg.esphome_ns.namespace("viv_watcher")
 VivWatcher = ns.class_("VivWatcher", cg.Component, uart.UARTDevice)
 ResetButton = ns.class_("ResetButton", button.Button)
+ControllerLink = ns.class_("ControllerLink", uart.UARTDevice)
 WatchTiming = cg.esphome_ns.namespace("viv_core").namespace("watch").struct("WatchTiming")
 
 # The controller box's own sensor (packages/watcher-box-sensor.yaml): watched whenever it's
@@ -45,7 +47,9 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_BOX): BOX_SCHEMA,
             cv.Required(CONF_RELAY): cv.use_id(switch.Switch),
             cv.Required(CONF_OK_LINE): cv.use_id(switch.Switch),
-            cv.Required(CONF_TEST_LINE): cv.use_id(binary_sensor.BinarySensor),
+            # The wire from (and back to) the controller: settings, the proof test, Reset.
+            cv.GenerateID(CONF_LINK_ID): cv.declare_id(ControllerLink),
+            cv.Required(CONF_LINK_UART_ID): cv.use_id(uart.UARTComponent),
             cv.Optional(CONF_ALLOWING): binary_sensor.binary_sensor_schema(),
             cv.Optional(CONF_TRIPPED): binary_sensor.binary_sensor_schema(device_class="problem"),
             cv.Optional(CONF_STATE): text_sensor.text_sensor_schema(icon="mdi:shield-check-outline"),
@@ -79,9 +83,11 @@ async def to_code(config):
         var.set_outputs(
             await cg.get_variable(config[CONF_RELAY]),
             await cg.get_variable(config[CONF_OK_LINE]),
-            await cg.get_variable(config[CONF_TEST_LINE]),
         )
     )
+    link = cg.new_Pvariable(config[CONF_LINK_ID])
+    cg.add(link.set_uart_parent(await cg.get_variable(config[CONF_LINK_UART_ID])))
+    cg.add(var.set_link(link))
     cg.add(
         var.set_status(
             await _maybe(binary_sensor.new_binary_sensor, config, CONF_ALLOWING),

@@ -9,11 +9,10 @@
 # DS3231 is at 0x68 and the BMP280 at 0x76 or 0x77, so they share the bus.
 #
 # Fans: 5 V fans with their own on/off control wire (e.g. the Pi Hut 30 mm "software
-# controllable" fan): + to 5 V, − to GND, control wire to a fan pin. Up to three, one per pin;
-# all three pins switch together, so an unused pin does nothing. Pin 18 glitches high at power-up:
-# a fan on it may blip on for a moment, which is harmless. Pin 43 is UART0 TX, where the chip's
-# boot messages go out, so a fan on it may twitch while it boots; also harmless. Don't use pin 18 for a fan if you've
-# enabled the RS485 DE/RE pin (pin_rs485_de) on it.
+# controllable" fan): + to 5 V, − to GND, control wire to a fan pin. Up to two, one per pin; both
+# pins switch together, so an unused pin does nothing. Pin 43 is UART0 TX, where the chip's boot
+# messages go out, so a fan on it may twitch while it boots; harmless. (Pin 18, once a third fan's,
+# now carries the watcher's answers.)
 #
 # The fans fail on: with no reading from the sensor for 2 minutes they run. The box SCRAM trips
 # the controller's SCRAM (latched, like any other) on a reading at or above "Box SCRAM at"; a
@@ -22,7 +21,6 @@
 substitutions:
   pin_fan1: GPIO43           # pin printed "TXD0 43"  fan 1 control wire
   pin_fan2: GPIO44           # pin printed "RXD0 44"  fan 2 control wire (optional)
-  pin_fan3: GPIO18           # pin printed "18"       fan 3 control wire (optional)
 
 sensor:
   - platform: aht10
@@ -44,9 +42,6 @@ output:
   - platform: gpio
     id: box_fan_2
     pin: ${pin_fan2}
-  - platform: gpio
-    id: box_fan_3
-    pin: ${pin_fan3}
 
 number:
   - platform: template
@@ -86,7 +81,7 @@ switch:
 
 viv_box:
   temperature: box_temperature
-  fans: [box_fan_1, box_fan_2, box_fan_3]
+  fans: [box_fan_1, box_fan_2]
   on_at: box_fans_on_at
   always_on: box_fans_always_on
   scram_at: box_scram_at

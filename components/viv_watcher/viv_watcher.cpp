@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstring>
 
-#include "esphome/components/json/json_util.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -18,13 +17,17 @@ static constexpr uint32_t DECIDE_EVERY_MS = 1000;
 static constexpr int READ_BUDGET = 256;     // bytes per loop: never hog it
 static constexpr float PROBE_MIN = -40.0f;  // outside the probe's range: not a real reading
 static constexpr float PROBE_MAX = 90.0f;
-static constexpr size_t MAX_BODY = 4096;  // settings for 16 probes are about 1.2 kB
-static const char *const API = "/api/watch";
-static const char *const API_RESET = "/api/watch/reset";
+/// Open for the proof test this long after the last PROOF_OPEN: the controller repeats it every
+/// second, so a wire pulled out mid-test can't leave the watcher open (and stopped heating) for
+/// longer than this.
+static constexpr uint32_t PROOF_HOLD_MS = 5000;
 
 using viv_core::watch::WatchEntry;
 using viv_core::watch::WatchProbe;
 using viv_core::watch::WatchRecord;
+using viv_core::watch::WireProbe;
+using viv_core::watch::WireStatus;
+using viv_core::watch::WireType;
 
 /// Switches `sw` to `on` if it isn't already (and if it's configured).
 static void set_switch(switch_::Switch *sw, bool on) {
@@ -38,50 +41,12 @@ static void set_switch(switch_::Switch *sw, bool on) {
 
 namespace {
 
-/// A reading for JSON: one decimal, null if there's none.
-void set_reading(JsonVariant dst, float v) {
-  if (std::isfinite(v))
-    dst.set(std::round(v * 10.0f) / 10.0f);
-  else
-    dst.set(nullptr);
-}
-
-std::string serialize(const JsonDocument &doc) {
-  std::string out;
-  serializeJson(doc, out);
-  return out;
-}
-
-void send_json(AsyncWebServerRequest *request, int code, const std::string &body) {
-  request->send(request->beginResponse(code, "application/json", body));
-}
-
-void send_error(AsyncWebServerRequest *request, const char *message) {
-  JsonDocument doc;
-  doc["error"] = message;
-  send_json(request, 400, serialize(doc));
-}
-
 /// What the firmware before this one stored for a template entity of `name` (ESPHome keys an
 /// entity's stored value by a hash of its object id).
 template <typename T>
 bool load_old(const char *name, T &out) {
   ESPPreferenceObject p = global_preferences->make_preference<T>(fnv1_hash_object_id(name, strlen(name)));
   return p.load(&out);
-}
-
-/// The settings in a POST body: {"probes": [{"address", "zone", "cut_off"}], "box_cut_off"}.
-bool parse_settings(const std::string &body, WatchConfig &c) {
-  JsonDocument doc;
-  if (deserializeJson(doc, body) != DeserializationError::Ok || !doc["probes"].is<JsonArrayConst>())
-    return false;
-  for (JsonObjectConst p : doc["probes"].as<JsonArrayConst>()) {
-    if (!p["address"].is<int>() || !p["cut_off"].is<float>())
-      return false;
-    c.probes.push_back({static_cast<uint8_t>(p["address"].as<int>() & 0xFF), p["zone"] | "", p["cut_off"].as<float>()});
-  }
-  c.box_cut_off = doc["box_cut_off"] | viv_core::watch::BOX_CUT_OFF_DEFAULT;
-  return true;
 }
 
 }  // namespace
@@ -109,8 +74,6 @@ void VivWatcher::setup() {
       this->box_last_ms_ = now == 0 ? 1 : now;
     });
   }
-  web_server_base::global_web_server_base->add_handler(
-      new WatchWebHandler(this));  // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 /// The stored settings; on the first boot with this firmware, the old ones (or none).
@@ -169,16 +132,6 @@ void VivWatcher::apply_settings_(const WatchConfig &c) {
   ESP_LOGI(TAG, "New settings from the controller: watching %s", list.empty() ? "no probes" : list.c_str());
 }
 
-uint32_t VivWatcher::queue_settings(const WatchConfig &c) {
-  const WatchConfig safe = viv_core::watch::sanitised(c);
-  this->defer([this, safe]() { this->apply_settings_(safe); });
-  return viv_core::watch::fingerprint(safe);
-}
-
-void VivWatcher::queue_reset() {
-  this->defer([this]() { this->reset(); });
-}
-
 void VivWatcher::save_tripped_(bool tripped) {
   this->pref_.save(&tripped);
   global_preferences->sync();  // now, not at the next flash_write_interval: a cut must survive a power cut
@@ -197,6 +150,7 @@ void VivWatcher::reset() {
 void VivWatcher::loop() {
   const uint32_t now = millis();
   this->read_bus_(now);
+  this->read_link_(now);
   if (now - this->decided_ms_ >= DECIDE_EVERY_MS) {
     this->decided_ms_ = now;
     this->decide_(now);
@@ -240,7 +194,7 @@ std::vector<WatchedZone> VivWatcher::watched_(uint32_t now) const {
 void VivWatcher::decide_(uint32_t now) {
   this->set_.expire(now);
   const uint32_t bus_age = this->bus_last_ms_ == 0 ? NEVER : now - this->bus_last_ms_;
-  const bool test = this->test_line_ != nullptr && this->test_line_->state;
+  const bool test = this->proof_open_(now);
   const bool was_tripped = this->logic_.tripped();
   std::string cut;
   const WatchDecision d = this->logic_.update(this->watched_(now), bus_age, test, &cut);
@@ -249,7 +203,7 @@ void VivWatcher::decide_(uint32_t now) {
   if (this->logic_.tripped() != was_tripped)
     this->save_tripped_(this->logic_.tripped());
   this->publish_(d);
-  this->build_status_(d, now);
+  this->last_ = d;
 }
 
 void VivWatcher::publish_(const WatchDecision &d) {
@@ -265,45 +219,6 @@ void VivWatcher::publish_(const WatchDecision &d) {
     this->state_->publish_state(d.status);
 }
 
-/// GET /api/watch: {"fp", "state", "allows", "tripped", "probes": [{"address", "zone", "cut_off",
-/// "temp", "age", "held"}], "box": {"temp", "cut_off"} or null}. Ages in seconds, null if not
-/// heard yet.
-void VivWatcher::build_status_(const WatchDecision &d, uint32_t now) {
-  JsonDocument doc;
-  doc["fp"] = viv_core::watch::fingerprint(this->set_.config());
-  doc["state"] = d.status;
-  doc["allows"] = this->ok_line_ != nullptr && this->ok_line_->state;
-  doc["tripped"] = this->logic_.tripped();
-  JsonArray probes = doc["probes"].to<JsonArray>();
-  for (const WatchEntry &e : this->set_.entries()) {
-    JsonObject o = probes.add<JsonObject>();
-    o["address"] = e.probe.address;
-    o["zone"] = e.probe.zone;
-    set_reading(o["cut_off"], e.probe.cut_off);
-    set_reading(o["temp"], e.heard ? e.temp : NAN);
-    if (e.heard)
-      o["age"] = (now - e.last_ms) / 1000;
-    else
-      o["age"] = nullptr;
-    o["held"] = e.held;
-  }
-  if (this->box_sensor_ != nullptr) {
-    JsonObject box = doc["box"].to<JsonObject>();
-    set_reading(box["temp"], this->box_temp_);
-    set_reading(box["cut_off"], this->set_.config().box_cut_off);
-  } else {
-    doc["box"] = nullptr;
-  }
-  std::string json = serialize(doc);
-  std::lock_guard<std::mutex> lock(this->status_mutex_);
-  this->status_ = std::move(json);
-}
-
-std::string VivWatcher::status_json() {
-  std::lock_guard<std::mutex> lock(this->status_mutex_);
-  return this->status_;
-}
-
 void VivWatcher::dump_config() {
   ESP_LOGCONFIG(TAG, "RS485 watcher (receive only): %u probes watched, controller box sensor: %s",
                 (unsigned) this->set_.config().probes.size(), YESNO(this->box_sensor_ != nullptr));
@@ -312,51 +227,67 @@ void VivWatcher::dump_config() {
 }
 
 // ---------------------------------------------------------------------------
-// /api/watch
+// The wire from the controller
 // ---------------------------------------------------------------------------
-bool WatchWebHandler::canHandle(AsyncWebServerRequest *request) const {
-  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(buf);
-  if (request->method() == HTTP_GET)
-    return url == API;
-  return request->method() == HTTP_POST && (url == API || url == API_RESET);
-}
-
-void WatchWebHandler::handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index,
-                                 size_t total) {
-  if (index == 0)
-    this->body_.clear();
-  if (total <= MAX_BODY)
-    this->body_.append(reinterpret_cast<const char *>(data), len);
-}
-
-void WatchWebHandler::handleRequest(AsyncWebServerRequest *request) {
-  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(buf);
-  if (request->method() == HTTP_GET) {
-    send_json(request, 200, this->parent_->status_json());
-  } else if (url == API_RESET) {
-    this->parent_->queue_reset();
-    JsonDocument doc;
-    doc["ok"] = true;
-    send_json(request, 200, serialize(doc));
-  } else {
-    this->post_settings_(request);
-  }
-  this->body_.clear();
-}
-
-// POST /api/watch, JSON: {"probes": [{"address": 1, "zone": "Hot end", "cut_off": 57}],
-// "box_cut_off": 65}. Answers {"fp": <the settings' fingerprint>}.
-void WatchWebHandler::post_settings_(AsyncWebServerRequest *request) {
-  WatchConfig c;
-  if (!parse_settings(this->body_, c)) {
-    send_error(request, "expected the settings as JSON: probes, each with an address, zone and cut-off");
+void VivWatcher::read_link_(uint32_t now) {
+  if (this->link_ == nullptr)
     return;
+  uint8_t b;
+  int budget = READ_BUDGET;
+  while (budget-- > 0 && this->link_->available() && this->link_->read_byte(&b)) {
+    if (this->reader_.feed(b))
+      this->on_message_(this->reader_.type(), this->reader_.payload(), now);
   }
-  JsonDocument doc;
-  doc["fp"] = this->parent_->queue_settings(c);
-  send_json(request, 200, serialize(doc));
+}
+
+/// A message from the controller: acted on, then answered with how it is now.
+void VivWatcher::on_message_(WireType type, const std::vector<uint8_t> &payload, uint32_t now) {
+  WatchConfig c;
+  switch (type) {
+    case WireType::CONFIG:
+      if (viv_core::watch::read_config(payload, c))  // made safe as it's read
+        this->apply_settings_(c);
+      break;
+    case WireType::PROOF_OPEN:
+      this->proof_until_ = (now + PROOF_HOLD_MS) | 1;  // never 0
+      break;
+    case WireType::PROOF_CLOSE:
+      this->proof_until_ = 0;
+      break;
+    case WireType::RESET:
+      this->reset();
+      break;
+    default:
+      break;  // POLL: just the answer
+  }
+  this->answer_(now);
+}
+
+bool VivWatcher::proof_open_(uint32_t now) const {
+  return this->proof_until_ != 0 && static_cast<int32_t>(this->proof_until_ - now) > 0;
+}
+
+/// STATUS: the settings it holds (by fingerprint), its state, and every probe it watches.
+void VivWatcher::answer_(uint32_t now) {
+  WireStatus s;
+  s.fingerprint = viv_core::watch::fingerprint(this->set_.config());
+  s.allows = this->ok_line_ != nullptr && this->ok_line_->state;
+  s.tripped = this->logic_.tripped();
+  s.proof_open = this->proof_open_(now);
+  s.state = this->last_.status;
+  s.has_box = this->box_sensor_ != nullptr;
+  s.box_temp = this->box_temp_;
+  s.box_cut_off = this->set_.config().box_cut_off;
+  for (const WatchEntry &e : this->set_.entries()) {
+    WireProbe p{e.probe.address, e.probe.zone, e.probe.cut_off, NAN, -1, e.held};
+    if (e.heard) {
+      p.temp = e.temp;
+      p.age_s = static_cast<int32_t>((now - e.last_ms) / 1000);
+    }
+    s.probes.push_back(p);
+  }
+  const std::vector<uint8_t> frame = viv_core::watch::wire_frame(WireType::STATUS, viv_core::watch::status_payload(s));
+  this->link_->write_array(frame.data(), frame.size());
 }
 
 }  // namespace viv_watcher

@@ -9,7 +9,7 @@ A second, independent controller: an ESP32-C3 (`packages/viv-watcher.yaml`) with
 - **When it cuts power:** a watched zone at or above its **watcher cut-off**, a watched probe silent for 10 minutes, or the bus quiet for 2 minutes (the main controller has stopped polling). A cut latches, survives restarts, and is cleared with **Reset watcher** (on the controller's page, or in HA or on the watcher's own page). The main controller sees the cut on its "Watcher allows heating" line and trips its own SCRAM too; press SCRAM reset there as well.
 - **At start-up** its relay stays open until it has heard every watched probe and the bus, so heating can't start until it's watching. With no heater linked anywhere there's nothing to protect, so it allows heating without waiting for the bus. Once it has watched a probe, a quiet bus cuts power even if every heater has since been unlinked.
 - **Controller box (optional):** with `packages/watcher-box-sensor.yaml` and an AHT20 on its pins 3 and 4, it also cuts power if the controller box reaches its **controller box cut-off** (65 °C by default), or if that sensor is silent for 10 minutes. A fitted sensor is always watched. See [hardware.md](hardware.md#controller-box-fans-and-sensor-optional).
-- **Proof test:** the main controller's scheduled self-test asks it to open (GPIO42 → watcher), checks mains is gone from the dimmer, then lets it close again.
+- **Proof test:** the main controller's scheduled self-test asks it to open (over the wire from LOLIN pin 42), checks mains is gone from the dimmer, then lets it close again.
 
 ## Settings: all on the controller's page
 
@@ -27,21 +27,20 @@ The card also shows the watcher's state ("Allowing heating", "Waiting for Hot en
 
 - **Up to date:** it holds exactly what the controller would send now.
 - **Waiting for the watcher to take them:** sent (or being sent), not yet confirmed.
-- **Can't reach the watcher at …:** no answer over Wi-Fi.
+- **No reply from the watcher: check the wire to pin 18:** nothing has come back over the wire for 10 seconds.
 
 If the watcher hasn't taken the latest settings 10 minutes after they changed (or after start-up, or after "Fitted" was turned on), the controller raises the alarm **"Watcher hasn't taken the latest settings"** (on the page and in HA's "Alarms" and "Any alarm"). It doesn't stop heating: the watcher goes on with the settings it has.
 
 ## How the settings get there
 
-- The controller works the settings out (watched probes with their zone names and cut-offs, and the box cut-off) and sends them to the watcher's web server over Wi-Fi (`POST /api/watch`, JSON), with the same login as both pages (`web_username` and `web_password`). It sends them as soon as anything changes and again every 5 minutes until the watcher confirms it holds them (by their fingerprint). Every 30 seconds it also asks the watcher how it is (`GET /api/watch`), for the page.
-- The watcher is found at `viv-watcher.local` by default. If yours has another name, set the `watcher_host` substitution in the controller's device config (its name + `.local`, or its IP address):
+They go over a wire pair of their own, not the network, so the watcher needs no Wi-Fi for any of this:
 
-  ```yaml
-  substitutions:
-    watcher_host: my-watcher.local
-  ```
+- **LOLIN pin 42 → C3 pin 7:** the controller's messages: the settings, the proof test's "open" and "close", and Reset.
+- **C3 pin 10 → LOLIN pin 18:** the watcher's answer to every message: which settings it holds (by fingerprint), its state, whether it allows heating, and what it last read from each probe.
 
-- The watcher keeps the settings in flash and applies them after any restart, so it goes on watching with Wi-Fi down. Wi-Fi is only needed to change them.
+It's plain serial at 9600 baud. Every message carries a checksum (the same CRC as Modbus), so noise or a loose Dupont can only lose a message, never make one up; anything lost is simply sent again. The controller sends the settings as soon as anything changes and every 5 seconds until the watcher confirms it holds them, and asks it how it is every 2 seconds. The format is in `components/viv_core/watch_wire.h`.
+
+The watcher keeps the settings in flash and applies them after any restart, so it goes on watching with the wire unplugged; the wire is only needed to change them, for the proof test and for the page. The wire carries no safety decision: the watcher still decides everything from what it hears on the probe bus. While the proof test wants it open, the controller repeats "open" every second, and the watcher closes again by itself 5 seconds after the last one, so a wire pulled out mid-test can't leave it open.
 
 ## Safeguards on the watcher
 
@@ -56,7 +55,7 @@ What it can't do: if the controller is wrong about which heaters heat which zone
 
 ## Wiring
 
-5 V and GND from the 5 V rail; watcher GPIO20 ← RS485 board TXD (the same wire as the LOLIN's pin 41); GPIO5 → its DFR0251 relay; GPIO6 → the LOLIN pin printed 39; GPIO7 ← the LOLIN pin printed 42. Its relay's COM and NO go between the supply live and the SCRAM relay's COM. Pins suit an ESP32-C3 SuperMini; override the `pin_` substitutions for another board.
+5 V and GND from the 5 V rail; watcher GPIO20 ← RS485 board TXD (the same wire as the LOLIN's pin 41); GPIO5 → its DFR0251 relay; GPIO6 → the LOLIN pin printed 39 ("allows heating"); GPIO7 ← the LOLIN pin printed 42 and GPIO10 → the LOLIN pin printed 18 (the serial pair above). Its relay's COM and NO go between the supply live and the SCRAM relay's COM. Pins suit an ESP32-C3 SuperMini; override the `pin_` substitutions for another board.
 
 ## Turning it off
 
@@ -64,14 +63,14 @@ Set **Fitted** off on the controller's page (it's off until you fit one) and put
 
 ## Its own page and Home Assistant
 
-It's an ESPHome device of its own: adopt it in HA for its state ("Allowing heating", "Waiting for…", "Cut: …"), "Watcher allows heating", "Watcher tripped" and the "Reset watcher" button; its own web page has the same, as a fall-back. Built from the command line it needs a `watcher_api_encryption_key` in `packages/standalone/secrets.yaml`; from an ESPHome instance it gets its own key there. Its web login must be the same `web_username` and `web_password` as the controller's.
+It's an ESPHome device of its own: adopt it in HA for its state ("Allowing heating", "Waiting for…", "Cut: …"), "Watcher allows heating", "Watcher tripped" and the "Reset watcher" button; its own web page has the same, as a fall-back. Built from the command line it needs a `watcher_api_encryption_key` in `packages/standalone/secrets.yaml`; from an ESPHome instance it gets its own key there. Its page uses the same `web_username` and `web_password` secrets as the controller's. None of this is needed for it to work: it's all on the controller's page, over the wire.
 
 ## Updating from the firmware with a fixed probe list
 
 The watcher used to have its own list of three probes in YAML, each with "Zone N watched" and "Zone N watcher cut-off" entities on its own page. They're gone:
 
-1. Update the **controller** first, then the **watcher**. (A controller with this firmware can't reach a watcher on the old one: it shows "Can't reach the watcher" until the watcher is updated, and raises the alarm after 10 minutes.)
-2. If the watcher isn't called `viv-watcher`, set `watcher_host` on the controller (above).
-3. On its first boot with this firmware, the watcher carries on with what it had: the probes at addresses 1, 2 and 3 whose "Zone N watched" was on, with their stored cut-offs (and the stored box cut-off). That's only until the controller sends its settings, which it does within seconds once both are on Wi-Fi; from then on the watcher watches exactly the probes of heated zones. If the old YAML gave the probes other addresses, set `old_addresses: [..]` under `viv_watcher:` for that first boot.
+1. **Add one wire:** C3 pin 10 → LOLIN pin 18 (power off first). The existing LOLIN 42 → C3 7 wire stays, but now carries serial instead of an on/off level. If you had a third box fan on pin 18, it comes off: two box fans are the most now.
+2. Update the **controller** first, then the **watcher**. (Until both are updated the page shows "No reply from the watcher", and the alarm comes after 10 minutes. The scheduled proof test can't open an old watcher, so it reports the watcher step as failed until then.)
+3. On its first boot with this firmware, the watcher carries on with what it had: the probes at addresses 1, 2 and 3 whose "Zone N watched" was on, with their stored cut-offs (and the stored box cut-off). That's only until the controller sends its settings, which it does within seconds; from then on the watcher watches exactly the probes of heated zones. If the old YAML gave the probes other addresses, set `old_addresses: [..]` under `viv_watcher:` for that first boot.
 4. The controller doesn't import the old cut-offs: every zone starts with the default (max + SCRAM margin + 2 °C), which is what the old defaults were. If you'd changed a cut-off on the watcher, set it again on the controller's page.
 5. Home Assistant drops the old "Zone N watched", "Zone N watcher cut-off", "Controller box watched", "Controller box watcher cut-off" and "Zone N temperature (watcher)" entities from the watcher; delete them in HA if it keeps them as unavailable. The controller gains "Watcher box cut-off".

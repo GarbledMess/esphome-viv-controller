@@ -697,8 +697,8 @@ def test_watcher_says_when_it_is_behind_or_away_and_relays_reset(page, mock):
     device.entities[("binary_sensor", "Watcher allows heating")]["value"] = False
     device.entities[("text_sensor", "Alarms")]["value"] = "Watcher hasn't taken the latest settings"
     open_watcher(page)
-    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('Can')")
-    assert page.inner_text("#wsync") == "Can't reach the watcher at viv-watcher.local (for over 10 minutes)"
+    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('No reply')")
+    assert page.inner_text("#wsync") == "No reply from the watcher: check the wire to pin 18 (for over 10 minutes)"
     page.wait_for_function("document.querySelector('#test-watcher .chip').textContent === 'Found a fault'")
     page.wait_for_function("document.querySelector('#wallows').textContent === 'No'")
     page.click("#wreset")

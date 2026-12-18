@@ -1,5 +1,5 @@
 // The independent watcher: what it should watch (the probe of every zone a heater heats, with
-// each one's cut-off), kept up to date over Wi-Fi by watcher_link.cpp, and what the page shows
+// each one's cut-off), kept up to date over the wire between them by watcher_link.cpp, and what the page shows
 // of it (/api/state "watcher", POST /api/watcher).
 #include "viv_schedule.h"
 #include "esphome/core/defines.h"
@@ -116,7 +116,7 @@ void VivSchedule::add_watcher_zone_json_(JsonObject o, const ZoneDef &z, const W
     o["age"] = nullptr;
 }
 
-/// /api/state "watcher": {"fitted", "sync", "host", "state", "allows", "tripped", "zones": [...],
+/// /api/state "watcher": {"fitted", "sync", "state", "allows", "tripped", "zones": [...],
 /// "held": [...], "box": {...} or null, "cut_off_min", "cut_off_max"}.
 void VivSchedule::add_watcher_json_(JsonObject o) {
   if (this->watcher_ == nullptr) {
@@ -128,7 +128,6 @@ void VivSchedule::add_watcher_json_(JsonObject o) {
   o["fitted"] = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
   o["sync"] = this->watcher_->sync_state(now);
   o["behind"] = this->watcher_->behind(now);
-  o["host"] = this->watcher_->host();
   o["cut_off_min"] = watch::CUT_OFF_MIN;
   o["cut_off_max"] = watch::CUT_OFF_MAX;
   if (s.known) {

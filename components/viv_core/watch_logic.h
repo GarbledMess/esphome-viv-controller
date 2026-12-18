@@ -7,7 +7,7 @@
 // restarts) until reset.
 //
 // What it watches (WatchSet) comes from the controller (watch_config.h) and is stored on the
-// watcher, so it applies after a restart with no Wi-Fi. A probe the controller stops listing
+// watcher, so it applies after a restart with the wire unplugged. A probe the controller stops listing
 // while the watcher can hear it is kept watched for a hold-off (15 min): a bad or mistaken
 // update can't blind the watcher at once.
 

@@ -43,6 +43,7 @@ add_library(viv_core STATIC
   ${COMPONENTS}/viv_core/watch_config.cpp
   ${COMPONENTS}/viv_core/watch_logic.cpp
   ${COMPONENTS}/viv_core/watch_sync.cpp
+  ${COMPONENTS}/viv_core/watch_wire.cpp
   ${COMPONENTS}/viv_core/zone_guard.cpp
   ${COMPONENTS}/viv_core/zone_list.cpp
   ${COMPONENTS}/viv_core/zone_math.cpp
@@ -83,6 +84,7 @@ add_executable(unit_tests
   test_watch_config.cpp
   test_watch_logic.cpp
   test_watch_sync.cpp
+  test_watch_wire.cpp
   test_zone_guard.cpp
   test_zone_list.cpp
   test_zone_math.cpp

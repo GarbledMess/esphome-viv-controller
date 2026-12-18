@@ -5,10 +5,17 @@ import gzip
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time
+from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time, uart
 from esphome.components.viv_core import entity, web_section
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_ID, CONF_NAME, CONF_PASSWORD, CONF_TIME_ID, CONF_USERNAME
+from esphome.const import (
+    CONF_ADDRESS,
+    CONF_ID,
+    CONF_INTERNAL,
+    CONF_NAME,
+    CONF_TIME_ID,
+    CONF_UART_ID,
+)
 from esphome.core import CORE
 
 from . import ha_items
@@ -33,7 +40,7 @@ CONF_OLD_JOB_SLOTS = "old_job_slots"
 CONF_HA_ACTION_STATUS = "ha_action_status"
 CONF_TEST_SCHEDULE = "test_schedule"
 CONF_WATCHER = "watcher"
-CONF_HOST = "host"
+CONF_TEST = "test"
 CONF_FITTED = "fitted"
 CONF_MARGIN = "margin"
 CONF_BOX_CUT_OFF = "box_cut_off"
@@ -57,6 +64,7 @@ JobRunButton = viv_schedule_ns.class_("JobRunButton", button.Button)
 HA_ZONE_SCHEMA, HA_JOB_SCHEMA = ha_items.entity_schemas(JobEnableSwitch, JobRunButton)
 WebEntry = viv_schedule_ns.class_("WebEntry", cg.Component)
 WatcherLink = viv_schedule_ns.class_("WatcherLink")
+WatcherTestSwitch = viv_schedule_ns.class_("WatcherTestSwitch", switch.Switch)
 CONF_WEB_ENTRY_ID = "web_entry_id"
 
 # Matches viv_core/zone_list.h and job_list.h.
@@ -128,7 +136,7 @@ SD_SCHEMA = cv.Schema(
 )
 
 # The independent watcher's settings: worked out from the zones and heater links and sent to it
-# over Wi-Fi while "Independent watcher fitted" is on (watcher_link.h).
+# over the wire between them while "Independent watcher fitted" is on (watcher_link.h).
 WATCHER_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_LINK_ID): cv.declare_id(WatcherLink),
@@ -137,10 +145,12 @@ WATCHER_SCHEMA = cv.Schema(
         cv.Required(CONF_MARGIN): cv.use_id(number.Number),
         # The cut-off for the watcher's own controller box sensor, if it has one.
         cv.Optional(CONF_BOX_CUT_OFF): cv.use_id(number.Number),
-        # The watcher's address (its <name>.local, or an IP address) and its web server's login.
-        cv.Optional(CONF_HOST, default="viv-watcher.local"): cv.string_strict,
-        cv.Required(CONF_USERNAME): cv.string_strict,
-        cv.Required(CONF_PASSWORD): cv.string_strict,
+        # The UART on the wire to the watcher (pins 42 out, 18 in).
+        cv.Required(CONF_UART_ID): cv.use_id(uart.UARTComponent),
+        # Turned on by the proof test to open the watcher (viv_control's watcher `test`).
+        cv.Required(CONF_TEST): switch.switch_schema(WatcherTestSwitch, entity_category="diagnostic").extend(
+            {cv.Optional(CONF_INTERNAL, default=True): cv.boolean}
+        ),
     }
 )
 
@@ -237,6 +247,8 @@ async def _add_sd_card(var, sd):
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
+    # First, before waiting on anything else: viv_control waits for the watcher's test switch.
+    link = await _new_watcher_link(config[CONF_WATCHER]) if CONF_WATCHER in config else None
     cg.add(var.set_time(await cg.get_variable(config[CONF_TIME_ID])))
 
     _add_first_boot(var, config)
@@ -246,8 +258,8 @@ async def to_code(config):
         cg.add(var.add_relay(relay[CONF_NAME], await cg.get_variable(relay[CONF_SWITCH])))
     if CONF_TEST_SCHEDULE in config:
         cg.add(var.set_test_schedule(await cg.get_variable(config[CONF_TEST_SCHEDULE])))
-    if w := config.get(CONF_WATCHER):
-        await _add_watcher(var, w)
+    if link is not None:
+        await _add_watcher(var, link, config[CONF_WATCHER])
     if ha_items.CONF_BUILT_LISTS in config:
         await _add_ha_entities(var, config)
     if sd := config.get(CONF_SD_CARD):
@@ -258,23 +270,21 @@ async def to_code(config):
         await cg.register_component(cg.new_Pvariable(config[CONF_WEB_ENTRY_ID], var), {})
 
 
-async def _add_watcher(var, w):
+async def _new_watcher_link(w):
     link = cg.new_Pvariable(w[CONF_LINK_ID])
-    cg.add(link.set_server(w[CONF_HOST], w[CONF_USERNAME], w[CONF_PASSWORD]))
+    test = await switch.new_switch(w[CONF_TEST])
+    cg.add(test.set_link(link))
+    cg.add(link.set_uart(await cg.get_variable(w[CONF_UART_ID])))
+    return link
+
+
+async def _add_watcher(var, link, w):
     box = cg.nullptr
     if CONF_BOX_CUT_OFF in w:
         box = await cg.get_variable(w[CONF_BOX_CUT_OFF])
         await web_section(box, "Self-tests and logging")  # beside "Independent watcher fitted"
     fitted = await cg.get_variable(w[CONF_FITTED])
     cg.add(var.set_watcher(link, fitted, await cg.get_variable(w[CONF_MARGIN]), box))
-    if not CORE.is_esp32:
-        return  # no link (the host build): the page says so
-    # Imported here: the esp32 component only loads on ESP32 builds.
-    from esphome.components.esp32 import add_idf_sdkconfig_option, request_http_client  # noqa: PLC0415
-
-    request_http_client()
-    # The watcher's web server only takes digest authentication, which IDF leaves out by default.
-    add_idf_sdkconfig_option("CONFIG_ESP_HTTP_CLIENT_ENABLE_DIGEST_AUTH", True)
 
 
 async def _add_ha_entities(var, config):

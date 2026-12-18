@@ -1,12 +1,13 @@
 #pragma once
-// The controller's link to the independent watcher over Wi-Fi: sends it what to watch
-// (viv_core/watch_config.h), asks how it is, and passes on "Reset watcher". When to do what is
-// decided by viv_core/watch_sync.h; this does the HTTP.
+// The controller's wired link to the independent watcher: a UART from LOLIN pin 42 to the C3's
+// pin 7, and back from the C3's pin 10 to LOLIN pin 18 (viv_core/watch_wire.h has the frames).
+// It sends the watcher what to watch (viv_core/watch_config.h), asks how it is, passes on "Reset
+// watcher", and opens it for the scheduled proof test. When to send or ask is decided by
+// viv_core/watch_sync.h.
 //
-// ESP-IDF's esp_http_client, on a task of its own: an exchange can take seconds (a watcher
-// that's away costs the full timeout), and the control loop mustn't wait for it. It does digest
-// authentication itself, against the watcher's web server login. Elsewhere (the host build used
-// by the end-to-end tests) there's no link: the page says so.
+// Everything runs on the main loop; the web server's task only reads status() and sync_state(),
+// under the mutex. A build with no UART (the host build used by the end-to-end tests) has no
+// wire: it sends nothing and hears nothing.
 
 #include "esphome/core/defines.h"
 
@@ -15,9 +16,13 @@
 #include <string>
 #include <vector>
 
-#include "esphome/components/json/json_util.h"
+#include "esphome/components/switch/switch.h"
+#ifdef USE_UART
+#include "esphome/components/uart/uart.h"
+#endif
 #include "esphome/components/viv_core/watch_config.h"
 #include "esphome/components/viv_core/watch_sync.h"
+#include "esphome/components/viv_core/watch_wire.h"
 
 namespace esphome {
 namespace viv_schedule {
@@ -46,43 +51,58 @@ struct WatcherStatus {
 
 class WatcherLink {
  public:
-  void set_server(const std::string &host, const std::string &username, const std::string &password) {
-    this->host_ = host;
-    this->username_ = username;
-    this->password_ = password;
-  }
-  const std::string &host() const { return this->host_; }
-  /// Starts the link's task (ESP-IDF only).
-  void start();
+#ifdef USE_UART
+  void set_uart(uart::UARTComponent *uart) { this->uart_ = uart; }
+#endif
+  /// Main loop, every pass: reads the watcher's answers and sends whatever is due.
+  void loop(uint32_t now);
   /// Main loop, every second: whether a watcher is fitted, and what it should watch.
   void update(bool fitted, const viv_core::watch::WatchConfig &c, uint32_t now);
-  /// "Reset watcher" from the page: sent with the next exchange. False if there's no link.
+  /// "Reset watcher" from the page: sent with the next pass. False if no watcher is fitted.
   bool request_reset();
+  /// The scheduled proof test wants the watcher open (or closed again).
+  void set_proof_open(bool open);
   /// It hasn't taken the latest settings for 10 min (while fitted).
   bool behind(uint32_t now);
-  /// "in_step", "waiting", "unreachable", "off" (not fitted) or "none" (no link in this build).
+  /// "in_step", "waiting", "unreachable" or "off" (not fitted).
   std::string sync_state(uint32_t now);
   WatcherStatus status();
 
  protected:
-  void run_();
-  void step_();
-  bool send_(const std::string &body);
-  bool ask_();
-  bool reset_();
-  /// One HTTP exchange; `reply` gets the body of a 200 answer.
-  bool exchange_(const char *path, const char *content_type, const std::string &body, std::string &reply);
+  void read_(uint32_t now);
+  void on_status_(const viv_core::watch::WireStatus &s, uint32_t now);
+  void send_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload = {});
+  void step_(uint32_t now);
+  void send_due_(uint32_t now);
 
-  std::string host_;
-  std::string username_;
-  std::string password_;
-  bool started_{false};
+#ifdef USE_UART
+  uart::UARTComponent *uart_{nullptr};
+#endif
+  viv_core::watch::WireReader reader_;
+  std::vector<uint8_t> config_;  // CONFIG's payload: what it should watch now
+  bool proof_open_{false};
+  bool proof_changed_{false};
+  uint32_t proof_sent_ms_{0};
+  bool waiting_{false};  // a request is out, not yet answered
+  uint32_t asked_ms_{0};
+  uint32_t step_ms_{0};
+
   std::mutex mutex_;  // everything below
-  viv_core::watch::WatchSync sync_;
+  viv_core::watch::WatchSync sync_{viv_core::watch::SyncTiming{2000, 5000, 10000, 10 * 60 * 1000}};
   bool fitted_{false};
-  std::string body_;  // the settings as JSON
   bool reset_wanted_{false};
   WatcherStatus status_;
+};
+
+/// "Watcher proof test": the controller's proof test turns it on to open the watcher
+/// (packages/hardware/lolin-s3-pro.yaml, id watcher_test). Internal: not for Home Assistant.
+class WatcherTestSwitch : public switch_::Switch {
+ public:
+  void set_link(WatcherLink *link) { this->link_ = link; }
+
+ protected:
+  void write_state(bool state) override;
+  WatcherLink *link_{nullptr};
 };
 
 }  // namespace viv_schedule

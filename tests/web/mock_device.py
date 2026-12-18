@@ -368,7 +368,6 @@ class Device:
             "fitted": True,
             "sync": "in_step",
             "behind": False,
-            "host": "viv-watcher.local",
             "state": "Allowing heating",
             "tripped": False,
             "held": [],
