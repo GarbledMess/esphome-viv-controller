@@ -15,7 +15,7 @@ function line(label, value, cls, href) {
 function renderRelays() {
   const aux = app.state.relays.filter((r) => /^Aux \d+$/.test(r.name));
   $('#ovrelays').replaceChildren(...aux.map((r) =>
-    line(r.name, r.on ? 'On' : 'Off', r.on ? 'on' : 'st', `#aux/${r.name.slice(4)}`)));
+    line(r.label || r.name, r.on ? 'On' : 'Off', r.on ? 'on' : 'st', `#aux/${r.name.slice(4)}`)));
 }
 
 function jobClass(j) {

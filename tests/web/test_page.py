@@ -537,7 +537,7 @@ def test_aux_relays_and_settings_lists(page):
     assert page.locator("#auxlist > li").count() == 4
     page.click("#aux-1 .item-toggle")
     page.wait_for_selector("#aux-1-body .setting")
-    assert page.locator("#aux-1-body .setting .label").all_inner_texts() == ["Mode", "Relay"]
+    assert page.locator("#aux-1-body .setting .label").all_inner_texts() == ["Name", "Mode", "Relay"]
     go(page, "settings")
     page.wait_for_selector("#settinglist > li")
     names = page.locator("#settinglist .item-name").all_inner_texts()
@@ -869,7 +869,7 @@ def test_a_zones_probe_takes_its_zone_to_a_new_address(page, mock):
     page.wait_for_selector("#probe-2")
     page.click("#probe-2 .item-toggle")
     page.wait_for_selector("#probe-2-body:not([hidden])")
-    assert page.locator("#probe-2-body button:visible").all_inner_texts() == ["Change"]  # in a zone already
+    assert page.locator("#probe-2-body button:visible").all_inner_texts() == ["Save", "Change"]  # in a zone already
     page.fill("#probe-2-to", "1")
     page.click("#probe-2-body button:has-text('Change')")
     page.wait_for_function(
@@ -905,3 +905,45 @@ def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
     page.wait_for_selector("#znew:not([hidden])")
     assert page.input_value("#znaddr") == "9"
     device.bus[7] = device.bus.pop(9)
+
+
+def test_heaters_relays_and_probes_are_given_names(page, mock):
+    _, device = mock
+    go(page, "heaters")
+    page.click("#heater-1 .item-toggle")
+    page.wait_for_selector("#heater-1-name")
+    assert page.input_value("#heater-1-name") == "Lamp 1"
+    page.fill("#heater-1-name", "Basking lamp")
+    page.click("#heater-1-body .setting.name button")
+    page.wait_for_selector("#heater-1-body .setting.name .saved:has-text('Saved')")
+    assert device.posts[-1] == ("/api/names", {"kind": "heater", "n": "1", "name": "Basking lamp"})
+    page.wait_for_selector("#heater-1 .item-name:text('Basking lamp')")
+
+    go(page, "aux")
+    page.click("#aux-2 .item-toggle")
+    page.wait_for_selector("#aux-2-name")
+    assert page.input_value("#aux-2-name") == ""  # unnamed: its own name is the placeholder
+    assert page.get_attribute("#aux-2-name", "placeholder") == "Aux 2"
+    page.fill("#aux-2-name", "Fogger")
+    page.press("#aux-2-name", "Enter")
+    page.wait_for_selector("#aux-2 .item-name:text('Fogger')")
+    relay = [r["name"] for r in device.state["relays"]].index("Aux 2") + 1
+    assert device.posts[-1] == ("/api/names", {"kind": "relay", "n": str(relay), "name": "Fogger"})
+
+    finish_scan(device)
+    go(page, "probes")
+    page.click("#probe-7 .item-toggle")
+    page.wait_for_selector("#probe-7-name")
+    page.fill("#probe-7-name", "Spare hide probe")
+    page.click("#probe-7-body .setting.name button")
+    page.wait_for_selector("#probe-7 .item-name:text('Spare hide probe')", timeout=15000)
+    assert page.inner_text("#probe-7 .item-sub").startswith("address 7 · ")
+    page.click("#probe-7-body button:text-is('Add as zone')")
+    page.wait_for_selector("#znew:not([hidden])")
+    assert page.input_value("#znname") == "Spare hide probe"  # the zone starts with the probe's name
+    assert page.input_value("#znaddr") == "7"
+    page.click("#zncancel")
+
+    device.state["heaters"][0]["label"] = "Lamp 1"
+    device.state["relays"][relay - 1]["label"] = "Aux 2"
+    device.probe_names.clear()

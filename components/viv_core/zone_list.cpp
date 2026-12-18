@@ -74,12 +74,19 @@ const ZoneDef *ZoneList::find(uint16_t id) const {
 }
 
 /// Name, address and limits, against every zone but `self`.
+std::string check_label(const std::string &name) {
+  const std::string t = trimmed_name(name);
+  if (t.empty() || t.size() > ZONE_NAME_MAX || !printable(t))
+    return "the name must be 1–24 ordinary characters";
+  return "";
+}
+
 std::string ZoneList::check_fields_(const ZoneDef &z, uint16_t self) const {
   const std::string name = trimmed_name(z.name);
   if (name.empty())
     return "a zone needs a name";
-  if (name.size() > ZONE_NAME_MAX || !printable(name))
-    return "the name must be 1–24 ordinary characters";
+  if (!check_label(name).empty())
+    return check_label(name);
   if (z.address < PROBE_ADDRESS_MIN || z.address > PROBE_ADDRESS_MAX)
     return "the probe address must be 1–247";
   for (const ZoneDef &other : this->zones_) {

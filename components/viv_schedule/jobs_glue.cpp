@@ -242,6 +242,8 @@ viv_core::jobs::Limits VivSchedule::job_limits() const {
   for (const viv_core::ZoneDef &z : this->zones_.zones())
     lim.zones.push_back({z.id, z.name});
   lim.heaters = this->heater_count_;
+  for (const HeaterConfig &h : this->heaters_)
+    lim.heater_names.push_back(h.label);
   lim.aux = this->aux_count_;
   lim.jobs = this->jobs_list_.named();
   return lim;

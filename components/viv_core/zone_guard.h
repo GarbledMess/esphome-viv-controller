@@ -33,16 +33,17 @@ class StuckProbe {
 };
 
 struct ZoneState {
-  const char *name{nullptr};  ///< for messages; nullptr: "Zone <n>"
-  float temp{NAN};            ///< NAN if no reading
-  bool fresh{false};          ///< reporting recently and not stuck
-  float max{NAN};             ///< zone max setting
-  float target{NAN};          ///< current zone target, NAN if none
-  float scram_margin{0.0f};   ///< trip at max + margin (capped at TRIP_CEILING)
-  int linked{0};              ///< heaters linked to this zone
-  int only_heater{-1};        ///< the one linked heater, or -1 if not exactly one
-  bool linked_active{false};  ///< a linked heater is not Off
-  bool linked_all_off{true};  ///< every linked heater is commanded to 0
+  const char *name{nullptr};              ///< for messages; nullptr: "Zone <n>"
+  float temp{NAN};                        ///< NAN if no reading
+  bool fresh{false};                      ///< reporting recently and not stuck
+  float max{NAN};                         ///< zone max setting
+  float target{NAN};                      ///< current zone target, NAN if none
+  float scram_margin{0.0f};               ///< trip at max + margin (capped at TRIP_CEILING)
+  int linked{0};                          ///< heaters linked to this zone
+  int only_heater{-1};                    ///< the one linked heater, or -1 if not exactly one
+  const char *only_heater_name{nullptr};  ///< its name, for messages; nullptr: "Heater <n>"
+  bool linked_active{false};              ///< a linked heater is not Off
+  bool linked_all_off{true};              ///< every linked heater is commanded to 0
   bool scram_closed{false};
   bool lost_trips{true};  ///< a probe lost for `probe_lost_trip` trips SCRAM (else it's only reported)
 };

@@ -6,6 +6,7 @@
 import { getJson, postForm } from './api.js';
 import { $, h, show } from './dom.js';
 import { makeItem, syncList } from './lists.js';
+import { nameRow, showName } from './names.js';
 import { app } from './state.js';
 import { addZoneFor } from './zoneedit.js';
 
@@ -24,7 +25,8 @@ const fmt = (v, unit) => (typeof v === 'number' ? `${v.toFixed(1)} ${unit}` : '�
 /** One line on a probe: its reading and who uses it. */
 function summary(p) {
   const use = p.zone ? `used by ${p.zone}` : 'not in a zone';
-  return `${fmt(p.temp, '°C')} · ${fmt(p.rh, '% RH')} · ${use}`;
+  const where = p.name ? [`address ${p.address}`] : [];  // unnamed, its name is its address
+  return [...where, fmt(p.temp, '°C'), fmt(p.rh, '% RH'), use].join(' · ');
 }
 
 const zoneAddresses = () => (app.state?.zones || []).map((z) => z.address);
@@ -63,10 +65,15 @@ function makeProbe([key]) {
   const item = makeItem(`probe-${key}`, `probes/${key}`, 'probes');
   item.to = h('input', { type: 'number', min: NEW_ADDRESS + 1, max: ADDRESS_MAX, step: 1, id: `probe-${key}-to`, inputmode: 'numeric' });
   item.msg = h('p', { class: 'msg', 'aria-live': 'polite' });
-  item.add = h('button', { class: 'btn', onclick: () => addZoneFor(Number(key)) }, 'Add as zone');
+  item.add = h('button', { class: 'btn', onclick: () => addZoneFor(Number(key), item.probeName || '') }, 'Add as zone');
+  item.nameRow = nameRow(`probe-${key}-name`, 'probe', Number(key), (name) => {
+    item.probeName = name;
+    poll();
+  });
 
   item.body.append(
     h('div', { class: 'settings' },
+      item.nameRow,
       h('div', { class: 'setting' },
         h('label', { class: 'label', for: item.to.id }, 'Change its address to'),
         h('span', { class: 'hint' }, 'It takes the new address when next powered on: unplug it, plug it back in, then Find probes.'),
@@ -88,8 +95,11 @@ function newProbeText() {
 
 function updateProbe(item, [key, p]) {
   const isNew = p.address === NEW_ADDRESS && !p.zone;
-  item.name.textContent = isNew ? 'New probe' : `Probe ${key}`;
+  item.probeName = p.name || '';
+  item.name.textContent = isNew ? 'New probe' : p.name || `Probe ${key}`;
   item.sub.textContent = isNew ? newProbeText() : summary(p);
+  show(item.nameRow, !isNew);  // named once it has an address of its own
+  showName(item.nameRow, p.name || '', `Probe ${key}`);
   show(item.add, !p.zone && !isNew);
   item.zone = p.zone;
   if (!item.to.value) item.to.value = nextFree() || '';

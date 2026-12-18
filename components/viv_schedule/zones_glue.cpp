@@ -478,7 +478,7 @@ std::string VivSchedule::apply_zone_remove_(uint16_t id) {
   this->jobs_limits_changed_();
   std::string heaters;
   for (const int h : unlinked)
-    heaters += (heaters.empty() ? "" : " / ") + this->heaters_[h].name;  // the event log has no commas
+    heaters += (heaters.empty() ? "" : " / ") + this->heaters_[h].label;  // the event log has no commas
   this->log_event("Zone removed: " + name + (heaters.empty() ? "" : "; set to 0 and unlinked: " + heaters));
   return "";
 }
@@ -508,7 +508,7 @@ std::string VivSchedule::apply_links(int h, const std::vector<uint16_t> &ids) {
   std::string names;
   for (const uint16_t id : this->zones_.links(h))
     names += (names.empty() ? "" : " / ") + this->zones_.find(id)->name;  // the event log has no commas
-  this->log_event(this->heaters_[h].name + " heats: " + (names.empty() ? std::string("no zone") : names));
+  this->log_event(this->heaters_[h].label + " heats: " + (names.empty() ? std::string("no zone") : names));
   return "";
 }
 

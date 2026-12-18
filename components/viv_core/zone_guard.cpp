@@ -98,8 +98,10 @@ void ZoneGuard::check_runaway_(const ZoneState &s, uint32_t now, const Timing &t
   trip.trip = true;
   trip.stuck_heater = s.only_heater;
   if (s.only_heater >= 0) {
-    trip.reason = format("Heater %d dimmer channel stuck on: %s kept rising with it off (%.1f C)", s.only_heater + 1,
-                         name.c_str(), s.temp);
+    const std::string heater =
+        s.only_heater_name != nullptr ? s.only_heater_name : "Heater " + std::to_string(s.only_heater + 1);
+    trip.reason =
+        format("%s dimmer channel stuck on: %s kept rising with it off (%.1f C)", heater.c_str(), name.c_str(), s.temp);
   } else {
     trip.reason =
         format("%s rising with all its heaters off (%.1f C): a dimmer channel stuck on", name.c_str(), s.temp);

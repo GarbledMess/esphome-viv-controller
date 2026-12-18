@@ -36,7 +36,9 @@ class LampCheck {
     float applied;  ///< power it's getting (0..1)
   };
 
-  explicit LampCheck(int heater) : heater_(heater) {}
+  explicit LampCheck(int heater) : name_("Heater " + std::to_string(heater + 1)) {}
+  /// What its messages call the heater.
+  void set_name(const std::string &name) { this->name_ = name; }
   void update(const Input &in, uint32_t now, const Timing &t, const Log &log);
 
   /// Switched off to watch its zone cool.
@@ -57,7 +59,7 @@ class LampCheck {
   void clear_faults_(const Input &in, const Log &log);
   void watch_full_(const Input &in, uint32_t now, const Timing &t, const Log &log);
   void judge_off_check_(const Input &in, uint32_t now, const Timing &t, const Log &log);
-  int heater_;
+  std::string name_;
   Phase phase_{Phase::WATCHING};
   LampFault fault_{LampFault::NONE};
   uint32_t since_{0};

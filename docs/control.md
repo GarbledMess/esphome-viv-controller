@@ -106,6 +106,19 @@ but still works.
 A zone set up on address 1 by earlier firmware keeps working, but while one does, new probes aren't
 given addresses: move it (**Change its address to**) to turn that back on.
 
+## Names
+
+Everything can be given a name of its own, up to 24 characters: zones and jobs (their own forms),
+and heaters, aux relays and probes (**Name**, at the top of each one's settings). The name is kept
+on the controller and used everywhere: the page, the event log, alarms, SCRAM's reasons and job
+labels. Clearing a heater's or relay's name puts it back to its own ("Heater 2", "Aux 1"); a probe
+with no name is called by its address. A probe keeps its name when its address changes, and adding
+a named probe as a zone starts the zone with the probe's name. A new probe is named once it has an
+address of its own.
+
+Home Assistant's heater and aux relay entities keep their own names ("Heater 2 mode"), so a name
+given here doesn't change their entity ids or break automations that use them.
+
 ## Adding, changing and removing zones
 
 Zones are a list kept on the controller, not in YAML: **Zones → Add zone** on the page asks for a

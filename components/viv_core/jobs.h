@@ -45,6 +45,7 @@ struct Limits {
   std::vector<Named> zones{numbered("Zone", 3)};
   int heaters{4};
   int aux{4};
+  std::vector<std::string> heater_names;  ///< what a heater's called in labels ("Heater <n>" if none)
   std::vector<Named> jobs{numbered("Job", 8)};
   bool operator==(const Limits &) const = default;
 };

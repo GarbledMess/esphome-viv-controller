@@ -51,8 +51,8 @@ async function send(op, f, message) {
   return ok;
 }
 
-function openNew(address) {
-  $('#znname').value = '';
+function openNew(address, name = '') {
+  $('#znname').value = name;
   $('#znaddr').value = Number.isInteger(address) ? address : freeAddress();
   $('#znmsg').textContent = '';
   show($('#znew'), true);
@@ -103,7 +103,7 @@ async function saveZone() {
 
 /** What removing zone `z` does, for the confirmation. */
 function removeWarning(z) {
-  const heaters = app.state.heaters.filter((ht) => (ht.links || []).includes(z.id)).map((ht) => ht.name);
+  const heaters = app.state.heaters.filter((ht) => (ht.links || []).includes(z.id)).map((ht) => ht.label || ht.name);
   const lines = [`Remove ${z.name}?`];
   if (heaters.length) lines.push(`${heaters.join(', ')} heat${heaters.length === 1 ? 's' : ''} it: set to 0 at once and unlinked. A heater left with no zone stays at 0.`);
   lines.push('Its schedule and history go with it.');
@@ -119,9 +119,10 @@ async function removeZone() {
 }
 
 /** The Zones tab with the new-zone form open for the probe at `address` (from the Probes tab). */
-export function addZoneFor(address) {
+/** The new-zone form, for the probe at `address`, starting with the probe's name if it has one. */
+export function addZoneFor(address, name = '') {
   go('zones');
-  setTimeout(() => openNew(address), 0);  // once the Zones tab is showing
+  setTimeout(() => openNew(address, name), 0);  // once the Zones tab is showing
 }
 
 export function initZoneEditor(callbacks) {

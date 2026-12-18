@@ -58,6 +58,11 @@ void VivSchedule::probes_tick_() {
   for (const viv_core::ProbeAnswer &a : p.found()) {
     JsonObject o = found.add<JsonObject>();
     o["address"] = a.address;
+    const std::string name = this->probe_name(a.address);
+    if (name.empty())
+      o["name"] = nullptr;
+    else
+      o["name"] = name;
     set_tenths(o, "temp", a.temperature);
     set_tenths(o, "rh", a.humidity);
     const viv_core::ZoneDef *z = this->zones_.by_address(a.address);
@@ -132,8 +137,10 @@ std::string VivSchedule::queue_readdress(long from, long to) {
   const auto f = static_cast<uint8_t>(from);
   const auto t = static_cast<uint8_t>(to);
   this->defer([this, f, t]() {
-    if (this->probes_->readdress(f, t))
-      this->log_event("Probe " + std::to_string(f) + " asked to change to address " + std::to_string(t));
+    if (!this->probes_->readdress(f, t))
+      return;
+    this->move_probe_name_(f, t);
+    this->log_event("Probe " + std::to_string(f) + " asked to change to address " + std::to_string(t));
   });
   return "";
 }
@@ -157,6 +164,7 @@ std::string VivSchedule::queue_probe_move(long from, long to) {
       this->log_event("Probe move refused: another address change is still going on");
       return;
     }
+    this->move_probe_name_(f, z.address);
     if (this->apply_zone_change("edit", z).empty())
       this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " +
                       std::to_string(z.address) + ": unplug it and plug it back in");

@@ -175,7 +175,7 @@ TEST_CASE("a blown lamp is found from the heat: 'gives no heat', then cleared wh
   v.blown[0] = true;
   REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(0) == LampFault::NO_HEAT; }, 600));
   CHECK(v.logged("Heater 1 at full power"));
-  CHECK(v.logged("SELF-TEST FAULT: heater 1 gives no heat"));
+  CHECK(v.logged("SELF-TEST FAULT: Heater 1 gives no heat"));
   CHECK(v.ctl->alarms().find("Heater 1 gives no heat") != std::string::npos);
   CHECK(v.ctl->lamp_fault(1) == LampFault::NONE);
   v.blown[0] = false;  // lamp replaced
@@ -203,6 +203,24 @@ TEST_CASE("a dimmer channel stuck on: the zone keeps rising with it off, SCRAM n
   CHECK(v.reason.find("Heater 2 dimmer channel stuck on: Zone 2 kept rising with it off") == 0);
   CHECK(v.ctl->lamp_fault(1) == LampFault::STUCK_ON);
   CHECK(v.ctl->self_test_summary().find("Heater 2 dimmer channel stuck on") != std::string::npos);
+}
+
+TEST_CASE("a heater's own name is used in its messages, alarms and SCRAM's reason") {
+  Vivarium v(quick());
+  v.ctl->set_heater_name(0, "Basking lamp");
+  v.ctl->set_heater_name(1, "Cool end mat");
+  CHECK(v.ctl->heater_name(0) == "Basking lamp");
+  v.blown[0] = true;
+  REQUIRE(v.run_until([&] { return v.ctl->lamp_fault(0) == LampFault::NO_HEAT; }, 600));
+  CHECK(v.logged("Basking lamp at full power"));
+  CHECK(v.logged("SELF-TEST FAULT: Basking lamp gives no heat"));
+  CHECK(v.ctl->alarms().find("Basking lamp gives no heat") != std::string::npos);
+  CHECK(v.ctl->alarms().find("Heater 1") == std::string::npos);
+  v.shorted[1] = true;
+  REQUIRE(v.run_until([&] { return v.ctl->scram_latched(); }, 900));
+  CHECK(v.reason.find("Cool end mat dimmer channel stuck on") == 0);
+  v.ctl->set_heater_name(1, "");  // cleared: back to its number
+  CHECK(v.ctl->heater_name(1) == "Heater 2");
 }
 
 TEST_CASE("proof test: SCRAM relay and watcher pass, heating resumes") {

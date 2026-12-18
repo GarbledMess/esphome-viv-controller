@@ -362,9 +362,10 @@ class Device:
             # lists change (the controller compares their fingerprint with the build's).
             "ha": {"items": True, "behind": False},
             "heaters": [
-                {"name": f"Lamp {i}", "output": 40.0, "links": [i] if i <= len(ZONES) else []} for i in range(1, 5)
+                {"name": f"Heater {i}", "label": f"Lamp {i}", "output": 40.0, "links": [i] if i <= len(ZONES) else []}
+                for i in range(1, 5)
             ],
-            "relays": [{"name": r, "on": r == "SCRAM", "count": 3, "hours": 120.5} for r in RELAYS],
+            "relays": [{"name": r, "label": r, "on": r == "SCRAM", "count": 3, "hours": 120.5} for r in RELAYS],
             "sd": {"present": True, "free_mb": 29800, "total_mb": 30436, "dropped": 0},
             "events": ["2026-11-18 08:00:00,Controller started"],
             "self_test": "0 12 * * *",
@@ -386,6 +387,7 @@ class Device:
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
         self.probes["garbled"] = []
         self.collide: set[int] = set()  # addresses where several probes answer at once
+        self.probe_names: dict[int, str] = {}  # names given to probes, by address
 
 
 WATCH_CUT_MIN = 25.0
@@ -438,7 +440,10 @@ PROBE_ADDRESS_MAX = 247
 def probes_json(device: Device) -> dict:
     """GET /api/probes: the last scan's finds, with the zone using each."""
     zones = {z["address"]: z["name"] for z in device.state["zones"]}
-    found = [{**p, "zone": zones.get(p["address"])} for p in device.probes["found"]]
+    found = [
+        {**p, "zone": zones.get(p["address"]), "name": device.probe_names.get(p["address"])}
+        for p in device.probes["found"]
+    ]
     used = set(zones) | {p["address"] for p in found}
     nxt = next((a for a in range(2, PROBE_ADDRESS_MAX + 1) if a not in used), 0)
     return {**device.probes, "found": found, "next": nxt}
@@ -485,6 +490,26 @@ def post_probes(device: Device, q: dict) -> tuple[dict, int]:
     device.bus[dst] = device.bus.pop(src)
     device.probes["readdress"] = {"state": "done", "from": src, "to": dst}
     finish_scan(device)
+    return {"ok": True}, 200
+
+
+def post_names(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/names: kind=heater|relay (n 1-based) or probe (n its address), name ("" resets)."""
+    kind, n, name = q.get("kind"), int(q.get("n") or 0), q.get("name", "").strip()
+    if len(name) > 24:
+        return {"error": "the name must be 1–24 ordinary characters"}, 400
+    if kind == "probe":
+        if n == 1:
+            return {"error": "a new probe is named once it has an address of its own"}, 400
+        if name:
+            device.probe_names[n] = name
+        else:
+            device.probe_names.pop(n, None)
+        return {"ok": True}, 200
+    items = device.state.get({"heater": "heaters", "relay": "relays"}.get(kind, ""), [])
+    if not 1 <= n <= len(items):
+        return {"error": f"there's no such {kind}"}, 400
+    items[n - 1]["label"] = name or items[n - 1]["name"]
     return {"ok": True}, 200
 
 
@@ -811,6 +836,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/links": post_links,
             "/api/watcher": post_watcher,
             "/api/probes": post_probes,
+            "/api/names": post_names,
         }
         if url.path in posts:
             reply, code = posts[url.path](self.device, q)

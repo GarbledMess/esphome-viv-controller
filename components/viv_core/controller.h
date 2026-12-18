@@ -180,6 +180,9 @@ class Controller {
   float applied(int heater) const { return this->out_[heater].applied(); }
   bool tuning(int heater) const { return this->tuning_[heater]; }
   LampFault lamp_fault(int heater) const { return this->lamp_[heater].fault(); }
+  /// The name heater `h` goes by in messages and alarms ("Heater <h + 1>" until it's given one).
+  void set_heater_name(int h, const std::string &name);
+  const std::string &heater_name(int h) const { return this->heater_names_[h]; }
   bool no_zone_linked(int heater) const;
   RelayFault relay_fault() const { return this->relay_.fault(); }
   /// The manual relay test ran its maximum time and has stopped: set "Manual relay test" back
@@ -284,6 +287,7 @@ class Controller {
   // Heaters
   std::vector<OutputStage> out_;
   std::vector<LampCheck> lamp_;
+  std::vector<std::string> heater_names_;
   std::vector<float> demand_;
   std::vector<float> reg_target_;  ///< what each heater regulates to
   std::vector<float> reg_temp_;
