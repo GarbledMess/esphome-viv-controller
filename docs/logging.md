@@ -17,7 +17,8 @@ Data is stored as compact binary (RLOG v2), one file per day. The layout makes e
 | Long-range graph | The page reads only the minutes it plots, e.g. every 15th minute for 30 days. | About 2,000 records, regardless of range. |
 | Search days | Each file's first sector holds a running day summary: min and max of every value, and each relay's on-minutes. | One sector per day with the default setup (more only with dozens of zones): a year's search reads about 365 sectors, not 17 MB. |
 
-- **Size:** 32 bytes a minute with the default 3 zones and 4 heaters, so 47 kB a day, about **17 MB a year**. Any card holds decades.
+- **Columns:** each zone's temperature, humidity and target, as the zones were when the controller started (a zone added on the page is logged from the next restart), then the heaters and relays.
+- **Size:** 32 bytes a minute with 3 zones and 4 heaters, so 47 kB a day, about **17 MB a year**. Any card holds decades.
 - **Values:** every zone's temperature, humidity and target, every heater's output %, and every relay's state, at 0.1 resolution. There's no fixed limit on zones, heaters or relays. Only a layout of several hundred zones is too big for the format; the controller then logs an error and doesn't write to the card.
 - **Days are UTC days.** In the UK that's the same as the calendar day in winter. In summer each file runs from 01:00 to 01:00. This avoids losing or duplicating an hour when the clocks change. The page and the CSV export show local time.
 - **Power cuts** lose at most the last 5 minutes, the unwritten batch. Everything already on the card stays valid, because files never change size.
@@ -31,7 +32,7 @@ Files, in `/logs` on the card:
 
 ## Viewing and downloading
 
-The `/schedule` page has a **Long-term history** card:
+Each zone's **History** tab on the controller's page has a **Long-term history** card:
 - the last 7 or 30 days in detail, or the last 90 days or year as daily min/max;
 - **Search the last year:** for example, "Hot end temperature above 40". It lists the matching days. Click one to see that day minute by minute, with the exact times above the threshold.
 

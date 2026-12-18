@@ -29,17 +29,23 @@ add_library(viv_core STATIC
   ${COMPONENTS}/viv_core/cron.cpp
   ${COMPONENTS}/viv_core/buzzer_policy.cpp
   ${COMPONENTS}/viv_core/controller.cpp
+  ${COMPONENTS}/viv_core/job_list.cpp
   ${COMPONENTS}/viv_core/jobs.cpp
   ${COMPONENTS}/viv_core/lamp_check.cpp
   ${COMPONENTS}/viv_core/output_stage.cpp
   ${COMPONENTS}/viv_core/power_curve.cpp
+  ${COMPONENTS}/viv_core/probe_poll.cpp
   ${COMPONENTS}/viv_core/relay_check.cpp
   ${COMPONENTS}/viv_core/rlog.cpp
   ${COMPONENTS}/viv_core/schedule.cpp
   ${COMPONENTS}/viv_core/self_tune.cpp
   ${COMPONENTS}/viv_core/text.cpp
+  ${COMPONENTS}/viv_core/watch_config.cpp
   ${COMPONENTS}/viv_core/watch_logic.cpp
+  ${COMPONENTS}/viv_core/watch_sync.cpp
+  ${COMPONENTS}/viv_core/watch_wire.cpp
   ${COMPONENTS}/viv_core/zone_guard.cpp
+  ${COMPONENTS}/viv_core/zone_list.cpp
   ${COMPONENTS}/viv_core/zone_math.cpp
 )
 target_include_directories(viv_core PUBLIC ${COMPONENTS}/viv_core)
@@ -63,18 +69,24 @@ add_executable(unit_tests
   test_cron.cpp
   test_buzzer_policy.cpp
   test_controller.cpp
+  test_job_list.cpp
   test_jobs.cpp
   test_lamp_check.cpp
   test_modbus_sniff.cpp
   test_output_stage.cpp
   test_power_curve.cpp
+  test_probe_poll.cpp
   test_relay_check.cpp
   test_rlog.cpp
   test_schedule.cpp
   test_self_tune.cpp
   test_text.cpp
+  test_watch_config.cpp
   test_watch_logic.cpp
+  test_watch_sync.cpp
+  test_watch_wire.cpp
   test_zone_guard.cpp
+  test_zone_list.cpp
   test_zone_math.cpp
 )
 target_link_libraries(unit_tests PRIVATE viv_core doctest::doctest)

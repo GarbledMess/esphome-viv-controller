@@ -2,12 +2,14 @@
 
 ## How control works
 
-- **Zones 1–3** are the three probes (add as many more as you like: see [Adding a zone or heater](#adding-a-zone-or-heater)). Each zone has:
+- **Zones** are probes: one XY-MD0x probe each, by its Modbus address. You add, change and remove them on the controller's page (**Zones**), with no rebuild; up to 16. Each zone has:
+  - a **name**, and a stable **id** that never changes or gets reused (jobs and Home Assistant's actions name a zone by it)
+  - its **probe address** (1–247, one probe per zone)
+  - **A silent probe nothing uses** (no heater that isn't Off heats its zone) is only asked about once a minute, so an unplugged or spare probe doesn't fill the bus and the log with timeouts. A probe a heater uses is asked every 5 s, so a glitch clears well before it counts as lost (30 s), and any probe that answers is read every 5 s.
   - a **schedule** (up to 12 points per day)
-  - a **min temperature**
-  - a **max temperature**
-- **Heaters 1–4** are the four dimmer channels.
-  - **Linking:** each heater can be linked to **any combination of zones**, and a zone can be linked to several heaters. Use the "Heater N linked to zone M" switches. The default is heater 1 ↔ zone 1, 2 ↔ 2 and 3 ↔ 3, with heater 4 unlinked.
+  - a **min temperature** (5–50 °C) and a **max temperature** (20–55 °C), at least 1 °C apart
+- **Heaters 1–4** are the four dimmer channels, fixed by the hardware.
+  - **Linking:** each heater can heat **any combination of zones**, and a zone can be heated by several heaters: tick them under **Heaters → Heats** on the page. A new controller starts with heater 1 ↔ zone 1, 2 ↔ 2 and 3 ↔ 3, with heater 4 unlinked.
   - **Mode:** Off, Auto or Manual.
   - **Regulation:** an Auto heater regulates on the **average**, **coolest** or **hottest** of its linked zones ("Heater N regulates on"), against that zone's target (or the average target).
   - **Shared zones:** when several Auto heaters regulate the same zone, their efforts add up. Each heater's gains are divided by the number of Auto heaters on its busiest zone, so two lamps on one zone push no harder together than one would alone. In simulation, two self-tuned heaters on one zone without this oscillated by up to 12.5 °C peak to peak.
@@ -49,7 +51,7 @@ Each point means: *at this time, start moving to this temperature over the ramp 
 | `ease-in` | Slow start, faster finish (sunrise-like) |
 | `ease-out` | Fast start, gentle settle |
 
-The text format is used by Home Assistant and shown in the "Zone N schedule" sensor:
+The text format is what Home Assistant's `set_zone_schedule` action takes:
 
 ```
 07:30=34/ease-in/90;19:30=24/smooth/90
@@ -63,27 +65,32 @@ Format: `HH:MM=temperature/style/ramp-minutes`, with points separated by `;`.
 
 If the clock isn't set, each zone uses the **coolest temperature in its schedule**.
 
-## Adding a zone or heater
+## Adding, changing and removing zones
 
-The standard controller has 3 zones, 4 heaters and 4 aux relays, set in
-`packages/controller/vivarium.yaml`. There's no fixed limit on zones, heaters, aux relays or jobs: the
-firmware takes as many as you configure, and everything else follows from that: jobs accept `z1`–`zN`, `h1`–`hN` and `aux1`–`auxN` for the
-counts you have, and the `/schedule` page offers the same.
+Zones are a list kept on the controller, not in YAML: **Zones → Add zone** on the page asks for a
+name and the probe's address (give the probe its own address first, with
+`packages/probe-readdress.yaml`). A new zone starts with the first zone's schedule and no heater;
+tick the heaters that heat it under **Heaters**. Open a zone's **Settings** to rename it, give it
+another probe address, or change its min and max.
 
-To add a zone (a fourth probe, say):
+- **Changing a zone's probe address** is treated as a lost probe until a probe answers at the new
+  address: its heaters go to 0 at once, and the lost-probe rule runs as for any lost probe (see
+  [safety.md](safety.md#lost-probe-response)). Readdress the probe first, then change it here.
+- **Removing a zone** sets every heater that heats it to 0 first, then drops their links, then the
+  zone. A heater left heating no zone stays at 0 ("Heater N has no zone linked" if it isn't Off).
+  Its schedule and history go with it. A job that reads it shows an error until you change the job.
+- **Ids are stable:** zones keep their ids when others come and go, so heater links, jobs
+  (`z4t`), each zone's stored schedule and each heater's self-tune record stay with the right zone.
+  A heater retunes only when the zones it heats change, not when another zone is added or removed.
+- **The independent watcher** follows the list by itself (see [watcher.md](watcher.md)): it
+  watches the probe of every zone a heater heats, sent to it over the wire between them when the zones or links
+  change. A probe it stops watching is kept watched for 15 minutes first.
+- **The SD card log's columns** are the zones at start-up: a zone added since is logged from the
+  next restart, and a removed one logs blanks until then.
 
-1. Give the probe its own Modbus address with `packages/probe-readdress.yaml`.
-2. In your device config, add the probe: a `probe4` entry like `probe1`–`probe3` in
-   `packages/hardware/lolin-s3-pro.yaml`.
-3. Add `zone4` in `vivarium.yaml`, like `zone1`–`zone3`.
-4. Give every heater a fourth link switch: in `packages/controller/heater.yaml`, add
-   `link_h${n}_z4` beside the other three and to its `links:` list, and a `link_z4` var in each
-   heater line of `vivarium.yaml`. The build refuses a heater whose links don't match the zones.
-5. To have the watcher watch it, add it to `packages/viv-watcher.yaml` likewise.
+The controller polls each zone's probe every 5 s itself (function 0x04, registers 0x0001–0x0002:
+temperature and humidity ×10), on the RS485 bus at 9600 baud.
 
-Each zone's schedule and each heater's tuning are stored separately, by number, so adding a zone
-or heater after the existing ones keeps everything already set. A new zone starts from its YAML
-default schedule; a new heater self-tunes as described above. A heater you link to the new zone
-retunes too, because its links changed. Renumbering existing zones or heaters moves their stored
-settings with the numbers, not with the hardware. Relay statistics are stored by relay name, so
-they stay with a relay if others are added or reordered.
+Heaters and aux relays are fixed by the board: 4 of each, set in `packages/controller/vivarium.yaml`.
+Each heater's tuning and each relay's statistics are stored separately, so they stay put whatever
+happens to the zones.

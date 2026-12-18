@@ -27,8 +27,8 @@ struct Timing {
 
   // Proof test of the relays (run on the Self-test schedule)
   uint32_t proof_outputs_off = 1500;
-  uint32_t proof_relay_open = 5 * SECOND_MS;
-  uint32_t proof_relay_closed = 5 * SECOND_MS;
+  uint32_t proof_relay_open = 7 * SECOND_MS;
+  uint32_t proof_relay_closed = 7 * SECOND_MS;
   uint32_t proof_watcher_open = 5 * SECOND_MS;
   uint32_t proof_watcher_back = 15 * SECOND_MS;
 
@@ -56,6 +56,9 @@ struct Timing {
 };
 
 /// True once at least `period` has passed since `since` (wrap-safe).
+/// The manual relay test ends itself after this, so heating can't stay off by accident.
+static constexpr uint32_t RELAY_TEST_MAX_MS = 30 * 60 * 1000;
+
 inline bool elapsed(uint32_t now, uint32_t since, uint32_t period) { return now - since > period; }
 
 /// True once `now` has reached `deadline` (wrap-safe).

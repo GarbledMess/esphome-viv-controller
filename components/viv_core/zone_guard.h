@@ -33,6 +33,7 @@ class StuckProbe {
 };
 
 struct ZoneState {
+  const char *name{nullptr};  ///< for messages; nullptr: "Zone <n>"
   float temp{NAN};            ///< NAN if no reading
   bool fresh{false};          ///< reporting recently and not stuck
   float max{NAN};             ///< zone max setting
@@ -55,10 +56,11 @@ struct Trip {
 
 class ZoneGuard {
  public:
-  explicit ZoneGuard(int zone) : zone_(zone) {}
+  explicit ZoneGuard(int zone = 0) : zone_(zone) {}
   Trip update(const ZoneState &s, uint32_t now, const Timing &t);
 
  protected:
+  std::string label_(const ZoneState &s) const;
   void check_lost_(const ZoneState &s, uint32_t now, const Timing &t, Trip &trip);
   void check_runaway_(const ZoneState &s, uint32_t now, const Timing &t, bool reading, Trip &trip);
   int zone_;

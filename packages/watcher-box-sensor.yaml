@@ -1,6 +1,8 @@
-# Optional: the watcher's own controller box sensor. The watcher cuts heater power (latched, like
-# a zone) if the box reaches "Controller box watcher cut-off", or if the sensor stops answering
-# for 10 minutes while "Controller box watched" is on. Add it alongside viv-watcher.yaml:
+# Optional: the watcher's own controller box sensor. Once fitted it's always watched: the watcher
+# cuts heater power (latched, like a zone) if the box reaches its cut-off, or if the sensor stops
+# answering for 10 minutes. The cut-off is set on the controller's page (Tests, Independent
+# watcher; 65 °C by default) and sent to the watcher with the rest of its settings. Add it
+# alongside viv-watcher.yaml:
 #
 #   packages:
 #     box_sensor: github://GarbledMess/esphome-viv-controller/packages/watcher-box-sensor.yaml@main
@@ -30,31 +32,6 @@ sensor:
       name: "Controller box temperature (watcher)"
       accuracy_decimals: 1
 
-number:
-  # Above the main board's "Box SCRAM at" (60 °C by default), so the controller acts first.
-  - platform: template
-    id: box_cut
-    name: "Controller box watcher cut-off"
-    icon: mdi:thermometer-alert
-    entity_category: config
-    unit_of_measurement: "°C"
-    min_value: 40
-    max_value: 70
-    step: 0.5
-    initial_value: 65
-    optimistic: true
-    restore_value: true
-
-switch:
-  - platform: template
-    id: box_watched
-    name: "Controller box watched"
-    entity_category: config
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
-
 viv_watcher:
   box:
     temperature: watcher_box_temperature
-    cut_off: box_cut
-    watched: box_watched

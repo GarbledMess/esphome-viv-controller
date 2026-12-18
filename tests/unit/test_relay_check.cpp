@@ -25,10 +25,14 @@ TEST_CASE("relay monitor: welded contacts (mains with the relay off)") {
   RelayMonitor m;
   Log log;
   m.update(false, false, 100.0f, LATER, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::NONE);  // must hold for relay_judge first
+  m.update(false, false, 100.0f, LATER + T.relay_judge + 1, BOOT, T, log.fn());
   CHECK(m.fault() == RelayFault::STUCK_CLOSED);
   REQUIRE(log.lines.size() == 1);
   CHECK(log.lines[0].find("SCRAM relay stuck closed") != std::string::npos);
-  m.update(false, false, 0.0f, LATER + 1000, BOOT, T, log.fn());
+  uint32_t now = LATER + T.relay_judge + 1000;
+  m.update(false, false, 0.0f, now, BOOT, T, log.fn());
+  m.update(false, false, 0.0f, now + T.relay_judge + 1, BOOT, T, log.fn());
   CHECK(m.fault() == RelayFault::NONE);
   CHECK(log.lines.back() == "Relay check OK again");
 }
@@ -39,8 +43,10 @@ TEST_CASE("relay monitor: no mains with the relay on") {
   m.update(true, false, 0.0f, LATER, BOOT, T, log.fn());  // relay just changed: waits
   CHECK(m.fault() == RelayFault::NONE);
   m.update(true, false, 0.0f, LATER + T.relay_judge + 1, BOOT, T, log.fn());
+  m.update(true, false, 0.0f, LATER + 2 * T.relay_judge + 2, BOOT, T, log.fn());
   CHECK(m.fault() == RelayFault::NO_MAINS);
-  m.update(true, false, 100.0f, LATER + T.relay_judge + 2, BOOT, T, log.fn());
+  m.update(true, false, 120.0f, LATER + 2 * T.relay_judge + 3, BOOT, T, log.fn());  // 60 Hz mains
+  m.update(true, false, 120.0f, LATER + 3 * T.relay_judge + 4, BOOT, T, log.fn());
   CHECK(m.fault() == RelayFault::NONE);
 }
 
@@ -49,8 +55,10 @@ TEST_CASE("relay monitor: the watcher's relay stuck closed") {
   Log log;
   m.update(true, true, 100.0f, LATER, BOOT, T, log.fn());
   m.update(true, true, 100.0f, LATER + T.relay_judge + 1, BOOT, T, log.fn());
+  m.update(true, true, 100.0f, LATER + 2 * T.relay_judge + 2, BOOT, T, log.fn());
   CHECK(m.fault() == RelayFault::WATCHER_STUCK);
-  m.update(true, true, 0.0f, LATER + T.relay_judge + 2, BOOT, T, log.fn());
+  m.update(true, true, 0.0f, LATER + 2 * T.relay_judge + 3, BOOT, T, log.fn());
+  m.update(true, true, 0.0f, LATER + 3 * T.relay_judge + 4, BOOT, T, log.fn());
   CHECK(m.fault() == RelayFault::NONE);
 }
 
@@ -59,6 +67,32 @@ TEST_CASE("relay monitor: nothing judged without a reading, or straight after bo
   Log log;
   m.update(false, false, NAN, LATER, BOOT, T, log.fn());
   m.update(false, false, 100.0f, T.relay_boot_judge, BOOT, T, log.fn());
+  CHECK(m.fault() == RelayFault::NONE);
+  CHECK(log.lines.empty());
+}
+
+TEST_CASE("relay monitor: interference on the Z-C line is never taken for mains") {
+  RelayMonitor m;
+  Log log;
+  uint32_t now = LATER;
+  // Bursts and rates outside the mains band, as seen with a floating Z-C pin.
+  const float noisy[] = {40.0f, 0.0f, 300.0f, 25.0f, 0.0f, 60.0f, 500.0f, 2.0f, 70.0f, 150.0f};
+  for (int i = 0; i < 30; i++) {
+    m.update(false, false, noisy[i % 10], now, BOOT, T, log.fn());
+    now += SECOND_MS;
+  }
+  CHECK(m.fault() == RelayFault::NONE);
+  CHECK(log.lines.empty());
+}
+
+TEST_CASE("relay monitor: a verdict that flickers is not reported") {
+  RelayMonitor m;
+  Log log;
+  uint32_t now = LATER;
+  for (int i = 0; i < 30; i++) {
+    m.update(false, false, (i % 2 == 0) ? 100.0f : 0.0f, now, BOOT, T, log.fn());
+    now += SECOND_MS;
+  }
   CHECK(m.fault() == RelayFault::NONE);
   CHECK(log.lines.empty());
 }

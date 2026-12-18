@@ -1,12 +1,17 @@
 #pragma once
 // Independent watcher: listens to the RS485 probe bus (receive only, never transmits), reads each
 // probe's answers to the main controller, and drives its own relay from watch_logic.cpp.
+//
+// What it watches comes from the main controller over a wire of its own (viv_core/watch_wire.h:
+// controller pin 42 -> C3 pin 7, C3 pin 10 -> controller pin 18) and is kept in flash, so it
+// applies after a restart even with the wire unplugged. Each message from the controller gets a
+// STATUS back: which settings it holds, its state and readings.
 
+#include <string>
 #include <vector>
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/button/button.h"
-#include "esphome/components/number/number.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
@@ -14,30 +19,22 @@
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/components/viv_core/modbus_sniff.h"
+#include "esphome/components/viv_core/watch_config.h"
 #include "esphome/components/viv_core/watch_logic.h"
+#include "esphome/components/viv_core/watch_wire.h"
 
 namespace esphome {
 namespace viv_watcher {
 
-// The watcher's decisions and the bus parser (components/viv_core).
+// The watcher's decisions, its settings and the bus parser (components/viv_core).
 using viv_core::watch::ModbusSniffer;
 using viv_core::watch::NEVER;
+using viv_core::watch::WatchConfig;
 using viv_core::watch::WatchDecision;
 using viv_core::watch::WatchedZone;
 using viv_core::watch::WatchLogic;
+using viv_core::watch::WatchSet;
 using viv_core::watch::WatchTiming;
-
-struct WatchZone {
-  uint8_t address{0};
-  sensor::Sensor *temperature{nullptr};
-  sensor::Sensor *humidity{nullptr};
-  number::Number *cut_off{nullptr};
-  switch_::Switch *watched{nullptr};
-  float temp{NAN};
-  float rh{NAN};
-  uint32_t last_ms{0};  // 0 = never heard
-  uint32_t published_ms{0};
-};
 
 class VivWatcher;
 
@@ -50,14 +47,16 @@ class ResetButton : public button::Button {
   VivWatcher *parent_{nullptr};
 };
 
+/// The wire from the controller (and back): just a UART device; VivWatcher reads and answers it.
+class ControllerLink : public uart::UARTDevice {};
+
 class VivWatcher : public Component, public uart::UARTDevice {
  public:
-  void add_zone(const WatchZone &z) { this->zones_.push_back(z); }
-  void set_outputs(switch_::Switch *relay, switch_::Switch *ok_line, binary_sensor::BinarySensor *test_line) {
+  void set_outputs(switch_::Switch *relay, switch_::Switch *ok_line) {
     this->relay_ = relay;
     this->ok_line_ = ok_line;
-    this->test_line_ = test_line;
   }
+  void set_link(ControllerLink *link) { this->link_ = link; }
   void set_status(binary_sensor::BinarySensor *allowing, binary_sensor::BinarySensor *tripped,
                   text_sensor::TextSensor *state) {
     this->allowing_ = allowing;
@@ -65,12 +64,14 @@ class VivWatcher : public Component, public uart::UARTDevice {
     this->state_ = state;
   }
   /// The controller box's own sensor, watched like a zone (optional).
-  void set_box(sensor::Sensor *temperature, number::Number *cut_off, switch_::Switch *watched) {
-    this->box_sensor_ = temperature;
-    this->box_cut_off_ = cut_off;
-    this->box_watched_ = watched;
+  void set_box(sensor::Sensor *temperature) { this->box_sensor_ = temperature; }
+  /// The probe addresses the firmware before this one watched as "Zone 1", "Zone 2"…: their
+  /// stored cut-offs are the settings until the controller sends some.
+  void set_old_addresses(const std::vector<uint8_t> &a) { this->old_addresses_ = a; }
+  void set_timing(const WatchTiming &t) {
+    this->logic_ = WatchLogic(t);
+    this->set_.set_timing(t);
   }
-  void set_timing(const WatchTiming &t) { this->logic_ = WatchLogic(t); }
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -78,25 +79,35 @@ class VivWatcher : public Component, public uart::UARTDevice {
   void reset();
 
  protected:
+  void load_settings_();
+  bool import_old_settings_(WatchConfig &c) const;
+  void apply_settings_(const WatchConfig &c);
   void save_tripped_(bool tripped);
   void read_bus_(uint32_t now);
-  void take_reading_(const ModbusSniffer::Reply &r, uint32_t now);
+  void read_link_(uint32_t now);
+  void on_message_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload, uint32_t now);
+  void answer_(uint32_t now);
+  bool proof_open_(uint32_t now) const;
   void decide_(uint32_t now);
-  uint32_t age_ms_(const WatchZone &z, uint32_t now) const;
+  void publish_(const WatchDecision &d);
+  std::vector<WatchedZone> watched_(uint32_t now) const;
 
   ModbusSniffer sniff_;
   WatchLogic logic_;
+  WatchSet set_;
   ESPPreferenceObject pref_;
-  std::vector<WatchZone> zones_;
+  ESPPreferenceObject settings_pref_;
+  std::vector<uint8_t> old_addresses_;
   switch_::Switch *relay_{nullptr};
   switch_::Switch *ok_line_{nullptr};
-  binary_sensor::BinarySensor *test_line_{nullptr};
+  ControllerLink *link_{nullptr};
+  viv_core::watch::WireReader reader_;
+  uint32_t proof_until_{0};  // open for the proof test until then (0 = not open)
+  WatchDecision last_{};
   binary_sensor::BinarySensor *allowing_{nullptr};
   binary_sensor::BinarySensor *tripped_{nullptr};
   text_sensor::TextSensor *state_{nullptr};
   sensor::Sensor *box_sensor_{nullptr};
-  number::Number *box_cut_off_{nullptr};
-  switch_::Switch *box_watched_{nullptr};
   float box_temp_{NAN};
   uint32_t box_last_ms_{0};  // 0 = never read
   uint32_t bus_last_ms_{0};

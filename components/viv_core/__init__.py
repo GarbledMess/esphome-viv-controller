@@ -2,11 +2,15 @@
 a PC under the unit tests (tests/unit) exactly as it does on the device.
 
   controller, zone_guard, lamp_check, relay_check, output_stage, self_tune, buzzer_policy,
-  zone_math, power_curve, text, timing   -> esphome::viv_core           (used by viv_control)
+  zone_math, power_curve, text, timing,
+  probe_poll                             -> esphome::viv_core           (used by viv_control)
+  zone_list, job_list                    -> esphome::viv_core           (used by viv_schedule)
   schedule                               -> esphome::viv_core::schedule (used by viv_schedule)
   jobs                                   -> esphome::viv_core::jobs     (used by viv_schedule)
   rlog                                   -> esphome::viv_core::rlog     (used by viv_schedule)
   watch_logic, modbus_sniff              -> esphome::viv_core::watch    (used by viv_watcher)
+  watch_config                           -> esphome::viv_core::watch    (both: what the watcher watches)
+  watch_sync                             -> esphome::viv_core::watch    (used by viv_schedule)
   box_cooling                            -> esphome::viv_core::box      (used by viv_box)
 
 Not configured from YAML: the other components load it. It also holds the code-generation helpers
@@ -19,14 +23,14 @@ from esphome.core import CORE
 
 CODEOWNERS = ["@GarbledMess"]
 
-# Sections of the device's web page (web_server version 3), in page order. "Zone" and "Heater"
-# get one section per zone or heater, numbered.
+# Sections of the device's web page (web_server version 3), in page order. "Heater" gets one
+# section per heater, numbered. (Zones and jobs are the user's lists, on the controller's page.)
 SECTION_ORDER = [
     "Status",
-    "Zone",
     "Heater",
     "Aux relays",
-    "Jobs",
+    "Zone entities",
+    "Job entities",
     "Controller box",
     "Settings",
     "Self-tests and logging",

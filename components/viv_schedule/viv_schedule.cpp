@@ -19,10 +19,9 @@ namespace esphome {
 namespace viv_schedule {
 
 static const char *const TAG = "viv_schedule";
-static constexpr uint32_t STORE_MAGIC = 0x52535631;                                    // "RSV1"
-static constexpr uint32_t RELAY_MAGIC = 0x52524C31;                                    // "RRL1"
-static const char *const FALLBACK_SCHEDULE = "08:00=30/smooth/60;20:00=24/smooth/60";  // a zone with no default
-static constexpr uint32_t RELAY_SAVE_MINUTES = 30;  // relay statistics are written this often (flash wear)
+static constexpr uint32_t RELAY_MAGIC = 0x52524C31;           // "RRL1"
+static const char *const SCHEDULE_KEY = "viv_schedule_v3_z";  // + zone id
+static constexpr uint32_t RELAY_SAVE_MINUTES = 30;            // relay statistics are written this often (flash wear)
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -53,11 +52,6 @@ std::string serialize(const JsonDocument &doc) {
 
 }  // namespace
 
-void RunJobButton::press_action() {
-  if (this->parent_ != nullptr)
-    this->parent_->job_run_now(this->job_);
-}
-
 // ---------------------------------------------------------------------------
 // Setup / persistence
 // ---------------------------------------------------------------------------
@@ -71,20 +65,20 @@ void VivSchedule::loop() {
     this->jobs_resync();
   this->api_connected_ = connected;
 #endif
-  if (!this->jobs_.empty() && now - this->jobs_tick_ms_ >= 1000) {
+  if (now - this->jobs_tick_ms_ >= 1000) {
     this->jobs_tick_ms_ = now;
     this->jobs_tick_();
   }
+  this->watcher_tick_(now);
+  if (this->watcher_ != nullptr)
+    this->watcher_->loop(now);
 }
 
 void VivSchedule::setup() {
-  this->engine_.resize(static_cast<int>(this->jobs_.size()));
-  this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
-  this->zone_fresh_.assign(this->zones_.size(), false);
-  this->defaults_.resize(this->zones_.size());
-  this->load_schedules_();
-
-  this->hist_series_ = static_cast<int>(this->zones_.size() * 2 + this->heaters_.size());
+  this->heater_count_ = static_cast<int>(this->heaters_.size());
+  this->zones_.set_heaters(this->heater_count_);
+  // Two columns (temperature, target) for every zone there could be, then one per heater.
+  this->hist_series_ = 2 * viv_core::MAX_ZONES + this->heater_count_;
   RAMAllocator<float> falloc;
   RAMAllocator<uint32_t> ualloc;
   this->hist_ = falloc.allocate(static_cast<size_t>(HISTORY_SLOTS) * this->hist_series_);
@@ -93,7 +87,9 @@ void VivSchedule::setup() {
     ESP_LOGW(TAG, "Could not allocate history buffer; graphs will be empty");
   }
 
-  this->publish_texts_();
+  this->load_zones_();
+  this->load_jobs_();
+  this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
 
   this->setup_relay_stats_();
 #ifdef VIV_SD
@@ -102,6 +98,9 @@ void VivSchedule::setup() {
   this->log_event("Controller started");
 #ifdef USE_API_CUSTOM_SERVICES
   this->register_service(&VivSchedule::api_set_zone_schedule, "set_zone_schedule", {"zone", "schedule"});
+  this->register_service(&VivSchedule::api_set_job, "set_job", {"name", "definition", "enabled"});
+  this->register_service(&VivSchedule::api_remove_job, "remove_job", {"name"});
+  this->register_service(&VivSchedule::api_run_job, "run_job", {"name"});
 #endif
 
 #ifdef VIV_SCHEDULE_WEB
@@ -141,13 +140,15 @@ void VivSchedule::relay_switched_(size_t i, bool state) {
 }
 
 #ifdef VIV_SD
-/// The binary log's layout (values x10 first, then relay bits: must match update()), then start it.
+/// The binary log's layout (values x10 first, then relay bits: must match log_minute_()), then
+/// start it. Its zone columns are the zones there are now: a zone added later is in the log from
+/// the next restart, a zone removed logs as blank until then.
 void VivSchedule::setup_sd_() {
   rlog::Layout l;
-  for (auto &z : this->zones_) {
+  for (const auto &z : this->zones_.zones()) {
+    this->sd_zone_ids_.push_back(z.id);
     l.names.push_back(z.name + " temperature");
-    if (z.humidity != nullptr)
-      l.names.push_back(z.name + " humidity");
+    l.names.push_back(z.name + " humidity");
     l.names.push_back(z.name + " target");
   }
   for (auto &h : this->heaters_)
@@ -168,42 +169,31 @@ void VivSchedule::setup_sd_() {
 }
 #endif
 
-/// Each zone's schedule from flash (its own record, keyed by zone number), or its default.
-void VivSchedule::load_schedules_() {
-  this->store_.assign(this->zones_.size(), ZoneScheduleStore{});
-  for (int z = 0; z < this->zone_count(); z++) {
-    this->prefs_.push_back(
-        global_preferences->make_preference<ZoneScheduleStore>(fnv1_hash("viv_schedule_v3_z" + std::to_string(z + 1))));
-    ZoneScheduleStore &st = this->store_[z];
-    if (this->prefs_[z].load(&st) && st.magic == STORE_MAGIC && st.count <= MAX_POINTS)
-      continue;
-    ESP_LOGI(TAG, "Zone %d: no stored schedule, applying its default", z + 1);
-    st = ZoneScheduleStore{};
-    const std::string d = this->defaults_[z].empty() ? std::string(FALLBACK_SCHEDULE) : this->defaults_[z];
-    if (!this->set_schedule_string(z, d)) {
-      ESP_LOGW(TAG, "Default schedule for zone %d is invalid", z + 1);
-    }
-  }
-}
-
 void VivSchedule::save_(int zone) {
-  this->store_[zone].magic = STORE_MAGIC;
-  this->prefs_[zone].save(&this->store_[zone]);
+  ZoneRuntime &rt = this->zrt_[zone];
+  rt.sched.magic = STORE_MAGIC;
+  this->pref_(SCHEDULE_KEY + std::to_string(rt.id), sizeof(ZoneScheduleStore)).save(&rt.sched);
   global_preferences->sync();
 }
 
-void VivSchedule::publish_texts_() {
-  for (int z = 0; z < this->zone_count(); z++)
-    if (this->zones_[z].schedule_text != nullptr)
-      this->zones_[z].schedule_text->publish_state(this->get_schedule_string(z));
-}
-
 void VivSchedule::dump_config() {
-  ESP_LOGCONFIG(TAG, "Vivarium schedule: %d zones, %d heaters", (int) this->zones_.size(), (int) this->heaters_.size());
-  for (int z = 0; z < this->zone_count(); z++)
-    ESP_LOGCONFIG(TAG, "  %s: %s", this->zones_[z].name.c_str(), this->get_schedule_string(z).c_str());
+  ESP_LOGCONFIG(TAG, "Vivarium schedule: %d zones, %d heaters, %d jobs", this->zones_.size(),
+                (int) this->heaters_.size(), this->jobs_list_.size());
+  for (int z = 0; z < this->zone_count(); z++) {
+    const viv_core::ZoneDef &d = this->zones_.zones()[z];
+    ESP_LOGCONFIG(TAG, "  Zone %u %s: probe %u, min %.1f, max %.1f, schedule %s", d.id, d.name.c_str(), d.address,
+                  d.min, d.max, this->get_schedule_string(z).c_str());
+  }
+  for (int h = 0; h < this->zones_.heaters(); h++) {
+    std::string ids;
+    for (const uint16_t id : this->zones_.links(h))
+      ids += " " + std::to_string(id);
+    ESP_LOGCONFIG(TAG, "  %s heats zones:%s", this->heaters_[h].name.c_str(), ids.empty() ? " none" : ids.c_str());
+  }
+  for (const viv_core::JobDef &j : this->jobs_list_.jobs())
+    ESP_LOGCONFIG(TAG, "  Job %u (%s): %s", j.id, j.enabled ? "on" : "off", j.text.c_str());
 #ifdef VIV_SCHEDULE_WEB
-  ESP_LOGCONFIG(TAG, "  Web UI: /schedule");
+  ESP_LOGCONFIG(TAG, "  Web UI: / (ESPHome's page at /?entities)");
 #endif
 }
 
@@ -212,29 +202,28 @@ bool VivSchedule::set_schedule_string(int zone, const std::string &text) {
     return false;
   std::vector<SchedulePoint> pts;
   if (!parse_schedule(text, pts)) {
-    ESP_LOGW(TAG, "Rejected invalid schedule for zone %d: %s", zone + 1, text.c_str());
+    ESP_LOGW(TAG, "Rejected invalid schedule for %s: %s", this->zones_.zones()[zone].name.c_str(), text.c_str());
     return false;
   }
-  ZoneScheduleStore &st = this->store_[zone];
+  ZoneScheduleStore &st = this->zrt_[zone].sched;
   st.count = static_cast<uint8_t>(pts.size());
   for (size_t i = 0; i < pts.size(); i++)
     st.points[i] = pts[i];
   this->save_(zone);
-  this->publish_texts_();
-  this->log_event(this->zones_[zone].name + " schedule set: " + this->get_schedule_string(zone));
+  this->log_event(this->zones_.zones()[zone].name + " schedule set: " + this->get_schedule_string(zone));
   return true;
 }
 
 std::string VivSchedule::get_schedule_string(int zone) const {
-  if (zone < 0 || zone >= static_cast<int>(this->store_.size()))
+  if (zone < 0 || zone >= static_cast<int>(this->zrt_.size()))
     return "";
-  return format_schedule(this->store_[zone].points, this->store_[zone].count);
+  return format_schedule(this->zrt_[zone].sched.points, this->zrt_[zone].sched.count);
 }
 
 float VivSchedule::scheduled_target(int zone, float minute) const {
-  if (zone < 0 || zone >= static_cast<int>(this->store_.size()))
+  if (zone < 0 || zone >= static_cast<int>(this->zrt_.size()))
     return NAN;
-  return target_at(this->store_[zone].points, this->store_[zone].count, minute);
+  return target_at(this->zrt_[zone].sched.points, this->zrt_[zone].sched.count, minute);
 }
 
 bool VivSchedule::time_valid() const {
@@ -256,9 +245,9 @@ float VivSchedule::minute_of_day() const {
 }
 
 float VivSchedule::coolest_temp(int zone) const {
-  if (zone < 0 || zone >= static_cast<int>(this->store_.size()))
+  if (zone < 0 || zone >= static_cast<int>(this->zrt_.size()))
     return NAN;
-  return coolest(this->store_[zone].points, this->store_[zone].count);
+  return coolest(this->zrt_[zone].sched.points, this->zrt_[zone].sched.count);
 }
 
 float VivSchedule::current_target(int zone) const {
@@ -291,16 +280,22 @@ void VivSchedule::update() {
   this->record_history_();
 }
 
-/// One sample into the RAM history ring: every zone's temperature and target, every heater's
-/// output (hist_series_ = 2 x zones + heaters).
+/// One sample into the RAM history ring: each zone's temperature and target in its slot's two
+/// columns, then every heater's output (hist_series_ = 2 x MAX_ZONES + heaters).
 void VivSchedule::record_history_() {
   if (this->hist_ == nullptr || this->hist_time_ == nullptr)
     return;
   float *row = this->hist_ + static_cast<ptrdiff_t>(this->hist_head_) * this->hist_series_;
-  for (const auto &z : this->zones_) {
-    *row++ = state_of(z.temperature);
-    *row++ = state_of(z.target);
+  for (int c = 0; c < 2 * viv_core::MAX_ZONES; c++)
+    row[c] = NAN;
+  for (const ZoneRuntime &z : this->zrt_) {
+    if (z.slot < 0)
+      continue;
+    const auto col = static_cast<size_t>(z.slot) * 2;
+    row[col] = z.fresh ? z.temp : NAN;
+    row[col + 1] = z.target;
   }
+  row += static_cast<ptrdiff_t>(2 * viv_core::MAX_ZONES);
   for (const auto &h : this->heaters_)
     *row++ = state_of(h.output);
   const uint32_t ts = this->time_valid() ? static_cast<uint32_t>(this->time_->now().timestamp) : 0;
@@ -331,11 +326,12 @@ void VivSchedule::log_minute_() {
     if (i < l.n_values)
       rlog::put_u16(rec.data() + rlog::value_at(i++), static_cast<uint16_t>(rlog::to_value(v)));
   };
-  for (const auto &z : this->zones_) {
-    add(state_of(z.temperature));
-    if (z.humidity != nullptr)
-      add(z.humidity->state);
-    add(state_of(z.target));
+  for (const uint16_t id : this->sd_zone_ids_) {
+    const ZoneRuntime *zone = this->zone_rt_(id);
+    const ZoneRuntime *live = this->fresh_zone_(id);
+    add(live != nullptr ? live->temp : NAN);
+    add(live != nullptr ? live->humidity : NAN);
+    add(zone != nullptr ? zone->target : NAN);
   }
   for (const auto &h : this->heaters_)
     add(state_of(h.output));
@@ -403,18 +399,24 @@ void VivSchedule::log_event(const std::string &text) {
 // ---------------------------------------------------------------------------
 // JSON for the web page
 // ---------------------------------------------------------------------------
-/// A zone for /api/state: its readings, limits and schedule (as text and as points).
+/// A zone for /api/state: its id, name and probe, readings, limits and schedule (as text and as
+/// points). A probe that isn't reporting shows no reading.
 void VivSchedule::add_zone_json_(JsonObject o, int z) const {
-  const ZoneConfig &zc = this->zones_[z];
-  o["name"] = zc.name;
-  set_number(o["temp"], state_of(zc.temperature), 1);
-  set_number(o["target"], state_of(zc.target), 1);
-  set_number(o["min"], state_of(zc.min), 1);
-  set_number(o["max"], state_of(zc.max), 1);
+  const viv_core::ZoneDef &d = this->zones_.zones()[z];
+  const ZoneRuntime &rt = this->zrt_[z];
+  o["id"] = d.id;
+  o["name"] = d.name;
+  o["address"] = d.address;
+  o["fresh"] = rt.fresh;
+  set_number(o["temp"], rt.fresh ? rt.temp : NAN, 1);
+  set_number(o["humidity"], rt.fresh ? rt.humidity : NAN, 1);
+  set_number(o["target"], rt.target, 1);
+  set_number(o["min"], d.min, 1);
+  set_number(o["max"], d.max, 1);
   o["schedule"] = this->get_schedule_string(z);
   JsonArray points = o["points"].to<JsonArray>();
-  for (int i = 0; i < this->store_[z].count; i++) {
-    const SchedulePoint &p = this->store_[z].points[i];
+  for (int i = 0; i < rt.sched.count; i++) {
+    const SchedulePoint &p = rt.sched.points[i];
     JsonObject po = points.add<JsonObject>();
     po["m"] = p.minute;
     set_number(po["t"], p.temp10 / 10.0f, 1);
@@ -423,7 +425,20 @@ void VivSchedule::add_zone_json_(JsonObject o, int z) const {
   }
 }
 
-std::string VivSchedule::state_json() const {
+/// The heaters for /api/state: name, output and the zones each heats (ids).
+void VivSchedule::add_heaters_json_(JsonArray heaters) const {
+  for (int h = 0; h < static_cast<int>(this->heaters_.size()); h++) {
+    JsonObject o = heaters.add<JsonObject>();
+    o["name"] = this->heaters_[h].name;
+    set_number(o["output"], state_of(this->heaters_[h].output), 0);
+    JsonArray links = o["links"].to<JsonArray>();
+    for (const uint16_t id : this->zones_.links(h))
+      links.add(id);
+  }
+}
+
+std::string VivSchedule::state_json() {
+  std::lock_guard<std::mutex> lock(this->lists_mutex_);
   JsonDocument doc;
   const bool valid = this->time_valid();
   doc["valid"] = valid;
@@ -433,15 +448,15 @@ std::string VivSchedule::state_json() const {
     styles.add(style_name(s));
 
   JsonArray zones = doc["zones"].to<JsonArray>();
-  for (int z = 0; z < static_cast<int>(this->zones_.size()); z++)
+  for (int z = 0; z < this->zones_.size(); z++)
     this->add_zone_json_(zones.add<JsonObject>(), z);
-
-  JsonArray heaters = doc["heaters"].to<JsonArray>();
-  for (const HeaterConfig &h : this->heaters_) {
-    JsonObject o = heaters.add<JsonObject>();
-    o["name"] = h.name;
-    set_number(o["output"], state_of(h.output), 0);
-  }
+  doc["max_zones"] = viv_core::MAX_ZONES;
+  // Home Assistant's per-zone and per-job entities are made at build time: are they behind?
+  JsonObject ha = doc["ha"].to<JsonObject>();
+  ha["items"] = this->ha_items_;
+  ha["behind"] = this->ha_items_ && this->lists_fingerprint() != this->built_lists_;
+  this->add_heaters_json_(doc["heaters"].to<JsonArray>());
+  this->add_watcher_json_(doc["watcher"].to<JsonObject>());
 
   JsonArray relays = doc["relays"].to<JsonArray>();
   for (int i = 0; i < static_cast<int>(this->relays_.size()); i++) {
@@ -501,11 +516,12 @@ std::string VivSchedule::logs_json() {
   return serialize(doc);
 }
 
-std::string VivSchedule::history_json(int step) const {
+std::string VivSchedule::history_json(int step) {
+  std::lock_guard<std::mutex> lock(this->lists_mutex_);
   step = std::max(step, 1);
   JsonDocument doc;
   JsonArray names = doc["names"].to<JsonArray>();
-  for (const ZoneConfig &z : this->zones_) {
+  for (const viv_core::ZoneDef &z : this->zones_.zones()) {
     names.add(z.name + " temperature");
     names.add(z.name + " target");
   }
@@ -520,11 +536,21 @@ std::string VivSchedule::history_json(int step) const {
       JsonArray row = rows.add<JsonArray>();
       row.add(this->hist_time_[slot]);
       const float *values = this->hist_ + static_cast<ptrdiff_t>(slot) * this->hist_series_;
-      for (int s = 0; s < this->hist_series_; s++)
-        set_number(row.add<JsonVariant>(), values[s], 1);
+      this->add_history_row_(row, values);
     }
   }
   return serialize(doc);
+}
+
+/// One history row for the page: the zones' columns in list order, then the heaters.
+void VivSchedule::add_history_row_(JsonArray row, const float *values) const {
+  for (const ZoneRuntime &z : this->zrt_) {
+    const auto col = static_cast<size_t>(z.slot) * 2;
+    set_number(row.add<JsonVariant>(), z.slot >= 0 ? values[col] : NAN, 1);
+    set_number(row.add<JsonVariant>(), z.slot >= 0 ? values[col + 1] : NAN, 1);
+  }
+  for (int h = 2 * viv_core::MAX_ZONES; h < this->hist_series_; h++)
+    set_number(row.add<JsonVariant>(), values[h], 1);
 }
 
 const WebAsset *VivSchedule::find_web_asset(const char *path, size_t len) const {
@@ -534,13 +560,16 @@ const WebAsset *VivSchedule::find_web_asset(const char *path, size_t len) const 
   return nullptr;
 }
 
+// zone: the zone's id (shown on the page; the zones that came from the fixed-zone firmware keep
+// their old numbers).
 void VivSchedule::api_set_zone_schedule(int32_t zone,
                                         std::string schedule) {  // NOLINT(performance-unnecessary-value-param)
-  if (zone < 1 || zone > this->zone_count()) {
+  const int z = zone > 0 && zone <= UINT16_MAX ? this->zones_.index_of(static_cast<uint16_t>(zone)) : -1;
+  if (z < 0) {
     ESP_LOGW(TAG, "set_zone_schedule: there's no zone %d", static_cast<int>(zone));
     return;
   }
-  if (!this->set_schedule_string(zone - 1, schedule)) {
+  if (!this->set_schedule_string(z, schedule)) {
     ESP_LOGW(TAG, "set_zone_schedule: invalid schedule for zone %d", static_cast<int>(zone));
   }
 }
@@ -553,7 +582,7 @@ namespace {
 
 bool is_api_get(const std::string &u) {
   return u == "/api/state" || u == "/api/history" || u == "/api/logs" || u == "/logs" || u == "/api/logdata" ||
-         u == "/api/logsummary" || u == "/api/jobs";
+         u == "/api/logsummary" || u == "/api/jobs" || u == "/api/lists";
 }
 
 void send_json(AsyncWebServerRequest *request, int code, const JsonDocument &doc) {
@@ -572,16 +601,49 @@ void send_ok(AsyncWebServerRequest *request) {
   send_json(request, 200, doc);
 }
 
+constexpr const char *OLD_PAGE = "/schedule";  // the page's address before it moved to /
+
 }  // namespace
+
+bool PageHandler::canHandle(AsyncWebServerRequest *request) const {
+  if (request->method() != HTTP_GET)
+    return false;
+  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
+  StringRef url = request->url_to(buf);
+  if (url == OLD_PAGE)
+    return true;
+  if (url == "/" && request->hasArg("entities"))
+    return false;  // ESPHome's own page
+  return this->parent_->find_web_asset(url.c_str(), url.size()) != nullptr;
+}
+
+void PageHandler::handleRequest(AsyncWebServerRequest *request) {
+  char buf[AsyncWebServerRequest::URL_BUF_SIZE];
+  StringRef url = request->url_to(buf);
+  const WebAsset *asset = this->parent_->find_web_asset(url.c_str(), url.size());
+  if (asset == nullptr) {
+    request->redirect("/");
+    return;
+  }
+  AsyncWebServerResponse *response = request->beginResponse(200, asset->content_type, asset->data, asset->size);
+  response->addHeader("Content-Encoding", "gzip");
+  request->send(response);
+}
+
+void WebEntry::setup() {
+  auto *handler = new PageHandler(this->parent_);  // NOLINT(cppcoreguidelines-owning-memory)
+  web_server_base::global_web_server_base->add_handler(handler);
+}
 
 bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
   char buf[AsyncWebServerRequest::URL_BUF_SIZE];
   StringRef url = request->url_to(buf);
   const std::string u(url.c_str(), url.size());
   if (request->method() == HTTP_GET)
-    return this->parent_->find_web_asset(url.c_str(), url.size()) != nullptr || is_api_get(u);
+    return is_api_get(u);
   if (request->method() == HTTP_POST)
-    return u == "/api/schedule" || u == "/api/jobs" || u == "/api/selftest";
+    return u == "/api/schedule" || u == "/api/jobs" || u == "/api/zones" || u == "/api/links" || u == "/api/selftest" ||
+           u == "/api/watcher";
   return false;
 }
 
@@ -592,16 +654,16 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
   if (request->method() == HTTP_POST) {
     if (u == "/api/jobs")
       this->post_job_(request);
+    else if (u == "/api/zones")
+      this->post_zone_(request);
+    else if (u == "/api/links")
+      this->post_links_(request);
     else if (u == "/api/selftest")
       this->post_self_test_(request);
+    else if (u == "/api/watcher")
+      this->post_watcher_(request);
     else
       this->post_schedule_(request);
-    return;
-  }
-  if (const WebAsset *asset = this->parent_->find_web_asset(url.c_str(), url.size())) {
-    AsyncWebServerResponse *response = request->beginResponse(200, asset->content_type, asset->data, asset->size);
-    response->addHeader("Content-Encoding", "gzip");
-    request->send(response);
     return;
   }
   this->get_api_(request, u);
@@ -619,6 +681,8 @@ void ScheduleWebHandler::get_api_(AsyncWebServerRequest *request, const std::str
     json(this->parent_->logs_json());
   } else if (u == "/api/jobs") {
     json(this->parent_->jobs_json());
+  } else if (u == "/api/lists") {
+    json(this->parent_->lists_json());
 #ifdef VIV_SD
   } else if (u == "/logs") {
     const std::string name = request->hasArg("f") ? request->arg("f") : "";
@@ -640,20 +704,91 @@ void ScheduleWebHandler::get_api_(AsyncWebServerRequest *request, const std::str
   }
 }
 
-// POST /api/jobs: i=N (1-based) [&def=...] [&en=0|1] [&run=1]
-void ScheduleWebHandler::post_job_(AsyncWebServerRequest *request) {
-  const int i = request->hasArg("i") ? atoi(request->arg("i").c_str()) - 1 : -1;
-  const bool has_def = request->hasArg("def");
-  const std::string def = has_def ? std::string(request->arg("def")) : std::string();
-  int en = -1;
-  if (request->hasArg("en"))
-    en = request->arg("en") == "1" ? 1 : 0;
-  const bool run = request->hasArg("run") && request->arg("run") == "1";
-  const std::string err = this->parent_->queue_job(i, has_def, def, en, run);
+namespace {
+
+std::string arg(AsyncWebServerRequest *request, const char *name) {
+  return request->hasArg(name) ? std::string(request->arg(name)) : std::string();
+}
+
+/// A zone or job id from the request: 1..65535, or 0 if it's missing or not a number.
+uint16_t id_arg(AsyncWebServerRequest *request, const char *name) {
+  const long v = atol(arg(request, name).c_str());
+  return v > 0 && v <= UINT16_MAX ? static_cast<uint16_t>(v) : 0;
+}
+
+/// "1,4,7" -> {1, 4, 7}.
+std::vector<uint16_t> id_list(const std::string &text) {
+  std::vector<uint16_t> ids;
+  size_t pos = 0;
+  while (pos < text.size()) {
+    const size_t comma = text.find(',', pos);
+    const long v = atol(text.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos).c_str());
+    if (v > 0 && v <= UINT16_MAX)
+      ids.push_back(static_cast<uint16_t>(v));
+    pos = comma == std::string::npos ? text.size() : comma + 1;
+  }
+  return ids;
+}
+
+void reply(AsyncWebServerRequest *request, const std::string &err) {
   if (err.empty())
     send_ok(request);
   else
     send_error(request, err);
+}
+
+}  // namespace
+
+// POST /api/jobs: op=add & def=... [& en=0|1]
+//                 op=edit & id=N [& def=...] [& en=0|1] [& run=1]
+//                 op=remove & id=N
+void ScheduleWebHandler::post_job_(AsyncWebServerRequest *request) {
+  VivSchedule::JobChange c;
+  c.op = arg(request, "op");
+  c.id = id_arg(request, "id");
+  c.set_text = request->hasArg("def");
+  c.text = arg(request, "def");
+  if (request->hasArg("en"))
+    c.enabled = arg(request, "en") == "1" ? 1 : 0;
+  c.run_now = arg(request, "run") == "1";
+  reply(request, this->parent_->queue_job_change(c));
+}
+
+// POST /api/zones: op=add & name=... & address=N & min=x & max=y
+//                  op=edit & id=N & name=... & address=N & min=x & max=y
+//                  op=remove & id=N
+void ScheduleWebHandler::post_zone_(AsyncWebServerRequest *request) {
+  viv_core::ZoneDef z;
+  z.id = id_arg(request, "id");
+  z.name = arg(request, "name");
+  const long address = atol(arg(request, "address").c_str());
+  z.address = address > 0 && address <= 255 ? static_cast<uint8_t>(address) : 0;
+  z.min = request->hasArg("min") ? strtof(arg(request, "min").c_str(), nullptr) : NAN;
+  z.max = request->hasArg("max") ? strtof(arg(request, "max").c_str(), nullptr) : NAN;
+  reply(request, this->parent_->queue_zone_change(arg(request, "op"), z));
+}
+
+// POST /api/links: heater=N (1-based) & zones=id,id,...
+void ScheduleWebHandler::post_links_(AsyncWebServerRequest *request) {
+  const int heater = atoi(arg(request, "heater").c_str()) - 1;
+  reply(request, this->parent_->queue_links(heater, id_list(arg(request, "zones"))));
+}
+
+// POST /api/watcher: op=cut & zone=<zone id> & cut=°C ("" for the default)
+//                   op=reset (passes "Reset watcher" on to the watcher)
+void ScheduleWebHandler::post_watcher_(AsyncWebServerRequest *request) {
+  const std::string op = arg(request, "op");
+  if (op == "reset") {
+    reply(request, this->parent_->watcher_reset());
+    return;
+  }
+  if (op != "cut") {
+    send_error(request, "op must be cut or reset");
+    return;
+  }
+  const std::string cut = arg(request, "cut");
+  const float value = cut.empty() ? NAN : strtof(cut.c_str(), nullptr);
+  reply(request, this->parent_->queue_watch_cut(id_arg(request, "zone"), value));
 }
 
 // POST /api/selftest: s=cron text for "Self-test schedule"
@@ -676,12 +811,12 @@ std::string VivSchedule::queue_test_schedule(const std::string &cron) {
   return "";
 }
 
-// POST /api/schedule: zone=N (1-based) & s=schedule text
+// POST /api/schedule: zone=<zone id> & s=schedule text
 void ScheduleWebHandler::post_schedule_(AsyncWebServerRequest *request) {
-  const int zone = request->hasArg("zone") ? atoi(request->arg("zone").c_str()) - 1 : -1;
-  const std::string s = request->hasArg("s") ? request->arg("s") : "";
+  const uint16_t zone = id_arg(request, "zone");
+  const std::string s = arg(request, "s");
   std::vector<SchedulePoint> pts;
-  if (zone < 0 || zone >= this->parent_->zone_count() || !parse_schedule(s, pts)) {
+  if (zone == 0 || !this->parent_->has_zone(zone) || !parse_schedule(s, pts)) {
     send_error(request, "invalid schedule");
     return;
   }

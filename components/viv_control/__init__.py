@@ -1,9 +1,12 @@
-"""Vivarium controller: heaters regulated on linked zones, safety (SCRAM), self-tests.
+"""Vivarium controller: heaters regulated on linked zones, safety (SCRAM), self-tests, and polling
+the zones' probes on the RS485 bus.
 
 All the control logic is plain C++ in components/viv_core (controller.cpp and the modules it
-uses); this component wires the YAML entities to it and creates the entities it publishes.
+uses); this component wires the YAML entities to it and creates the entities it publishes. The
+zones, and which zones each heater heats, are the user's list, kept by viv_schedule.
 """
 
+from esphome import pins
 import esphome.codegen as cg
 from esphome.components import (
     binary_sensor,
@@ -18,10 +21,11 @@ from esphome.components import (
     text,
     text_sensor,
     time,
+    uart,
 )
-from esphome.components.viv_core import entity, ref, ref_id, web_section
+from esphome.components.viv_core import entity, ref, web_section
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_MODE, CONF_OUTPUT, CONF_TEMPERATURE, CONF_TIME_ID
+from esphome.const import CONF_FLOW_CONTROL_PIN, CONF_ID, CONF_MODE, CONF_OUTPUT, CONF_TIME_ID
 from esphome.core import CORE
 
 CODEOWNERS = ["@GarbledMess"]
@@ -31,33 +35,26 @@ AUTO_LOAD = ["viv_core", "binary_sensor", "button", "sensor", "text_sensor", "ou
 viv_ns = cg.esphome_ns.namespace("viv_control")
 VivControl = viv_ns.class_("VivControl", cg.Component)
 DemandOutput = viv_ns.class_("DemandOutput", output.FloatOutput)
+ProbeBus = viv_ns.class_("ProbeBus", cg.Component, uart.UARTDevice)
 VivButton = viv_ns.class_("VivButton", button.Button)
 ButtonKind = VivButton.enum("Kind")
-ZoneEntities = viv_ns.struct("ZoneEntities")
 HeaterEntities = viv_ns.struct("HeaterEntities")
 AuxEntities = viv_ns.struct("AuxEntities")
 Timing = cg.esphome_ns.namespace("viv_core").struct("Timing")
 VivSchedule = cg.esphome_ns.namespace("viv_schedule").class_("VivSchedule")
 PIDClimate = cg.esphome_ns.namespace("pid").class_("PIDClimate", climate.Climate)
 
-CONF_MIN = "min"
-CONF_MAX = "max"
 CONF_SCHEDULE_ID = "schedule_id"
 CONF_NETWORK_TIME_ID = "network_time_id"
-CONF_ZONES = "zones"
 CONF_HEATERS = "heaters"
 CONF_AUX = "aux"
-CONF_TARGET = "target"
-CONF_PROBE_FAULT = "probe_fault"
-CONF_BELOW_MIN = "below_min"
-CONF_AT_MAX = "at_max"
+CONF_PROBE_BUS = "probe_bus"
 CONF_PID = "pid"
 CONF_DIMMER = "dimmer"
 CONF_REGULATE = "regulate"
 CONF_MANUAL = "manual"
 CONF_KP = "kp"
 CONF_KI = "ki"
-CONF_LINKS = "links"
 CONF_DEMAND = "demand"
 CONF_REGULATED = "regulated_temperature"
 CONF_TUNING = "tuning"
@@ -100,6 +97,7 @@ CONF_TESTS = "tests"
 TEST_SETTINGS = {
     "lamp_check": ("lamp_check", switch.Switch),
     "welded_relay": ("weld", select.Select),
+    "relay_test": ("relay_test", select.Select),
     "lamp_watch": ("lamp_watch", number.Number),
     "lamp_off": ("lamp_off", number.Number),
     "lamp_retry": ("lamp_retry", number.Number),
@@ -156,19 +154,15 @@ def _button(icon, category=None):
     return button.button_schema(VivButton, icon=icon, entity_category=category)
 
 
-ZONE_SCHEMA = cv.Schema(
+# The RS485 bus the zones' XY-MD0x probes are on: the controller polls whatever addresses the
+# zones on the page have (viv_core/probe_poll.h).
+PROBE_BUS_SCHEMA = cv.Schema(
     {
-        cv.Required(CONF_TEMPERATURE): cv.use_id(sensor.Sensor),
-        cv.Required(CONF_MIN): cv.use_id(number.Number),
-        cv.Required(CONF_MAX): cv.use_id(number.Number),
-        cv.Optional(CONF_TARGET): sensor.sensor_schema(
-            unit_of_measurement="°C", device_class="temperature", accuracy_decimals=1
-        ),
-        cv.Optional(CONF_PROBE_FAULT): _problem(),
-        cv.Optional(CONF_BELOW_MIN): binary_sensor.binary_sensor_schema(device_class="cold"),
-        cv.Optional(CONF_AT_MAX): binary_sensor.binary_sensor_schema(device_class="heat"),
+        cv.GenerateID(): cv.declare_id(ProbeBus),
+        # Only for an RS485 board with DE/RE pins (auto-direction boards don't have them)
+        cv.Optional(CONF_FLOW_CONTROL_PIN): pins.gpio_output_pin_schema,
     }
-)
+).extend(uart.UART_DEVICE_SCHEMA)
 
 HEATER_SCHEMA = cv.Schema(
     {
@@ -179,7 +173,6 @@ HEATER_SCHEMA = cv.Schema(
         cv.Optional(CONF_MANUAL): cv.use_id(number.Number),
         cv.Optional(CONF_KP): cv.use_id(number.Number),
         cv.Optional(CONF_KI): cv.use_id(number.Number),
-        cv.Required(CONF_LINKS): cv.ensure_list(cv.use_id(switch.Switch)),
         # The PID's input sensor and output: the PID climate refers to these ids.
         cv.Required(CONF_REGULATED): sensor.sensor_schema(
             unit_of_measurement="°C", device_class="temperature", accuracy_decimals=1
@@ -255,14 +248,6 @@ TIMING_SCHEMA = cv.Schema(
 )
 
 
-def _links_match_zones(config):
-    n = len(config[CONF_ZONES])
-    for i, h in enumerate(config[CONF_HEATERS]):
-        if len(h[CONF_LINKS]) != n:
-            raise cv.Invalid(f"heater {i + 1}: needs one link switch per zone ({n}), has {len(h[CONF_LINKS])}")
-    return config
-
-
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -270,7 +255,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_SCHEDULE_ID): cv.use_id(VivSchedule),
             cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
             cv.Optional(CONF_NETWORK_TIME_ID): cv.use_id(time.RealTimeClock),
-            cv.Required(CONF_ZONES): cv.All(cv.ensure_list(ZONE_SCHEMA), cv.Length(min=1)),
+            cv.Optional(CONF_PROBE_BUS): PROBE_BUS_SCHEMA,
             cv.Required(CONF_HEATERS): cv.All(cv.ensure_list(HEATER_SCHEMA), cv.Length(min=1)),
             cv.Optional(CONF_AUX, default=[]): cv.ensure_list(AUX_SCHEMA),
             cv.Required(CONF_SCRAM): SCRAM_SCHEMA,
@@ -294,7 +279,6 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_TIMING): TIMING_SCHEMA,
         }
     ).extend(cv.COMPONENT_SCHEMA),
-    _links_match_zones,
 )
 
 
@@ -304,28 +288,15 @@ async def _new_button(parent, conf, kind, section, index=0):
     await web_section(b, section, index + 1 if section == "Heater" else None)
 
 
-async def _add_zones(var, zones):
-    for n, z in enumerate(zones, start=1):
-        section = ("Zone", n)
-        # Made in page order; the struct below is filled in its declaration order (C++ requires it).
-        temperature = await ref(z, CONF_TEMPERATURE, *section)
-        target = await entity(sensor.new_sensor, z, CONF_TARGET, *section)
-        zone_min = await ref(z, CONF_MIN, *section)
-        zone_max = await ref(z, CONF_MAX, *section)
-        cg.add(
-            var.add_zone(
-                cg.StructInitializer(
-                    ZoneEntities,
-                    ("temperature", temperature),
-                    ("min", zone_min),
-                    ("max", zone_max),
-                    ("target", target),
-                    ("probe_fault", await entity(binary_sensor.new_binary_sensor, z, CONF_PROBE_FAULT, *section)),
-                    ("below_min", await entity(binary_sensor.new_binary_sensor, z, CONF_BELOW_MIN, *section)),
-                    ("at_max", await entity(binary_sensor.new_binary_sensor, z, CONF_AT_MAX, *section)),
-                )
-            )
-        )
+async def _add_probe_bus(var, conf):
+    bus = cg.new_Pvariable(conf[CONF_ID])
+    await cg.register_component(bus, conf)
+    await uart.register_uart_device(bus, conf)
+    cg.add_define("VIV_PROBE_BUS")
+    cg.add(bus.set_parent(var))
+    if CONF_FLOW_CONTROL_PIN in conf:
+        cg.add(bus.set_flow_control_pin(await cg.gpio_pin_expression(conf[CONF_FLOW_CONTROL_PIN])))
+    cg.add(var.set_probe_bus(bus))
 
 
 async def _add_heaters(var, heaters):
@@ -341,7 +312,6 @@ async def _add_heaters(var, heaters):
         manual = await ref(h, CONF_MANUAL, *section)
         output = await entity(sensor.new_sensor, h, CONF_OUTPUT, *section)
         await web_section(regulated, *section)
-        links = [await ref_id(link, *section) for link in h[CONF_LINKS]]
         regulate = await ref(h, CONF_REGULATE, *section)
         tuning = await entity(binary_sensor.new_binary_sensor, h, CONF_TUNING, *section)
         if CONF_RETUNE in h:
@@ -357,7 +327,6 @@ async def _add_heaters(var, heaters):
                     ("manual", manual),
                     ("kp", await ref(h, CONF_KP, *section)),
                     ("ki", await ref(h, CONF_KI, *section)),
-                    ("links", cg.ArrayInitializer(*links)),
                     ("regulated", regulated),
                     ("output", output),
                     ("tuning", tuning),
@@ -466,7 +435,8 @@ async def to_code(config):
         cg.add(var.set_network_time(await cg.get_variable(config[CONF_NETWORK_TIME_ID])))
 
     await _add_safety(var, config)
-    await _add_zones(var, config[CONF_ZONES])
+    if CONF_PROBE_BUS in config:
+        await _add_probe_bus(var, config[CONF_PROBE_BUS])
     await _add_heaters(var, config[CONF_HEATERS])
     await _add_aux(var, config[CONF_AUX])
     if CONF_AUTO_TUNE in config:

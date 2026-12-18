@@ -23,10 +23,19 @@ its own secrets. Keep those and import the rest.
    ```yaml
    external_components:
      - source: github://GarbledMess/esphome-viv-controller@main
+       refresh: always
 
    packages:
-     viv: github://GarbledMess/esphome-viv-controller/packages/viv-controller.yaml@main
+     viv:
+       url: https://github.com/GarbledMess/esphome-viv-controller
+       ref: main
+       files: [packages/viv-controller.yaml]
+       refresh: always
    ```
+
+   `refresh: always` makes every install fetch the latest `main`. Without it ESPHome reuses its
+   copy of the repository for a day (`refresh` defaults to `1d`), so an install soon after an
+   update can still build the old code, and the old page.
 
 3. Add the web page login to the instance's secrets (**Secrets** at the top right of the Device
    Builder):
@@ -38,8 +47,9 @@ its own secrets. Keep those and import the rest.
 
 4. **Install**. The first install has to be over USB; after that, over the air.
 
-To change a pin or a probe address, add it under `substitutions:` in your device's file (the
-names are at the top of `packages/hardware/lolin-s3-pro.yaml`). Do the same for the watcher with
+To change a pin, add it under `substitutions:` in your device's file (the names are at the top
+of `packages/hardware/lolin-s3-pro.yaml`). Zones (probes) and jobs are set up on the controller's
+page, not in YAML. Do the same for the watcher with
 `packages/viv-watcher.yaml` and an ESP32-C3 device.
 
 **Private repository:** an ESPHome instance can only fetch `github://` sources it can read.
@@ -51,11 +61,13 @@ external_components:
       type: git
       url: https://<token>@github.com/GarbledMess/esphome-viv-controller
       ref: main
+    refresh: always
 packages:
   viv:
     url: https://<token>@github.com/GarbledMess/esphome-viv-controller
     ref: main
     files: [packages/viv-controller.yaml]
+    refresh: always
 ```
 
 ## With the ESPHome command line (no instance)
@@ -82,5 +94,30 @@ esphome run viv-controller.yaml           # first time over USB
    - Press **SCRAM reset**: it closes again.
 5. **Bench-test each dimmer channel** with a lamp at 10–15 % in a warm enclosure.
    Then press **Run self-test**: the log should say "Relay self-test: SCRAM relay passed" (and, with a watcher, "watcher back, passed").
-6. **Set the links, min/max and SCRAM margin, and the schedules.** Then switch heaters to **Auto**.
-7. **Watcher (if fitted).** Flash the watcher to the C3 (table at the top), wire it as in [watcher.md](watcher.md), set its cut-offs (a degree or two above each zone's max + SCRAM margin) and untick zones without a probe. Its state should read "Allowing heating" once the probes have answered. Turn on **"Independent watcher fitted"** on the main controller, then press **Run self-test**: the log should end with "watcher back, passed". Test it once for real: set a zone's watcher cut-off just below its current temperature; the watcher should cut, the main controller should trip SCRAM, and both resets bring it back.
+6. **Set up the zones** on the page (**Zones**): a new controller starts with Zone 1–3 on probes
+   1–3; rename them, add or remove zones to match your probes. Then the heaters' **Heats**, each
+   zone's min/max and schedule, and the SCRAM margin. Then switch heaters to **Auto**. Build and
+   install once more so Home Assistant gets an entity set per zone and job (see
+   [interface.md](interface.md#home-assistant)).
+7. **Watcher (if fitted).** Flash the watcher to the C3 (table at the top), wire it as in [watcher.md](watcher.md) (including the serial pair to LOLIN pins 42 and 18), and give it the same `web_username` and `web_password` secrets as the controller for its own page. Turn on **Fitted** on the controller's page (Tests, Independent watcher): the controller sends it the probes to watch (those of zones a heater heats) and their cut-offs, and the card should say "Up to date". Its state should read "Allowing heating" once the probes have answered. Then press **Run self-test**: the log should end with "watcher back, passed". Test it once for real: set a zone's watcher cut-off (on that card) just above its max but below its current temperature, or briefly lower the zone's max; the watcher should cut, the main controller should trip SCRAM, and both resets bring it back.
+
+## Updating from fixed zones and jobs
+
+Firmware before zones and jobs moved onto the page had three zones and eight job slots in YAML,
+each with its own entities. On its first start the new firmware builds its lists from what that
+firmware stored, once:
+
+- **Zones:** Zone 1–3 (ids 1–3) on the probe addresses in `packages/controller/vivarium.yaml`
+  (`probe1_address`… substitutions, 1–3 by default; if you'd overridden them, keep the overrides),
+  each with its stored min and max ("Zone N min/max temperature"), its schedule (stored by zone
+  number, which is now its id) and the heaters its "Heater M linked to zone N" switches linked.
+- **Jobs:** every "Job N" slot that held text becomes a job with id N, on or off as "Job N enabled"
+  was; empty slots are dropped. "job3" in another job still means the same job.
+- Heater tuning records, settings and SCRAM's latch are unchanged; no heater retunes because of the
+  update.
+
+The event log says "Zones set up from the previous firmware's settings" and "Jobs carried over from
+the previous firmware: N". The old zone and job entities disappear from Home Assistant; build and
+install once more (the first build can't read the lists from the old firmware) to get the new
+per-zone and per-job entities. Zones keep their names ("Zone 1" …) until you rename them, so their
+temperature, humidity, target and probe fault entities keep the names they had.

@@ -131,6 +131,27 @@ bool parse_index(const std::string &digits, int max, int &n) {
   return n >= 1 && n <= max;
 }
 
+/// "12" -> 12: a zone or job id, 1..65535 (up to five digits).
+bool parse_id(const std::string &digits, int &n) {
+  if (digits.empty() || digits.size() > 5 ||
+      !std::all_of(digits.begin(), digits.end(), [](char c) { return isdigit(static_cast<unsigned char>(c)); }))
+    return false;
+  n = std::stoi(digits);
+  return n >= 1 && n <= UINT16_MAX;
+}
+
+bool has_id(const std::vector<Named> &list, int id) {
+  return std::any_of(list.begin(), list.end(), [id](const Named &x) { return x.id == id; });
+}
+
+/// The name of zone or job `id` in `list`, or "<prefix> <id>".
+std::string name_in(const std::vector<Named> &list, int id, const char *prefix) {
+  for (const Named &x : list)
+    if (x.id == id && !x.name.empty())
+      return x.name;
+  return std::string(prefix) + " " + std::to_string(id);
+}
+
 /// Points "x=y,x=y": time-of-day x "08:00=70,20:00=85" or numeric "0=30,3=100", sorted by input.
 template <typename X>
 bool parse_points(const std::string &text, bool by_time, std::vector<std::pair<X, float>> &out) {
@@ -216,16 +237,16 @@ bool parse_source(const std::string &raw, const Limits &lim, Source &s) {
     s = {t == "alarm" ? Src::ALARM : Src::SCRAM, 0};
     return true;
   }
-  if (t.size() >= 3 && t[0] == 'z' && parse_index(t.substr(1, t.size() - 2), lim.zones, n)) {
+  if (t.size() >= 3 && t[0] == 'z' && parse_id(t.substr(1, t.size() - 2), n) && has_id(lim.zones, n)) {
     static const std::map<char, Src> ZONE_KINDS{{'t', Src::TEMP}, {'h', Src::HUM}, {'d', Src::DEV}};
     const auto kind = ZONE_KINDS.find(t.back());
     if (kind == ZONE_KINDS.end())
       return false;
-    s = {kind->second, n - 1};
+    s = {kind->second, n};
     return true;
   }
-  if (starts_with(t, "job") && parse_index(t.substr(3), lim.jobs, n)) {
-    s = {Src::JOB, n - 1};
+  if (starts_with(t, "job") && parse_id(t.substr(3), n) && has_id(lim.jobs, n)) {
+    s = {Src::JOB, n};
     return true;
   }
   if (starts_with(t, "h") && parse_index(t.substr(1), lim.heaters, n)) {
@@ -680,31 +701,49 @@ std::string fmt_minute(int m) {
   return b;
 }
 
-std::string source_name(const Job &j, const Source &s) {
-  const int n = s.idx + 1;
+std::vector<Named> numbered(const char *prefix, int n) {
+  std::vector<Named> out;
+  for (int i = 1; i <= n; i++)
+    out.push_back({static_cast<uint16_t>(i), std::string(prefix) + " " + std::to_string(i)});
+  return out;
+}
+
+std::string source_name(const Job &j, const Source &s, const Limits &limits) {
   switch (s.kind) {
     case Src::HA:
       return j.ha_entity + (j.ha_attr.empty() ? "" : " " + j.ha_attr);
     case Src::TIME:
       return "time of day";
     case Src::TEMP:
-      return "Zone " + std::to_string(n) + " temperature";
+      return name_in(limits.zones, s.idx, "Zone") + " temperature";
     case Src::HUM:
-      return "Zone " + std::to_string(n) + " humidity";
+      return name_in(limits.zones, s.idx, "Zone") + " humidity";
     case Src::DEV:
-      return "Zone " + std::to_string(n) + " above target";
+      return name_in(limits.zones, s.idx, "Zone") + " above target";
     case Src::HEAT:
-      return "Heater " + std::to_string(n) + " output";
+      return "Heater " + std::to_string(s.idx + 1) + " output";
     case Src::ALARM:
       return "Any alarm";
     case Src::SCRAM:
       return "SCRAM tripped";
     case Src::JOB:
-      return "Job " + std::to_string(n) + " running";
+      return name_in(limits.jobs, s.idx, "Job") + " running";
     case Src::NONE:
       break;
   }
   return "?";
+}
+
+namespace {
+bool source_reads(const Source &s, int zone_id, int job_id) {
+  const bool zone = s.kind == Src::TEMP || s.kind == Src::HUM || s.kind == Src::DEV;
+  return (zone_id != 0 && zone && s.idx == zone_id) || (job_id != 0 && s.kind == Src::JOB && s.idx == job_id);
+}
+}  // namespace
+
+bool reads(const Job &j, int zone_id, int job_id) {
+  return (j.has_cond && source_reads(j.src, zone_id, job_id)) ||
+         (j.has_level && source_reads(j.level_src, zone_id, job_id));
 }
 
 Job parse_job(const std::string &text, const Limits &limits) {
@@ -772,6 +811,52 @@ float threshold_at(const Job &j, int m) {
 // ---------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------
+void Engine::resize(int n) {
+  std::vector<uint16_t> ids;
+  for (int i = 1; i <= n; i++)
+    ids.push_back(static_cast<uint16_t>(i));
+  this->set_ids(ids);
+}
+
+int Engine::index_of(uint16_t id) const {
+  for (int i = 0; i < this->n_; i++)
+    if (this->ids_[i] == id)
+      return i;
+  return -1;
+}
+
+void Engine::set_ids(const std::vector<uint16_t> &ids) {
+  if (ids == this->ids_)
+    return;
+  std::vector<Job> jobs(ids.size());
+  std::vector<std::string> text(ids.size());
+  std::vector<bool> set(ids.size(), false);
+  std::vector<State> st(ids.size());
+  for (size_t k = 0; k < ids.size(); k++) {
+    const int was = this->index_of(ids[k]);
+    if (was < 0)
+      continue;
+    jobs[k] = std::move(this->jobs_[was]);
+    text[k] = std::move(this->text_[was]);
+    set[k] = this->set_[was];
+    st[k] = std::move(this->st_[was]);
+  }
+  this->ids_ = ids;
+  this->n_ = static_cast<int>(ids.size());
+  this->jobs_ = std::move(jobs);
+  this->text_ = std::move(text);
+  this->set_ = std::move(set);
+  this->st_ = std::move(st);
+  this->trans_.clear();  // positions have moved: transitions not yet taken would name the wrong job
+}
+
+void Engine::set_limits(const Limits &limits) {
+  if (limits == this->limits_)
+    return;
+  this->limits_ = limits;
+  std::fill(this->set_.begin(), this->set_.end(), false);  // read every job's text again
+}
+
 void Engine::set_def(int i, const std::string &text) {
   if (i < 0 || i >= this->n_)
     return;
@@ -910,7 +995,7 @@ bool Engine::condition_(int i, const Inputs &in, const std::vector<bool> &was_ru
   State &s = this->st_[i];
   const float v = this->source_value_(i, j.src, in, was_running);
   s.value = v;
-  const std::string name = source_name(j, j.src);
+  const std::string name = source_name(j, j.src, this->limits_);
   switch (j.op) {
     case Op::EQ:
     case Op::NE: {
@@ -1016,8 +1101,10 @@ void Engine::send_level_(int i, uint32_t now, float level) {
 
 float Engine::source_value_(int i, const Source &src, const Inputs &in, const std::vector<bool> &was_running) const {
   switch (src.kind) {
-    case Src::JOB:
-      return src.idx < this->n_ && was_running[src.idx] ? 1.0f : 0.0f;
+    case Src::JOB: {
+      const int k = this->index_of(static_cast<uint16_t>(src.idx));
+      return k >= 0 && was_running[k] ? 1.0f : 0.0f;
+    }
     case Src::HA: {
       const std::string *st = in.ha_state ? in.ha_state(i) : nullptr;
       return st ? ha_number(*st) : NAN;

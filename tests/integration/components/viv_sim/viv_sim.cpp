@@ -45,8 +45,8 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
 }
 
 void VivSim::step_() {
-  // Heater h heats zone h.
-  for (size_t z = 0; z < this->temp_sensors_.size(); z++) {
+  // Heater h heats probe h + 1's zone.
+  for (size_t z = 0; z < this->probes_.size() && z < this->temp_.size(); z++) {
     float p = 0.0f;
     if (z < this->dimmers_.size())
       p = viv_core::power_at_setting(this->dimmers_[z]->level());
@@ -71,10 +71,10 @@ void VivSim::loop() {
   }
   if (now - this->last_report_ >= PROBE_EVERY_MS) {
     this->last_report_ = now;
-    for (size_t z = 0; z < this->temp_sensors_.size(); z++) {
-      this->temp_sensors_[z]->publish_state(roundf(this->temp_[z] * 10.0f) / 10.0f);
-      if (this->humidity_sensors_[z] != nullptr)
-        this->humidity_sensors_[z]->publish_state(60.0f);
+    for (size_t z = 0; z < this->probes_.size() && z < this->temp_.size(); z++) {
+      const viv_core::ProbeAnswer a{this->probes_[z], true, roundf(this->temp_[z] * 10.0f) / 10.0f, 60.0f};
+      if (this->controller_ != nullptr)
+        this->controller_->probe_answer(a, now);
     }
     if (this->box_sensor_ != nullptr)
       this->box_sensor_->publish_state(this->box_temp_);

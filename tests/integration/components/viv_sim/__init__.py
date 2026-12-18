@@ -3,7 +3,7 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor, output, sensor, switch
 import esphome.config_validation as cv
-from esphome.const import CONF_HUMIDITY, CONF_ID, CONF_TEMPERATURE
+from esphome.const import CONF_ID
 
 DEPENDENCIES = ["viv_control", "api"]
 
@@ -16,14 +16,8 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(VivSim),
         cv.Required("controller"): cv.use_id(VivControl),
-        cv.Required("zones"): cv.ensure_list(
-            cv.Schema(
-                {
-                    cv.Required(CONF_TEMPERATURE): cv.use_id(sensor.Sensor),
-                    cv.Optional(CONF_HUMIDITY): cv.use_id(sensor.Sensor),
-                }
-            )
-        ),
+        # Probe addresses that answer; probe n is heated by heater n.
+        cv.Required("probes"): cv.ensure_list(cv.int_range(min=1, max=247)),
         cv.Required("dimmers"): cv.ensure_list(cv.use_id(SimOutput)),
         cv.Required("scram_relay"): cv.use_id(switch.Switch),
         cv.Required("watcher_test"): cv.use_id(switch.Switch),
@@ -37,9 +31,8 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_controller(await cg.get_variable(config["controller"])))
-    for z in config["zones"]:
-        hum = await cg.get_variable(z[CONF_HUMIDITY]) if CONF_HUMIDITY in z else cg.nullptr
-        cg.add(var.add_zone(await cg.get_variable(z[CONF_TEMPERATURE]), hum))
+    for address in config["probes"]:
+        cg.add(var.add_probe(address))
     for d in config["dimmers"]:
         cg.add(var.add_dimmer(await cg.get_variable(d)))
     cg.add(

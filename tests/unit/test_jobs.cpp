@@ -230,7 +230,10 @@ TEST_CASE("formatting helpers") {
 }
 
 TEST_CASE("jobs: what a job may refer to follows the controller's own counts") {
-  const Limits five{5, 6, 6, 8};
+  Limits five;
+  five.zones = numbered("Zone", 5);
+  five.heaters = 6;
+  five.aux = 6;
   CHECK_FALSE(parse_job("run=when;if=z5t>30;do=aux1").valid);  // the standard controller has 3 zones
   CHECK(parse_job("run=when;if=z5t>30;do=aux1", five).valid);
   CHECK_FALSE(parse_job("run=when;if=z6t>30;do=aux1", five).valid);

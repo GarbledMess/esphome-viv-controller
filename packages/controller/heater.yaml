@@ -1,6 +1,5 @@
 # One heater: a dimmer channel (dim${n}, from the hardware) with its own PID, regulating on any
-# set of zones. vars: n (1-based), and link_z1..link_z3: RESTORE_DEFAULT_ON or RESTORE_DEFAULT_OFF
-# (whether it starts linked to each zone).
+# set of zones. Which zones it heats is set on the page (Heaters: Heats). vars: n (1-based)
 
 climate:
   - platform: pid
@@ -79,29 +78,6 @@ number:
     optimistic: true
     restore_value: true
 
-switch:
-  - platform: template
-    id: link_h${n}_z1
-    name: "Heater ${n} linked to zone 1"
-    icon: mdi:link-variant
-    entity_category: config
-    optimistic: true
-    restore_mode: ${link_z1}
-  - platform: template
-    id: link_h${n}_z2
-    name: "Heater ${n} linked to zone 2"
-    icon: mdi:link-variant
-    entity_category: config
-    optimistic: true
-    restore_mode: ${link_z2}
-  - platform: template
-    id: link_h${n}_z3
-    name: "Heater ${n} linked to zone 3"
-    icon: mdi:link-variant
-    entity_category: config
-    optimistic: true
-    restore_mode: ${link_z3}
-
 viv_control:
   heaters:
     - pid: h${n}_pid
@@ -111,10 +87,6 @@ viv_control:
       manual: h${n}_manual
       kp: h${n}_kp
       ki: h${n}_ki
-      links:
-        - link_h${n}_z1
-        - link_h${n}_z2
-        - link_h${n}_z3
       regulated_temperature:
         id: h${n}_ctrl_temp
         name: "Heater ${n} regulated temperature"

@@ -31,3 +31,4 @@ export const setNumber = (name, value) => post('number', name, 'set', { value })
 export const setSelect = (name, option) => post('select', name, 'set', { option });
 export const setSwitch = (name, on) => post('switch', name, on ? 'turn_on' : 'turn_off');
 export const press = (name) => post('button', name, 'press');
+export const setText = (name, value) => post('text', name, 'set', { value });

@@ -1,0 +1,135 @@
+#include "watch_config.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "zone_guard.h"
+#include "zone_list.h"
+
+namespace esphome::viv_core::watch {
+
+static_assert(CUT_OFF_MAX == TRIP_CEILING, "the watcher's top cut-off is the controller's SCRAM ceiling");
+static_assert(MAX_WATCHED == MAX_ZONES, "the watcher can watch every zone");
+
+namespace {
+
+constexpr uint32_t FNV_OFFSET = 2166136261U;
+constexpr uint32_t FNV_PRIME = 16777619U;
+
+uint32_t mix(uint32_t h, uint32_t v) {
+  for (int i = 0; i < 4; i++) {
+    h ^= (v >> (8 * i)) & 0xFFU;
+    h *= FNV_PRIME;
+  }
+  return h;
+}
+
+uint32_t mix(uint32_t h, const std::string &s) {
+  for (const char c : s) {
+    h ^= static_cast<unsigned char>(c);
+    h *= FNV_PRIME;
+  }
+  return mix(h, static_cast<uint32_t>(s.size()));
+}
+
+/// Tenths of a degree, as a number the fingerprint can take.
+uint32_t tenths(float v) { return static_cast<uint32_t>(static_cast<int32_t>(std::lround(v * 10.0f))); }
+
+bool printable(char c) { return static_cast<unsigned char>(c) >= 0x20 && c != 0x7F; }
+
+std::string clean_name(const std::string &name, uint8_t address) {
+  std::string out;
+  for (const char c : name)
+    if (printable(c) && out.size() < WATCH_NAME_MAX)
+      out += c;
+  return out.empty() ? "Probe " + std::to_string(address) : out;
+}
+
+bool heated(const ZoneList &zones, uint16_t id) {
+  for (int h = 0; h < zones.heaters(); h++)
+    if (zones.linked(h, id))
+      return true;
+  return false;
+}
+
+}  // namespace
+
+float default_cut_off(float zone_max, float scram_margin) {
+  return clamp_cut_off(std::min(zone_max + scram_margin, TRIP_CEILING) + CUT_OFF_ABOVE_SCRAM);
+}
+
+float clamp_cut_off(float c) { return std::isnan(c) ? CUT_OFF_MAX : std::clamp(c, CUT_OFF_MIN, CUT_OFF_MAX); }
+
+float clamp_box_cut_off(float c) {
+  return std::isnan(c) ? BOX_CUT_OFF_DEFAULT : std::clamp(c, BOX_CUT_OFF_MIN, BOX_CUT_OFF_MAX);
+}
+
+float zone_cut_off(const ZoneDef &z, float scram_margin) {
+  return std::isnan(z.watch_cut) ? default_cut_off(z.max, scram_margin) : clamp_cut_off(z.watch_cut);
+}
+
+WatchConfig sanitised(const WatchConfig &c) {
+  WatchConfig out;
+  out.box_cut_off = clamp_box_cut_off(c.box_cut_off);
+  for (const WatchProbe &p : c.probes) {
+    const bool repeated =
+        std::any_of(out.probes.begin(), out.probes.end(), [&p](const WatchProbe &q) { return q.address == p.address; });
+    if (p.address < PROBE_ADDRESS_MIN || p.address > PROBE_ADDRESS_MAX || repeated || out.probes.size() >= MAX_WATCHED)
+      continue;
+    out.probes.push_back({p.address, clean_name(p.zone, p.address), clamp_cut_off(p.cut_off)});
+  }
+  std::sort(out.probes.begin(), out.probes.end(),
+            [](const WatchProbe &a, const WatchProbe &b) { return a.address < b.address; });
+  return out;
+}
+
+uint32_t fingerprint(const WatchConfig &c) {
+  uint32_t h = mix(FNV_OFFSET, static_cast<uint32_t>(c.probes.size()));
+  for (const WatchProbe &p : c.probes) {
+    h = mix(h, p.address);
+    h = mix(h, p.zone);
+    h = mix(h, tenths(p.cut_off));
+  }
+  return mix(h, tenths(c.box_cut_off));
+}
+
+WatchRecord to_record(const WatchConfig &c) {
+  const WatchConfig safe = sanitised(c);
+  WatchRecord r{};
+  r.magic = WatchRecord::MAGIC;
+  r.count = static_cast<uint8_t>(safe.probes.size());
+  r.box_cut_off10 = static_cast<int16_t>(std::lround(safe.box_cut_off * 10.0f));
+  for (size_t i = 0; i < safe.probes.size(); i++) {
+    WatchRecord::Probe &p = r.probes[i];
+    p.address = safe.probes[i].address;
+    p.cut_off10 = static_cast<int16_t>(std::lround(safe.probes[i].cut_off * 10.0f));
+    safe.probes[i].zone.copy(p.zone, WATCH_NAME_MAX);
+  }
+  return r;
+}
+
+bool from_record(const WatchRecord &r, WatchConfig &c) {
+  if (r.magic != WatchRecord::MAGIC || r.count > MAX_WATCHED)
+    return false;
+  WatchConfig out;
+  out.box_cut_off = static_cast<float>(r.box_cut_off10) / 10.0f;
+  for (int i = 0; i < r.count; i++) {
+    const WatchRecord::Probe &p = r.probes[i];
+    out.probes.push_back(
+        {p.address, std::string(p.zone, strnlen(p.zone, WATCH_NAME_MAX)), static_cast<float>(p.cut_off10) / 10.0f});
+  }
+  c = sanitised(out);
+  return true;
+}
+
+WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off) {
+  WatchConfig c;
+  c.box_cut_off = clamp_box_cut_off(box_cut_off);
+  for (const ZoneDef &z : zones.zones())
+    if (heated(zones, z.id))
+      c.probes.push_back({z.address, z.name, zone_cut_off(z, scram_margin)});
+  return sanitised(c);
+}
+
+}  // namespace esphome::viv_core::watch

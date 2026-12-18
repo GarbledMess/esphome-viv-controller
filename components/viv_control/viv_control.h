@@ -7,6 +7,7 @@
 
 #include <array>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,8 @@
 #endif
 
 #include "esphome/components/viv_core/controller.h"
+#include "esphome/components/viv_core/probe_poll.h"
+#include "probe_bus.h"
 #include "zero_cross.h"
 
 namespace esphome {
@@ -93,16 +96,6 @@ class PidAdapter : public PidPort {
   sensor::Sensor *input_;
 };
 
-struct ZoneEntities {
-  sensor::Sensor *temperature{nullptr};
-  number::Number *min{nullptr};
-  number::Number *max{nullptr};
-  sensor::Sensor *target{nullptr};
-  binary_sensor::BinarySensor *probe_fault{nullptr};
-  binary_sensor::BinarySensor *below_min{nullptr};
-  binary_sensor::BinarySensor *at_max{nullptr};
-};
-
 struct HeaterEntities {
   pid::PIDClimate *pid{nullptr};
   output::FloatOutput *dimmer{nullptr};
@@ -111,7 +104,6 @@ struct HeaterEntities {
   number::Number *manual{nullptr};
   number::Number *kp{nullptr};
   number::Number *ki{nullptr};
-  std::vector<switch_::Switch *> links;
   sensor::Sensor *regulated{nullptr};
   sensor::Sensor *output{nullptr};
   binary_sensor::BinarySensor *tuning{nullptr};
@@ -144,7 +136,11 @@ class VivControl : public Component,
   void set_clock(time::RealTimeClock *c) { this->clock_ = c; }
   void set_network_time(time::RealTimeClock *c) { this->network_time_ = c; }
   void set_timing(const Timing &t) { this->timing_ = t; }
-  void add_zone(const ZoneEntities &z) { this->zones_.push_back(z); }
+#ifdef VIV_PROBE_BUS
+  void set_probe_bus(ProbeBus *bus) { this->probe_bus_ = bus; }
+#endif
+  /// A probe answered (or didn't, `a.ok` false): from the probe bus, or a simulation.
+  void probe_answer(const viv_core::ProbeAnswer &a, uint32_t now);
   void add_heater(const HeaterEntities &h) { this->heaters_.push_back(h); }
   void add_aux(const AuxEntities &a) { this->aux_.push_back(a); }
   void set_scram_relay(switch_::Switch *s) { this->scram_relay_ = s; }
@@ -156,6 +152,7 @@ class VivControl : public Component,
   struct TestEntities {
     switch_::Switch *lamp_check{nullptr};
     select::Select *weld{nullptr};
+    select::Select *relay_test{nullptr};
     number::Number *lamp_watch{nullptr};
     number::Number *lamp_off{nullptr};
     number::Number *lamp_retry{nullptr};
@@ -226,9 +223,12 @@ class VivControl : public Component,
   void api_set_heater_links(int32_t heater, std::vector<int32_t> zones);
 
   void read_inputs_(uint32_t now);
+  void update_probe_use_(const Inputs &in);
+  void read_zones_(Inputs &in);
   void publish_(uint32_t now);
   void read_time_(Inputs &in);
   void read_tests_(TestSettings &t) const;
+  void end_relay_test_if_timed_out_();
   void publish_zones_heaters_(uint32_t now);
   void publish_slow_();
   BuzzerMode buzzer_mode_now_() const;
@@ -251,8 +251,13 @@ class VivControl : public Component,
   viv_schedule::VivSchedule *sched_{nullptr};
   time::RealTimeClock *clock_{nullptr};
   time::RealTimeClock *network_time_{nullptr};
-  std::vector<ZoneEntities> zones_;
   std::vector<HeaterEntities> heaters_;
+  std::vector<uint8_t> probe_addresses_;  // polled now, one per zone
+  std::vector<uint8_t> probe_used_;       // of those, the ones a heater uses
+  std::map<uint16_t, bool> zone_fault_;   // by zone id: its probe fault, as last logged
+#ifdef VIV_PROBE_BUS
+  ProbeBus *probe_bus_{nullptr};
+#endif
   std::vector<AuxEntities> aux_;
   switch_::Switch *scram_relay_{nullptr};
   number::Number *scram_margin_{nullptr};

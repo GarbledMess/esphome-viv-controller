@@ -4,7 +4,7 @@
   const out = [];
   const page = document.documentElement;
   if (page.scrollWidth > innerWidth + 1) out.push(`page is ${page.scrollWidth}px wide in ${innerWidth}px`);
-  for (const card of document.querySelectorAll('.card, .zone-tile, .banner > div')) {
+  for (const card of document.querySelectorAll('.card, .item, .zone-tile, .banner > div')) {
     if (!card.offsetParent) continue;
     const c = card.getBoundingClientRect();
     for (const el of card.querySelectorAll('*')) {

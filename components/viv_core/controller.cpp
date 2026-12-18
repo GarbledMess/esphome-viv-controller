@@ -43,13 +43,14 @@ const char *relay_fault_text(RelayFault f) {
 }  // namespace
 
 Controller::Controller(int zones, int heaters, int aux, ControllerIo &io, const Timing &timing)
-    : nz_(zones), nh_(heaters), naux_(aux), io_(io), base_(timing), t_(timing) {
-  this->last_ok_.assign(this->nz_, 0);
-  this->stuck_.assign(this->nz_, StuckProbe());
-  for (int z = 0; z < this->nz_; z++)
-    this->guard_.emplace_back(z);
-  this->target_.assign(this->nz_, NAN);
-  this->last_zone_in_.assign(this->nz_, ZoneInput());
+    : nh_(heaters), naux_(aux), io_(io), base_(timing), t_(timing) {
+  for (int z = 0; z < zones; z++) {
+    Zone zone;
+    zone.id = static_cast<uint16_t>(z + 1);
+    zone.name = zone_label_(zone.id, "");
+    zone.guard = ZoneGuard(z);
+    this->zs_.push_back(zone);
+  }
 
   this->out_.assign(this->nh_, OutputStage());
   for (int h = 0; h < this->nh_; h++)
@@ -82,10 +83,103 @@ void Controller::begin(uint32_t now, const Persistent &stored) {
 }
 
 void Controller::probe_reading(int zone, float value, uint32_t now) {
-  if (zone < 0 || zone >= this->nz_)
+  if (zone < 0 || zone >= this->zones())
     return;
   if (!std::isnan(value) && value > PROBE_VALID_MIN && value < PROBE_VALID_MAX)
-    this->last_ok_[zone] = now;
+    this->zs_[zone].last_ok = now;
+}
+
+int Controller::zone_index(uint16_t id) const {
+  for (size_t z = 0; z < this->zs_.size(); z++)
+    if (this->zs_[z].id == id)
+      return static_cast<int>(z);
+  return -1;
+}
+
+void Controller::removing_zone(uint16_t id) {
+  const int z = this->zone_index(id);
+  if (z < 0)
+    return;
+  for (int h = 0; h < this->nh_; h++) {
+    if (!this->last_links_[h].has(z))
+      continue;
+    this->out_[h].cut();
+    this->io_.set_dimmer(h, 0.0f);
+    this->log_(format("Heater %d set to 0: %s, a zone it heats, removed", h + 1, this->zs_[z].name.c_str()));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The zone list: zones added, removed, moved or given a new probe since the last loop
+// ---------------------------------------------------------------------------
+uint16_t Controller::input_id_(const Inputs &in, int z) {
+  const uint16_t id = in.zones[z].id;
+  return id != 0 ? id : static_cast<uint16_t>(z + 1);
+}
+
+std::string Controller::zone_label_(uint16_t id, const std::string &name) {
+  return name.empty() ? format("Zone %u", static_cast<unsigned>(id)) : name;
+}
+
+/// A new probe address is a new probe: lost (its heaters at 0, the lost-probe rule running)
+/// until the new one reports.
+void Controller::follow_probe_(Zone &z, const ZoneInput &zi) {
+  if (zi.name != z.name)
+    z.name = zone_label_(z.id, zi.name);
+  if (zi.probe == z.probe)
+    return;
+  const bool had = z.probe != 0;
+  z.probe = zi.probe;
+  if (!had)
+    return;  // first time it's known
+  z.last_ok = 0;
+  z.stuck = StuckProbe();
+  this->log_(format("%s now reads probe %u: lost until it reports", z.name.c_str(), static_cast<unsigned>(zi.probe)));
+}
+
+bool Controller::zones_match_(const Inputs &in) const {
+  if (in.zones.size() != this->zs_.size())
+    return false;
+  for (int z = 0; z < this->zones(); z++)
+    if (this->zs_[z].id != input_id_(in, z))
+      return false;
+  return true;
+}
+
+/// Makes the zones match Inputs: each zone's state kept by id, a new zone starting with no
+/// reading. (A removed zone's heaters were cut by removing_zone.) Runs before any control step,
+/// so every step sees one list.
+void Controller::sync_zones_(const Inputs &in) {
+  if (!this->zones_match_(in)) {
+    std::vector<Zone> next(in.zones.size());
+    for (int z = 0; z < static_cast<int>(next.size()); z++) {
+      const uint16_t id = input_id_(in, z);
+      const int was = this->zone_index(id);
+      if (was >= 0) {
+        next[z] = std::move(this->zs_[was]);
+        continue;
+      }
+      next[z].id = id;
+      next[z].probe = in.zones[z].probe;
+      next[z].name = zone_label_(id, in.zones[z].name);
+      next[z].guard = ZoneGuard(z);
+    }
+    this->zs_ = std::move(next);
+  }
+  for (int z = 0; z < this->zones(); z++)
+    this->follow_probe_(this->zs_[z], in.zones[z]);
+  for (int h = 0; h < this->nh_; h++) {
+    this->last_mode_[h] = in.heaters[h].mode;
+    this->last_links_[h] = in.heaters[h].links;
+  }
+}
+
+uint32_t Controller::links_key_(const Inputs &in, int h) const {
+  IndexSet ids;
+  for (int z = 0; z < this->zones(); z++)
+    if (in.heaters[h].links.has(z))
+      ids.add(static_cast<int>(this->zs_[z].id) - 1);
+  return ids.fingerprint();
 }
 
 void Controller::set_demand(int heater, float demand) {
@@ -96,6 +190,7 @@ void Controller::set_demand(int heater, float demand) {
 void Controller::loop(const Inputs &in) {
   if (!this->started_)
     return;
+  this->sync_zones_(in);
   const uint32_t now = in.now;
   if (this->targets_every_.due(now))
     this->step_targets(in);
@@ -115,16 +210,17 @@ void Controller::loop(const Inputs &in) {
 // Helpers
 // ---------------------------------------------------------------------------
 bool Controller::zone_fresh(int zone, uint32_t now) const {
-  return !this->stuck_[zone].stuck() && this->last_ok_[zone] != 0 && now - this->last_ok_[zone] < this->t_.probe_fresh;
+  const Zone &z = this->zs_[zone];
+  return !z.stuck.stuck() && z.last_ok != 0 && now - z.last_ok < this->t_.probe_fresh;
 }
 
 bool Controller::zone_below_min(int zone) const {
-  const ZoneInput &z = this->last_zone_in_[zone];
+  const ZoneInput &z = this->zs_[zone].last_in;
   return !std::isnan(z.temp) && z.temp < z.min;
 }
 
 bool Controller::zone_at_max(int zone) const {
-  const ZoneInput &z = this->last_zone_in_[zone];
+  const ZoneInput &z = this->zs_[zone].last_in;
   return !std::isnan(z.temp) && z.temp >= z.max - MAX_THROTTLE_BAND;
 }
 
@@ -133,10 +229,10 @@ bool Controller::no_zone_linked(int heater) const {
 }
 
 std::vector<ZoneReading> Controller::readings_(const Inputs &in) const {
-  std::vector<ZoneReading> r(this->nz_);
-  for (int z = 0; z < this->nz_; z++) {
+  std::vector<ZoneReading> r(this->zs_.size());
+  for (int z = 0; z < this->zones(); z++) {
     const ZoneInput &zi = in.zones[z];
-    r[z] = {zi.temp, this->target_[z], zi.min, zi.max, this->zone_fresh(z, in.now)};
+    r[z] = {zi.temp, this->zs_[z].target, zi.min, zi.max, this->zone_fresh(z, in.now)};
   }
   return r;
 }
@@ -194,9 +290,9 @@ void Controller::set_relay_(bool on) {
 // Zone targets from the schedule, clamped inside min .. max - 1 C
 // ---------------------------------------------------------------------------
 void Controller::step_targets(const Inputs &in) {
-  for (int z = 0; z < this->nz_; z++) {
+  for (int z = 0; z < this->zones(); z++) {
     const ZoneInput &zi = in.zones[z];
-    this->target_[z] = clamp_target(zi.scheduled, zi.min, zi.max);
+    this->zs_[z].target = clamp_target(zi.scheduled, zi.min, zi.max);
   }
 }
 
@@ -236,7 +332,7 @@ void Controller::apply_gains_(int h, const HeaterInput &hi, const std::vector<In
   if (this->tuning_[h] || std::isnan(hi.kp) || std::isnan(hi.ki))
     return;
   PidPort &pid = this->io_.pid(h);
-  const float share = static_cast<float>(gain_share(h, links, modes, this->nz_));
+  const float share = static_cast<float>(gain_share(h, links, modes, this->zones()));
   const float kp = hi.kp / share;
   const float ki = hi.ki / share;
   if (kp != this->applied_kp_[h] || ki != this->applied_ki_[h] || fabsf(pid.kp() - kp) > 1e-7f) {
@@ -267,7 +363,7 @@ void Controller::track_integral_(int h, bool is_auto, const Regulated &r) {
 // ---------------------------------------------------------------------------
 void Controller::step_outputs(const Inputs &in) {
   const auto zones = this->readings_(in);
-  const bool power_ok = this->heater_power_ok_(in.now);
+  const bool power_ok = this->heater_power_ok_(in.now) && !this->manual_relay_(in);
   for (int h = 0; h < this->nh_; h++) {
     const HeaterInput &hi = in.heaters[h];
     OutputRequest req{};
@@ -287,8 +383,8 @@ void Controller::step_outputs(const Inputs &in) {
 // Safety supervisor
 // ---------------------------------------------------------------------------
 void Controller::step_supervisor(const Inputs &in) {
-  for (int z = 0; z < this->nz_; z++)
-    this->last_zone_in_[z] = in.zones[z];
+  for (int z = 0; z < this->zones(); z++)
+    this->zs_[z].last_in = in.zones[z];
   bool any_active = false;
   for (int h = 0; h < this->nh_; h++) {
     this->last_mode_[h] = in.heaters[h].mode;
@@ -297,15 +393,21 @@ void Controller::step_supervisor(const Inputs &in) {
   }
 
   this->apply_test_settings_(in.tests);
+  this->track_relay_test_(in);
+  const bool manual = this->manual_relay_(in);
   this->guard_zones_(in);
   this->check_lamps_(in);
-  this->close_scram_if_safe_(in);
-  // No heater active and no aux relay wanted or still closed: open SCRAM (not a trip, not
-  // latched). The aux relays are fed through SCRAM too, so it waits for the last one to drop
-  // rather than breaking its load itself.
-  if (this->scram_closed_ && !any_active && !aux_wanted(in) && !this->any_aux_closed_()) {
-    this->set_relay_(false);
-    this->scram_closed_ = false;
+  if (manual) {
+    this->hold_relay_for_test_(in);
+  } else {
+    this->close_scram_if_safe_(in);
+    // No heater active and no aux relay wanted or still closed: open SCRAM (not a trip, not
+    // latched). The aux relays are fed through SCRAM too, so it waits for the last one to drop
+    // rather than breaking its load itself.
+    if (this->scram_closed_ && !any_active && !aux_wanted(in) && !this->any_aux_closed_()) {
+      this->set_relay_(false);
+      this->scram_closed_ = false;
+    }
   }
   this->check_stuck_probes_(in);
 
@@ -313,12 +415,15 @@ void Controller::step_supervisor(const Inputs &in) {
   const bool watcher_open = in.watcher_fitted && (!in.watcher_ok || this->watcher_test_);
   this->relay_.update(this->relay_on_, watcher_open, in.mains_hz, in.now, this->boot_ms_, this->t_,
                       [this](const std::string &m) { this->log_(m); });
-  this->run_proof_test_(in);
+  if (manual)
+    this->proof_.cancel();  // the relay is held by hand: no scheduled test meanwhile
+  else
+    this->run_proof_test_(in);
 
   // The watcher cut power on its own (not in the proof test): something it watches went badly
   // wrong, or the bus went quiet. Latch SCRAM here too.
-  if (in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ && !this->proof_.running() &&
-      elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace))
+  if (!manual && in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ &&
+      !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace))
     this->trip("Independent watcher cut heater power");
 
   this->update_alarms_(in);
@@ -330,10 +435,11 @@ void Controller::step_supervisor(const Inputs &in) {
 
 ZoneState Controller::zone_state_(const Inputs &in, int z) const {
   ZoneState s{};
+  s.name = this->zs_[z].name.empty() ? nullptr : this->zs_[z].name.c_str();
   s.temp = in.zones[z].temp;
   s.fresh = this->zone_fresh(z, in.now);
   s.max = in.zones[z].max;
-  s.target = this->target_[z];
+  s.target = this->zs_[z].target;
   s.scram_margin = in.scram_margin;
   s.only_heater = -1;
   s.linked_all_off = true;
@@ -364,8 +470,8 @@ ZoneState Controller::zone_state_(const Inputs &in, int z) const {
 
 /// Over-temperature, lost probe and runaway, per zone.
 void Controller::guard_zones_(const Inputs &in) {
-  for (int z = 0; z < this->nz_; z++) {
-    const Trip trip = this->guard_[z].update(this->zone_state_(in, z), in.now, this->t_);
+  for (int z = 0; z < this->zones(); z++) {
+    const Trip trip = this->zs_[z].guard.update(this->zone_state_(in, z), in.now, this->t_);
     if (!trip.notice.empty())
       this->log_(trip.notice);
     if (!trip.trip)
@@ -396,19 +502,20 @@ void Controller::check_lamps_(const Inputs &in) {
 }
 
 void Controller::check_stuck_probes_(const Inputs &in) {
-  for (int z = 0; z < this->nz_; z++) {
+  for (int z = 0; z < this->zones(); z++) {
     float power = 0.0f;
     for (int h = 0; h < this->nh_; h++)
       if (linked_to(in.heaters[h].links, z) && in.heaters[h].mode != HeaterMode::OFF)
         power += this->out_[h].applied();
     const float t = in.zones[z].temp;
-    switch (this->stuck_[z].update(t, power, in.now, this->t_)) {
+    const char *name = this->zs_[z].name.c_str();
+    switch (this->zs_[z].stuck.update(t, power, in.now, this->t_)) {
       case StuckProbe::Change::STUCK:
-        this->log_(format("Zone %d probe stuck at %.1f C for %s: treated as failed", z + 1, t,
+        this->log_(format("%s probe stuck at %.1f C for %s: treated as failed", name, t,
                           duration(this->t_.probe_stuck).c_str()));
         break;
       case StuckProbe::Change::UNSTUCK:
-        this->log_(format("Zone %d probe no longer stuck", z + 1));
+        this->log_(format("%s probe no longer stuck", name));
         break;
       case StuckProbe::Change::NONE:
         break;
@@ -425,7 +532,7 @@ bool Controller::lost_zone_witnessed_(const Inputs &in, int zone) const {
     if (in.heaters[h].mode == HeaterMode::OFF || !linked_to(in.heaters[h].links, zone))
       continue;
     bool witnessed = false;
-    for (int w = 0; w < this->nz_ && !witnessed; w++)
+    for (int w = 0; w < this->zones() && !witnessed; w++)
       witnessed = w != zone && linked_to(in.heaters[h].links, w) && this->zone_fresh(w, in.now) &&
                   this->zone_heaters_off_(in, w);
     if (!witnessed)
@@ -445,7 +552,7 @@ bool Controller::zone_heaters_off_(const Inputs &in, int z) const {
 /// Heater `h` is linked to at least one zone, and every zone it's linked to is reporting.
 bool Controller::links_reporting_(const Inputs &in, int h) const {
   int linked = 0;
-  for (int z = 0; z < this->nz_; z++) {
+  for (int z = 0; z < this->zones(); z++) {
     if (!linked_to(in.heaters[h].links, z))
       continue;
     linked++;
@@ -478,6 +585,50 @@ void Controller::close_scram_if_safe_(const Inputs &in) {
   this->scram_closed_ = true;
   this->scram_close_ms_ = in.now;
   this->scram_reason_ = "Normal";
+  this->io_.scram_reason(this->scram_reason_);
+}
+
+// ---------------------------------------------------------------------------
+// Manual relay test: hold the SCRAM relay open or closed by hand, outputs at 0
+// ---------------------------------------------------------------------------
+bool Controller::manual_relay_(const Inputs &in) const {
+  return in.tests.relay_test != RelayTest::AUTOMATIC && !this->relay_test_timed_out_;
+}
+
+void Controller::track_relay_test_(const Inputs &in) {
+  if (in.tests.relay_test == RelayTest::AUTOMATIC) {
+    if (this->relay_test_since_ != 0)
+      this->log_("Manual relay test ended");
+    this->relay_test_since_ = 0;
+    this->relay_test_timed_out_ = false;
+    return;
+  }
+  if (this->relay_test_since_ == 0) {
+    this->relay_test_since_ = in.now != 0 ? in.now : 1;
+    this->log_(in.tests.relay_test == RelayTest::HELD_OPEN
+                   ? "Manual relay test: SCRAM relay held open"
+                   : "Manual relay test: SCRAM relay held closed, outputs at 0");
+  }
+  if (!this->relay_test_timed_out_ && elapsed(in.now, this->relay_test_since_, RELAY_TEST_MAX_MS)) {
+    this->relay_test_timed_out_ = true;
+    this->log_("Manual relay test ended after 30 min: back to normal control");
+  }
+}
+
+void Controller::hold_relay_for_test_(const Inputs &in) {
+  // A latched trip always wins. Close only once every output is at 0 and every aux relay has
+  // dropped, so the contacts never make onto a load.
+  bool want =
+      in.tests.relay_test == RelayTest::HELD_CLOSED && !this->persist_.scram_latched && !this->any_aux_closed_();
+  for (int h = 0; h < this->nh_ && want; h++)
+    want = this->out_[h].applied() <= 0.0f;
+  if (want == this->relay_on_)
+    return;
+  this->set_relay_(want);
+  this->scram_closed_ = want;
+  if (want)
+    this->scram_close_ms_ = in.now;
+  this->scram_reason_ = "Manual relay test";
   this->io_.scram_reason(this->scram_reason_);
 }
 
@@ -521,7 +672,7 @@ void Controller::update_alarms_(const Inputs &in) {
   std::vector<std::string> items;
   if (this->persist_.scram_latched)
     items.push_back("SCRAM tripped: " + this->scram_reason_);
-  for (int z = 0; z < this->nz_; z++) {
+  for (int z = 0; z < this->zones(); z++) {
     std::string zone = this->zone_alarm_(in, z);
     if (!zone.empty())
       items.push_back(std::move(zone));
@@ -549,6 +700,10 @@ void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &item
   }
   if (in.watcher_fitted && !in.watcher_ok && !this->watcher_test_)
     items.emplace_back("Watcher not allowing heating");
+  if (in.watcher_fitted && in.watcher_behind)
+    items.emplace_back("Watcher hasn't taken the latest settings");
+  if (this->manual_relay_(in))
+    items.emplace_back("Manual relay test on: heaters at 0, aux off");
   if (!in.job_faults.empty())
     items.push_back(in.job_faults);
   if (this->clock_battery_fault_)
@@ -560,12 +715,13 @@ void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &item
 
 /// The alarm for zone `z` ("" if none).
 std::string Controller::zone_alarm_(const Inputs &in, int z) const {
+  const std::string &name = this->zs_[z].name;
   if (!this->zone_fresh(z, in.now) && elapsed(in.now, this->boot_ms_, this->t_.alarm_boot_grace))
-    return format(this->stuck_[z].stuck() ? "Zone %d probe stuck" : "Zone %d probe not reporting", z + 1);
+    return name + (this->zs_[z].stuck.stuck() ? " probe stuck" : " probe not reporting");
   if (this->zone_below_min(z))
-    return format("Zone %d below min", z + 1);
+    return name + " below min";
   if (this->zone_at_max(z))
-    return format("Zone %d at max", z + 1);
+    return name + " at max";
   return "";
 }
 
@@ -575,9 +731,9 @@ std::string Controller::self_test_summary() const {
     items.emplace_back("SCRAM relay stuck closed");
   if (this->relay_.fault() == RelayFault::NO_MAINS)
     items.emplace_back("No mains at dimmer with SCRAM on");
-  for (int z = 0; z < this->nz_; z++)
-    if (this->stuck_[z].stuck())
-      items.push_back(format("Zone %d probe stuck", z + 1));
+  for (const Zone &z : this->zs_)
+    if (z.stuck.stuck())
+      items.push_back(z.name + " probe stuck");
   if (this->clock_battery_fault_)
     items.emplace_back("Clock lost time: check DS3231 battery");
   if (this->relay_.fault() == RelayFault::WATCHER_STUCK)
@@ -624,7 +780,7 @@ void Controller::set_aux_(int a, bool on) {
 // included. Each one closes only once SCRAM has closed and settled, so SCRAM never makes onto an
 // aux load, and opens before SCRAM does: on a trip, for the proof test, and when it isn't wanted.
 void Controller::step_aux(const Inputs &in) {
-  const bool powered = this->heater_power_ok_(in.now);
+  const bool powered = this->heater_power_ok_(in.now) && !this->manual_relay_(in);
   for (int a = 0; a < this->naux_; a++)
     this->set_aux_(a, powered && aux_wanted(in, a));
 }
@@ -668,7 +824,7 @@ void Controller::finish_tunes_(const Inputs &in) {
     this->tuning_[h] = false;
     TuneRecord &rec = this->persist_.tuned[h];
     rec.tuned = true;
-    rec.links = in.heaters[h].links.fingerprint();
+    rec.links = this->links_key_(in, h);
     rec.peers = this->tune_peers_start_[h].fingerprint();
     rec.hold = this->tune_start_power_[h];
     rec.target = pid.target();
@@ -704,11 +860,11 @@ void Controller::start_tune_if_due_(const Inputs &in) {
       why = "requested";
     } else if (in.auto_tune && in.time_valid && this->tune_hold_since_[h] != 0 &&
                elapsed(in.now, this->tune_hold_since_[h], this->t_.tune_hold)) {
-      const TuneSituation now{links[h].fingerprint(), zone_peers(h, links, modes).fingerprint(), this->hold_power_[h],
+      const TuneSituation now{this->links_key_(in, h), zone_peers(h, links, modes).fingerprint(), this->hold_power_[h],
                               this->reg_target_[h], in.utc_day};
       why = tune_reason(this->persist_.tuned[h], now, this->t_.retune_days);
       if (why != nullptr &&
-          (!in.scheduled_at || !schedule_flat(links[h], this->nz_, in.minute_of_day, in.scheduled_at)))
+          (!in.scheduled_at || !schedule_flat(links[h], this->zones(), in.minute_of_day, in.scheduled_at)))
         why = nullptr;
     }
     if (why != nullptr) {

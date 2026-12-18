@@ -1,27 +1,36 @@
-# What this controller has: 3 zones (one per probe), 4 heaters (one per dimmer channel), 4 aux
-# relays and 8 jobs, with their starting settings. Each line makes one set of entities from the
-# part files beside it. Hardware-independent: the hardware package supplies the probes' sensors
-# (z<n>_temp, z<n>_humidity), dimmer channels (dim<n>), relays and clocks.
+# What this controller has: 4 heaters (one per dimmer channel) and 4 aux relays, fixed by the
+# board. Zones (one per probe) and jobs are set up on the controller's page and kept on the
+# device: add, change and remove them there, with no rebuild. Hardware-independent: the hardware
+# package supplies the dimmer channels (dim<n>), relays, clocks and the probes' RS485 bus.
+
+substitutions:
+  # The probes the device starts with on its first boot with this firmware (set with
+  # probe-readdress). Ignored once the device has its own list: change zones on the page.
+  probe1_address: "1"
+  probe2_address: "2"
+  probe3_address: "3"
 
 packages:
   core: !include core.yaml
-  zone1: !include {file: zone.yaml, vars: {n: 1, min: 20, max: 45, schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"}}
-  zone2: !include {file: zone.yaml, vars: {n: 2, min: 20, max: 40, schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"}}
-  zone3: !include {file: zone.yaml, vars: {n: 3, min: 18, max: 36, schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"}}
-  # Heater n starts linked to zone n; heater 4 to none.
-  heater1: !include {file: heater.yaml, vars: {n: 1, link_z1: RESTORE_DEFAULT_ON, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_OFF}}
-  heater2: !include {file: heater.yaml, vars: {n: 2, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_ON, link_z3: RESTORE_DEFAULT_OFF}}
-  heater3: !include {file: heater.yaml, vars: {n: 3, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_ON}}
-  heater4: !include {file: heater.yaml, vars: {n: 4, link_z1: RESTORE_DEFAULT_OFF, link_z2: RESTORE_DEFAULT_OFF, link_z3: RESTORE_DEFAULT_OFF}}
+  heater1: !include {file: heater.yaml, vars: {n: 1}}
+  heater2: !include {file: heater.yaml, vars: {n: 2}}
+  heater3: !include {file: heater.yaml, vars: {n: 3}}
+  heater4: !include {file: heater.yaml, vars: {n: 4}}
   aux1: !include {file: aux-relay.yaml, vars: {n: 1}}
   aux2: !include {file: aux-relay.yaml, vars: {n: 2}}
   aux3: !include {file: aux-relay.yaml, vars: {n: 3}}
   aux4: !include {file: aux-relay.yaml, vars: {n: 4}}
-  job1: !include {file: job.yaml, vars: {n: 1, definition: "name=Lights;run=window;from=08:00;to=20:00;do=aux1"}}
-  job2: !include {file: job.yaml, vars: {n: 2, definition: ""}}
-  job3: !include {file: job.yaml, vars: {n: 3, definition: ""}}
-  job4: !include {file: job.yaml, vars: {n: 4, definition: ""}}
-  job5: !include {file: job.yaml, vars: {n: 5, definition: ""}}
-  job6: !include {file: job.yaml, vars: {n: 6, definition: ""}}
-  job7: !include {file: job.yaml, vars: {n: 7, definition: ""}}
-  job8: !include {file: job.yaml, vars: {n: 8, definition: ""}}
+
+viv_schedule:
+  # Only for the device's first boot with this firmware, when it has no zone or job list yet.
+  # A device that ran the firmware with fixed zones and jobs keeps its own: each zone's min, max,
+  # schedule and heater links, and each "Job N"'s text and on/off, are read from what that
+  # firmware stored (docs/getting-started.md, "Updating from fixed zones and jobs").
+  first_boot:
+    zones:
+      - {name: "Zone 1", address: "${probe1_address}", min: 20, max: 45, heaters: [1], schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"}
+      - {name: "Zone 2", address: "${probe2_address}", min: 20, max: 40, heaters: [2], schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"}
+      - {name: "Zone 3", address: "${probe3_address}", min: 18, max: 36, heaters: [3], schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"}
+    jobs:
+      - "name=Lights;run=window;from=08:00;to=20:00;do=aux1"
+    old_job_slots: 8

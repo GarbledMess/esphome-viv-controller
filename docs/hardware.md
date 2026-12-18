@@ -15,11 +15,11 @@ device config to change it.
 | Dimmer channels (heaters 1–4) | 5, 6, 7, 15 | Dimmer **D1**, **D2**, **D3**, **D4** |
 | SCRAM relay (on the dimmer's live feed) | 16 | DFR0251 #1 **D** |
 | Aux 1–4 | 17, 8, SDA 9, SCL 10 | DFR0251 #2–#5 **D** |
-| Box fan 3 (optional, box-fans.yaml) | 18 | Fan control wire. Glitches high at power-up, so a fan here may blip on for a moment; nothing else goes on it |
 | RS485 TX / RX | 40 / 41 | RS485 board **RXD** / **TXD** |
 | I²C SDA / SCL (DS3231) | 1 / 2 | DS3231 **D** / **C** |
 | Watcher "allows heating" (optional) | 39 (input) | C3 SuperMini **6** |
-| Watcher proof-test request (optional) | 42 | C3 SuperMini **7** |
+| Serial to the watcher (optional) | 42 (out) | C3 SuperMini **7** |
+| Serial from the watcher (optional) | 18 (in) | C3 SuperMini **10**. 18 glitches high at power-up, harmless on an input |
 | Box fans 1 and 2 (optional, box-fans.yaml) | TXD0 43, RXD0 44 | Fan control wires (fan + to 5 V, − to GND) |
 | Box sensor (optional, box-fans.yaml) | 1 / 2 (shared with the DS3231) | AHT20 module **SDA** / **SCL**, its power from 3V3 |
 | Piezo buzzer (optional) | 3 | PS1240, other leg to GND (3 is a strapping pin, so nothing with a pull resistor goes on it) |
@@ -46,7 +46,7 @@ to the GND rail so the bus shares a reference with the probes (they take their 5
 the controller). Keep its Vin on 3V3, so its TXD (into the LOLIN and the watcher) is 3.3 V. Its
 "B+" is the B line (B− on most boards).
 
-Mains: supply live → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → **switched live**. The switched live feeds the dimmer's AC-IN live and every aux relay's COM, so a SCRAM trip or a watcher cut removes power from the heaters and all four aux outputs: any aux can run a heat source. If your dimmer board has more than one AC-IN terminal, feed them all from the switched live. Only the IRM-20-5 (through F1) and the watcher relay take the unswitched live. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
+Mains: supply live → 10 A time-delay inlet fuse (covers everything in the box) → live bus → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → **switched live**. The switched live feeds the dimmer's AC-IN live and every aux relay's COM, so a SCRAM trip or a watcher cut removes power from the heaters and all four aux outputs: any aux can run a heat source. If your dimmer board has more than one AC-IN terminal, feed them all from the switched live. Only the IRM-20-5 (through F1, a 1 A time-delay fuse for its own branch) and the watcher relay take the unswitched live from the live bus. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
 
 Probe ports: four GX16-4 panel connectors (pins on the box), all on the one RS485 bus.
 
@@ -57,7 +57,7 @@ Probe ports: four GX16-4 panel connectors (pins on the box), all on the one RS48
 | 3 | RS485 A |
 | 4 | RS485 B |
 
-- Any port takes one probe or a star hub at the vivarium feeding several. Every probe needs its own address, across all ports (8 at most).
+- Any port takes one probe or a star hub at the vivarium feeding several. Every probe needs its own address, across all ports (8 at most, for the 5 V supply). Each probe is a zone on the controller's page, by its address; the controller polls them itself.
 - Keep the total cable under about 50 m. No termination resistors.
 - Switch off before plugging or unplugging a probe: GX16 pins can short 5 V to GND as they mate. The PTC limits it to that port either way.
 - Check 5 V at the furthest probe (4.8 V or more). A PTC drops a little with several probes behind it, so spread big stars across ports.
@@ -95,8 +95,8 @@ address is fixed at 0x38, so it can share the DS3231's bus (0x68); the BMP280 si
 the box will do.
 
 **Fans.** 5 V fans with their own control wire, such as the Pi Hut 30 mm "software controllable"
-fan (0.2 A max each): + to 5 V, − to GND, control wire to pin 43 (and 44, 18 for a second and
-third). All the fan pins switch together. Before relying on it, measure what the control wire
+fan (0.2 A max each): + to 5 V, − to GND, control wire to pin 43 (and 44 for a second; pin 18
+now carries the watcher's answers, so two is the most). Both fan pins switch together. Before relying on it, measure what the control wire
 draws at 3.3 V: the listing doesn't say, and a LOLIN pin is only meant for a few mA.
 
 | Setting (main board) | Default | What it does |
@@ -108,12 +108,13 @@ draws at 3.3 V: the listing doesn't say, and a LOLIN pin is only meant for a few
 The fans fail on: no reading from the sensor for 2 minutes and they run. A silent sensor doesn't
 trip the main board's SCRAM; the watcher covers that.
 
-| Setting (watcher) | Default | What it does |
+| Setting (watcher, on the controller's page: Tests, Independent watcher) | Default | What it does |
 |---|---|---|
-| Controller box watcher cut-off | 65 °C (40–70) | The watcher cuts heater power at this box temperature |
-| Controller box watched | on | Off: the watcher ignores the box sensor |
+| Controller box cut-off ("Watcher box cut-off") | 65 °C (40–70) | The watcher cuts heater power at this box temperature |
 
-The watcher treats its box sensor like a watched zone: it waits for a first reading before
+The controller sends the cut-off to the watcher with the rest of its settings. A fitted box
+sensor is always watched; to stop watching it, leave `watcher-box-sensor.yaml` out of the
+watcher's config. The watcher treats its box sensor like a watched zone: it waits for a first reading before
 allowing heating, and cuts if it hears nothing for 10 minutes. Its sensor goes on the C3
 SuperMini's pins 3 (SDA) and 4 (SCL), which sit next to its 3.3 and G pins, so the module's four
 wires go to four adjacent pins.

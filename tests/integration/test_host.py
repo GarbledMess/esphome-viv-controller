@@ -25,8 +25,8 @@ def test_boots_and_heats(device):
             await ha.wait_state("Heater power (SCRAM closed)", True, timeout=40)
             await ha.wait_state("Self-test", "All OK")
             await ha.wait_state("SCRAM reason", "Normal")
-            await ha.wait_for(lambda: (ha.states.get("Zone 1 temperature") or 0) > 25, 60, "zone 1 warming")
-            assert ha.states["Zone 1 current target"] == 30
+            # Zones are the page's list now, with no entities of their own: heater 1 regulates on zone 1.
+            await ha.wait_for(lambda: (ha.states.get("Heater 1 regulated temperature") or 0) > 25, 60, "zone 1 warming")
 
     run(scenario())
 
@@ -45,13 +45,16 @@ def test_relay_proof_test(device):
 def test_job_switches_an_aux_relay(device):
     async def scenario():
         async with FakeHomeAssistant() as ha:
-            ha.text("Job 2", "name=Lights;run=always;do=aux1")
-            ha.switch("Job 2 enabled", True)
+            await ha.action("set_job", name="Lamp", definition="run=always;do=aux1", enabled=True)
             await ha.wait_state("Aux 1 relay", True, timeout=15)
-            await ha.wait_state("Job 2 running", True)
+            await ha.wait_log("Lamp on: always")
             ha.select("Aux 1 mode", "Off")
             await ha.wait_state("Aux 1 relay", False, timeout=10)
             ha.select("Aux 1 mode", "Jobs")
+            await ha.wait_state("Aux 1 relay", True, timeout=10)
+            await ha.action("remove_job", name="Lamp")  # removed: nothing asks for the relay any more
+            await ha.wait_state("Aux 1 relay", False, timeout=10)
+            await ha.wait_log("Job removed: Lamp")
 
     run(scenario())
 
@@ -59,8 +62,9 @@ def test_job_switches_an_aux_relay(device):
 def test_job_calls_home_assistant_and_checks_it_switched(device):
     async def scenario():
         async with FakeHomeAssistant() as ha:
-            ha.text("Job 1", "name=Fan;run=when;if=z1t>21;do=ha;entity=fan.viv_fan")
-            ha.switch("Job 1 enabled", True)
+            await ha.action(
+                "set_job", name="Fan", definition="run=when;if=z1t>21;do=ha;entity=fan.viv_fan", enabled=True
+            )
             call = await ha.wait_call(
                 lambda c: c.service == "homeassistant.turn_on" and dict(c.data).get("entity_id") == "fan.viv_fan",
                 20,
@@ -68,10 +72,8 @@ def test_job_calls_home_assistant_and_checks_it_switched(device):
             )
             assert call.call_id  # asks for confirmation
             ha.set_ha_state("fan.viv_fan", "on")
-            await ha.wait_state("Job 1 running", True)
-            await ha.wait_for(
-                lambda: "didn't" not in (ha.states.get("Job 1 status") or ""), 10, "no feedback fault on job 1"
-            )
+            await asyncio.sleep(25)  # past the 20 s it has to show
+            assert not any("didn't turn on" in line for line in ha.logs), "a feedback fault on the fan job"
 
     run(scenario())
 
@@ -80,8 +82,9 @@ def test_job_reads_a_home_assistant_entity(device):
     async def scenario():
         async with FakeHomeAssistant() as ha:
             ha.set_ha_state("sensor.room_temperature", "19.0")
-            ha.text("Job 3", "name=Cold;run=when;if=ha:sensor.room_temperature<18;do=aux2")
-            ha.switch("Job 3 enabled", True)
+            await ha.action(
+                "set_job", name="Cold", definition="run=when;if=ha:sensor.room_temperature<18;do=aux2", enabled=True
+            )
             await ha.wait_for(
                 lambda: any(e == "sensor.room_temperature" for e, _ in ha.subscribed),
                 20,
@@ -148,11 +151,10 @@ def test_manual_trip_and_set_heater_links(device):
             await ha.wait_state("SCRAM reason", "Manual test trip")
             ha.press("SCRAM reset")
             await ha.wait_state("SCRAM tripped", False, timeout=10)
-            await ha.action("set_heater_links", heater=4, zones=[1, 3])
-            await ha.wait_state("Heater 4 linked to zone 1", True, timeout=5)
-            await ha.wait_state("Heater 4 linked to zone 3", True)
+            await ha.action("set_heater_links", heater=4, zones=[1, 3])  # zones by id
+            await ha.wait_log("Heater 4 heats: Zone 1 / Zone 3", timeout=5)
             await ha.action("set_zone_schedule", zone=3, schedule="00:00=26")
-            await ha.wait_state("Zone 3 schedule", "00:00=26/linear/0", timeout=5)
+            await ha.wait_log("Zone 3 schedule set: 00:00=26/linear/0", timeout=5)
 
     run(scenario())
 

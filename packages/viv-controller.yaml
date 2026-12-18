@@ -5,8 +5,15 @@
 #
 #     external_components:
 #       - source: github://GarbledMess/esphome-viv-controller@main
+#         refresh: always
 #     packages:
-#       viv: github://GarbledMess/esphome-viv-controller/packages/viv-controller.yaml@main
+#       viv:
+#         url: https://github.com/GarbledMess/esphome-viv-controller
+#         ref: main
+#         files: [packages/viv-controller.yaml]
+#         refresh: always
+#
+#   (refresh: always, or ESPHome reuses a day-old copy and can build the old code.)
 #
 #   With the ESPHome command line and no instance: packages/standalone/viv-controller.yaml.
 #
@@ -15,7 +22,7 @@
 #
 # Covers: zone/heater linking, self-tuning PID per heater, per-zone schedules with ramp styles,
 # min/max limits, manual mode, jobs (aux relays or Home Assistant actions on a schedule or a
-# condition), SCRAM and self-tests, 24 h history, microSD logging, the /schedule page, and Home
+# condition), SCRAM and self-tests, 24 h history, microSD logging, the web page, and Home
 # Assistant integration (native API and actions). The logic is in components/; this YAML and
 # the files it includes only say what's connected where.
 
@@ -38,18 +45,42 @@ wifi:
 web_server:
   port: 80
   version: 3
-  # Entity controls at /, in sections (Status, each zone and heater, ...), schedule editor and
-  # graphs at /schedule. The page at / is served from the controller itself, not from
-  # oi.esphome.io, so it works with no internet.
+  # The controller's page is at the device's address (/), served by viv_schedule; /schedule (its
+  # old address) redirects there. ESPHome's own entity page, in sections (Status, each zone and
+  # heater, ...), is at /?entities, served from the controller itself, not from oi.esphome.io, so
+  # it works with no internet. The log stays on (log: true) because the page's Device log tab
+  # reads it from /events.
   local: true
   ota: false   # firmware updates only via the encrypted ESPHome OTA
-  # Login for every page and API on the device, including /schedule, /api/* and /logs
+  # Login for every page and API on the device, including /, /ui/*, /api/*, /events and /logs
   # (custom handlers registered with add_handler() go through the same check). Digest
   # authentication: the password is never sent over the network in plain form.
   auth:
     type: digest
     username: !secret web_username
     password: !secret web_password
+
+# Home Assistant's entities for each zone and job (temperature, humidity, target and probe fault;
+# running, status, on/off and run now) are made when the firmware is built, from the zones and jobs
+# set up on the controller's page: the build reads them from the running controller, with the
+# page's login, and keeps a copy for when it can't reach it. After adding, renaming or removing a
+# zone or job, the page says Home Assistant is behind until you rebuild and install. The controller
+# is found at <device name>.local; set host: if your network needs its IP.
+viv_schedule:
+  ha_entities_from:
+    username: !secret web_username
+    password: !secret web_password
+  # What the independent watcher watches, worked out here (the probe of every zone a heater heats,
+  # with each one's cut-off) and sent to it over the wire between them (pins 42 and 18) while
+  # "Independent watcher fitted" is on.
+  watcher:
+    uart_id: uart_watcher
+    test:
+      id: watcher_test
+      name: "Watcher proof test"
+    fitted: watcher_fitted
+    margin: scram_margin
+    box_cut_off: watcher_box_cut
 
 sensor:
   - platform: wifi_signal

@@ -125,8 +125,8 @@ class FakeHomeAssistant:
     def text(self, name: str, value: str) -> None:
         self.client.text_command(self.by_name[name].key, value)
 
-    async def action(self, name: str, **data) -> None:
-        await self.client.execute_service(self.services[name], data)
+    async def action(self, service: str, /, **data) -> None:
+        await self.client.execute_service(self.services[service], data)
 
     async def fake(self, what: str, heater: int = 0, flag: bool = True) -> None:
         await self.action("fake", what=what, heater=heater, flag=flag)
