@@ -71,25 +71,26 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 **Find probes** asks every address from 1 to 247 once, in between the zones' own readings (which
 carry on as normal), and takes about 3 minutes. Probes already in a zone are always listed.
 
-XY-MD02s come set to address 1, so several new ones on the bus at once all answer together and
-garble each other. Add them one at a time:
+**Adding a probe:** plug it in. Every XY-MD02 comes set to address 1, and the controller checks
+address 1 every 3 seconds. When a probe answers there on its own, it's given the lowest address no
+zone and no listed probe uses (2, then 3, …), and shows on the page as **New probe**. An XY-MD02
+takes a new address at its next power-on, so unplug it and plug it back in: it then shows as that
+probe, ready for **Add as zone**. Address 1 is never a zone's, and nothing is given it, so it's
+always free for the next new probe.
 
-1. Plug in one new probe and press **Find probes**: it shows up at address 1.
-2. Open it, **Change its address to** a free number, and press **Change**.
-3. Unplug the probe and plug it back in: an XY-MD02 takes its new address at its next power-on.
-   (The page tries the new address for a few seconds and says if it's already answering.)
-4. **Find probes** again: it's now at its new address. **Add as zone** opens a new zone with that
-   address filled in.
-5. Repeat for the next probe.
+**Plug new probes in one at a time.** Two or more new ones plugged in together all answer at address
+1 at once, so none can be read or told apart: the page says so, and nothing is changed until all
+but one are unplugged. (XY-MD02s have no serial number or other way to tell them apart on the bus.)
 
-A probe is never left at address 1: a new probe plugged in later would answer together with it.
-A probe found at address 1 offers **Give it address N and add as zone** instead of Add as zone,
-and a zone whose probe is already at 1 offers **Move it and <zone> to address N**: the probe is
-told its new address and the zone follows it at once (its heaters are at 0 until the probe,
-unplugged and plugged back in, answers there).
+You can still give any probe another address yourself (**Change its address to**, 2–247).
 
-A new controller starts with no zones. The three in `packages/controller/vivarium.yaml` are only
-carried over from the firmware before zones moved onto the page.
+Changing the address of a probe a zone uses takes the zone with it: the zone's heaters are at 0
+until the probe, unplugged and plugged back in, answers at its new address.
+
+A new controller has no zones and no jobs: there are none until you add them. Earlier firmware
+set up Zone 1–3 and a "Lights" job by itself on every controller; the first start with this one
+removes them where they're still as that firmware made them (a zone still named "Zone N", the job's
+text unchanged). Their heaters go to 0 first. A zone you renamed or a job you changed is kept.
 
 If more than one probe answers at the same address, their replies collide and none can be read.
 **Find probes** (and the zones' own readings) notice a reply that comes back garbled and the page
@@ -101,6 +102,29 @@ another Find probes) usually shows them.
 
 `packages/probe-readdress.yaml` (a one-off firmware just for re-addressing) is no longer needed,
 but still works.
+
+A zone set up on address 1 by earlier firmware keeps working, but while one does, new probes aren't
+given addresses: move it (**Change its address to**) to turn that back on.
+
+## Names
+
+Everything can be given a name of its own, up to 24 characters: zones and jobs (their own forms),
+and heaters, aux relays and probes (**Name**, at the top of each one's settings). The name is kept
+on the controller and used everywhere: the page, the event log, alarms, SCRAM's reasons and job
+labels. Clearing a heater's or relay's name puts it back to its own ("Heater 2", "Aux 1"); a probe
+with no name is called by its address. A probe keeps its name when its address changes, and adding
+a named probe as a zone starts the zone with the probe's name. A new probe is named once it has an
+address of its own.
+
+Home Assistant's heater and aux relay entities take the name at the next build ("Basking lamp
+mode" for what was "Heater 1 mode"), as the zones' and jobs' do: the page says Home Assistant is
+behind until then. A renamed entity is a new one to Home Assistant (a new entity id): automations
+and dashboards using the old one need changing, and the old one is left unavailable to remove. No two
+heaters or relays can share a name, or take another's own name ("Heater 2").
+
+The page's sections (Overview's status, the Settings sections, each heater's and aux relay's
+settings) come from the controller (`/api/sections`, recorded when the firmware is built), not from
+ESPHome's web server, which from ESPHome 2026.12 no longer makes them.
 
 ## Adding, changing and removing zones
 

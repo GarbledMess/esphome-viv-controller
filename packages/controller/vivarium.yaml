@@ -3,13 +3,6 @@
 # device: add, change and remove them there, with no rebuild. Hardware-independent: the hardware
 # package supplies the dimmer channels (dim<n>), relays, clocks and the probes' RS485 bus.
 
-substitutions:
-  # The probes the device starts with on its first boot with this firmware (set with
-  # probe-readdress). Ignored once the device has its own list: change zones on the page.
-  probe1_address: "1"
-  probe2_address: "2"
-  probe3_address: "3"
-
 packages:
   core: !include core.yaml
   heater1: !include {file: heater.yaml, vars: {n: 1}}
@@ -22,16 +15,8 @@ packages:
   aux4: !include {file: aux-relay.yaml, vars: {n: 4}}
 
 viv_schedule:
-  # Only for the device's first boot with this firmware, when it has no zone or job list yet.
-  # A new controller starts with no zones (add them on the page); these are only carried over for
-  # a device that ran the firmware with fixed zones, which keeps its own: each zone's min, max,
-  # schedule and heater links, and each "Job N"'s text and on/off, are read from what that
-  # firmware stored (docs/getting-started.md, "Updating from fixed zones and jobs").
+  # The controller starts with no zones and no jobs: you add them on the page. Only a device that
+  # ran the firmware with fixed "Job N" slots keeps what it typed into them, once (docs/
+  # getting-started.md, "Updating from fixed zones and jobs").
   first_boot:
-    zones:
-      - {name: "Zone 1", address: "${probe1_address}", min: 20, max: 45, heaters: [1], schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"}
-      - {name: "Zone 2", address: "${probe2_address}", min: 20, max: 40, heaters: [2], schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"}
-      - {name: "Zone 3", address: "${probe3_address}", min: 18, max: 36, heaters: [3], schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"}
-    jobs:
-      - "name=Lights;run=window;from=08:00;to=20:00;do=aux1"
     old_job_slots: 8

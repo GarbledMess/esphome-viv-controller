@@ -50,11 +50,14 @@ function drawCharts() {
 }
 
 /** The views that list things, brought up to date (state, entities or jobs changed). */
-/** The quiet notice that Home Assistant's per-zone and per-job entities are behind the lists. */
+/** The quiet notice that Home Assistant's entities are behind the lists or the names (they're
+ *  made, or named, when the firmware is built). */
 function renderHaNotice() {
   const behind = app.state.ha?.behind === true;
   show($('#zhanote'), behind);
   show($('#jhanote'), behind);
+  show($('#hhanote'), behind);
+  show($('#ahanote'), behind);
 }
 
 function renderLists() {

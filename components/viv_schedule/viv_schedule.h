@@ -32,6 +32,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <utility>
 #include <mutex>
 #ifdef USE_TEXT
 #include "esphome/components/text/text.h"
@@ -73,7 +74,10 @@ struct RelayStats {
 };
 
 struct RelayConfig {
-  std::string name;
+  std::string name;                   ///< its own, fixed ("Heater 2", "Aux 1")
+  std::string label;                  ///< what it's called on the page and in the log: its own name, or `name`
+  std::string entity_prefix;          ///< its entities' names start with this (set at build)
+  std::vector<std::string> entities;  ///< its entities' names (an aux relay's; set at build)
   switch_::Switch *sw{nullptr};
   bool last{false};
   uint32_t on_since_ms{0};
@@ -103,7 +107,10 @@ struct StartingZone {
 };
 
 struct HeaterConfig {
-  std::string name;
+  std::string name;                   ///< its own, fixed ("Heater 2", "Aux 1")
+  std::string label;                  ///< what it's called on the page and in the log: its own name, or `name`
+  std::string entity_prefix;          ///< its entities' names start with this (set at build)
+  std::vector<std::string> entities;  ///< its entities' names (set at build)
   sensor::Sensor *output{nullptr};
 };
 
@@ -132,6 +139,9 @@ class ScheduleWebHandler : public AsyncWebHandler {
   void post_schedule_(AsyncWebServerRequest *request);
   void post_watcher_(AsyncWebServerRequest *request);
   void post_probes_(AsyncWebServerRequest *request);
+  void post_names_(AsyncWebServerRequest *request);
+  using PostHandler = void (ScheduleWebHandler::*)(AsyncWebServerRequest *);
+  static PostHandler post_handler(const std::string &u);
 #ifdef VIV_SD
   void serve_file_(AsyncWebServerRequest *request, const std::string &name, bool csv);
   void serve_raw_(AsyncWebServerRequest *request, const std::string &path, const std::string &name, const char *type);
@@ -258,7 +268,6 @@ class VivSchedule : public PollingComponent
   void add_starting_job(const std::string &text) { this->starting_jobs_.push_back(text); }
   /// How many "Job N" slots the firmware before this one had (their stored text is imported).
   void set_old_job_slots(int n) { this->old_job_slots_ = n; }
-  void set_zones_on_a_new_controller(bool on) { this->zones_on_new_ = on; }
   /// The fixed hardware: how many heaters and aux relays (set by viv_control at its setup).
   void set_hardware(int heaters, int aux);
 
@@ -289,6 +298,24 @@ class VivSchedule : public PollingComponent
   void set_zone_state(int index, bool fresh, float target);
   /// Called just before a zone is removed (viv_control sets its heaters to 0).
   void set_zone_removing_handler(std::function<void(uint16_t)> &&f) { this->zone_removing_ = std::move(f); }
+
+  // --- Names you give the heaters, relays and probes (names_glue.cpp) ---
+  /// Called with each heater's name now, and again whenever one changes (viv_control passes it on
+  /// to the controller, for its messages and alarms).
+  void set_heater_name_handler(std::function<void(int, const std::string &)> &&f);
+  /// kind "heater" or "relay" (`which`: 1-based) or "probe" (`which`: its address). An empty name
+  /// puts a heater or relay back to its own ("Heater 2") and takes a probe's away.
+  std::string queue_name(const std::string &kind, long which, const std::string &name);
+  /// At build: the heater or relay whose own name is `own` has entities named `names`, all
+  /// starting with `prefix` (its own name, or the one it was given when the firmware was built).
+  void set_entity_names(const std::string &own, const std::string &prefix, std::vector<std::string> names);
+  /// At build, in page order: a section of the page and its entities' names (/api/sections).
+  void add_section(const std::string &name, std::vector<std::string> entities) {
+    this->sections_.push_back({name, std::move(entities)});
+  }
+  std::string sections_json() const;
+  /// A probe's name, or "" if it has none.
+  std::string probe_name(uint8_t address) const;
   /// Main loop: apply a change to the zones (op "add", "edit" or "remove"). Returns "" or why not.
   std::string apply_zone_change(const std::string &op, const viv_core::ZoneDef &z);
   /// Main loop: heater `h` (0-based) heats these zones (ids). Returns "" or why not.
@@ -372,6 +399,8 @@ class VivSchedule : public PollingComponent
   void add_relay(const std::string &name, switch_::Switch *sw) {
     RelayConfig r;
     r.name = name;
+    r.label = name;
+    r.entity_prefix = name;
     r.sw = sw;
     this->relays_.push_back(r);
   }
@@ -391,6 +420,8 @@ class VivSchedule : public PollingComponent
   void add_heater(const std::string &name, sensor::Sensor *out) {
     HeaterConfig h;
     h.name = name;
+    h.label = name;
+    h.entity_prefix = name;
     h.output = out;
     this->heaters_.push_back(h);
   }
@@ -457,7 +488,8 @@ class VivSchedule : public PollingComponent
   const ZoneRuntime *fresh_zone_(uint16_t id) const;
   void first_boot_zones_();
   bool add_starting_zone_(size_t k);
-  bool had_zone_(size_t k);
+  void remove_old_starters_();
+  bool remove_old_zone_(uint16_t id);
   int starting_links_(size_t k, std::vector<std::vector<uint16_t>> &links);
   ZoneRuntime make_runtime_(uint16_t id, const std::string &schedule);
   void save_zone_(uint16_t id);
@@ -543,6 +575,15 @@ class VivSchedule : public PollingComponent
   void watcher_tick_(uint32_t now);
   void probes_tick_();
   std::string readdress_problem_(long from, long to);
+  void load_names_();
+  void apply_name_(const std::string &kind, int which, const std::string &name);
+  std::string own_name_(const std::string &kind, long which) const;
+  std::string name_taken_(const std::string &self, const std::string &name) const;
+  std::string queue_probe_name_(long address, const std::string &t);
+  std::pair<std::string, std::string> rename_output_(bool heater, int i, const std::string &name);
+  std::pair<std::string, std::string> rename_probe_(uint8_t a, const std::string &name);
+  void save_probe_names_();
+  void move_probe_name_(uint8_t from, uint8_t to);
   float scram_margin_now_() const;
   void add_watcher_json_(JsonObject o);
   void add_watcher_zone_json_(JsonObject o, const viv_core::ZoneDef &z, const WatcherStatus &s) const;
@@ -563,11 +604,13 @@ class VivSchedule : public PollingComponent
   viv_core::ZoneList zones_;
   std::vector<ZoneRuntime> zrt_;  // same order as zones_
   std::vector<StartingZone> starting_zones_;
-  bool zones_on_new_{false};  // first_boot: the starting zones even with nothing carried over
   std::function<void(uint16_t)> zone_removing_;
   std::vector<uint16_t> sd_zone_ids_;                 // the zones in the SD log's columns (fixed at boot)
   std::map<std::string, ESPPreferenceObject> prefs_;  // by key, made once each
   std::vector<HeaterConfig> heaters_;
+  std::function<void(int, const std::string &)> heater_named_;
+  std::map<uint8_t, std::string> probe_names_;                              // under lists_mutex_
+  std::vector<std::pair<std::string, std::vector<std::string>>> sections_;  // set at build
   std::vector<RelayConfig> relays_;
   std::vector<RelayStats> relay_stats_;  // one per relay
   std::vector<ESPPreferenceObject> relay_prefs_;

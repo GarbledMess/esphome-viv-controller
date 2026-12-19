@@ -14,7 +14,7 @@ void LampCheck::clear_faults_(const Input &in, const Log &log) {
     this->fault_temp_ = std::min(this->fault_temp_, in.temp);
     if (in.applied >= LAMP_RECOVER_POWER && in.temp > this->fault_temp_ + LAMP_RECOVER_RISE) {
       this->fault_ = LampFault::NONE;
-      log(format("Heater %d heating again", this->heater_ + 1));
+      log(this->name_ + " heating again");
     }
   }
   if (this->fault_ == LampFault::CANT_REACH && !std::isnan(in.target) && in.temp >= in.target - LAMP_REACHED)
@@ -63,7 +63,7 @@ void LampCheck::watch_full_(const Input &in, uint32_t now, const Timing &t, cons
     this->phase_ = Phase::OFF_CHECK;
     this->since_ = now;
     this->temp_ = in.temp;
-    log(format("Heater %d at full power for %s without warming: off for %s to check its lamp", this->heater_ + 1,
+    log(format("%s at full power for %s without warming: off for %s to check its lamp", this->name_.c_str(),
                duration(t.lamp_watch).c_str(), duration(t.lamp_off).c_str()));
   }
 }
@@ -71,20 +71,20 @@ void LampCheck::watch_full_(const Input &in, uint32_t now, const Timing &t, cons
 /// The off check is over: how much further the zone fell than the trend it was already on (a
 /// dead lamp's zone was already cooling; a working lamp's zone falls faster once it's off).
 void LampCheck::judge_off_check_(const Input &in, uint32_t now, const Timing &t, const Log &log) {
-  const int n = this->heater_ + 1;
+  const char *n = this->name_.c_str();
   const float expected = this->temp_ + this->slope_ * (static_cast<float>(now - this->since_) / MINUTE_MS);
   const float drop = expected - in.temp;
   this->phase_ = Phase::WATCHING;
   this->next_ = now + t.lamp_retry;
   if (drop >= LAMP_EXTRA_DROP) {
     this->fault_ = LampFault::CANT_REACH;
-    log(format("Heater %d works (zone fell %.1f C more with it off) but can't reach target", n, drop));
+    log(format("%s works (zone fell %.1f C more with it off) but can't reach target", n, drop));
     return;
   }
   this->fault_ = LampFault::NO_HEAT;
   this->fault_temp_ = in.temp;
   log(
-      format("SELF-TEST FAULT: heater %d gives no heat (switching it off changed nothing): lamp blown or "
+      format("SELF-TEST FAULT: %s gives no heat (switching it off changed nothing): lamp blown or "
              "unplugged, or dimmer channel dead",
              n));
 }

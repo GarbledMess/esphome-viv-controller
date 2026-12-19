@@ -2,7 +2,8 @@
 // Test-only: a simulated vivarium for the host build (tests/integration). Lamps heat zones,
 // probes answer as they would on the RS485 bus, the relays and the watcher behave like the real ones, and Home
 // Assistant (the test) can break things through the "fake" action. fake("box", <°C>, true) sets the controller box
-// temperature; fake("json") logs the page's /api/state in numbered pieces ("json <i>/<n> <text>").
+// temperature; fake("name", h, on) names heater h "Basking lamp" (off: its own name again) as the page does;
+// fake("json") logs the page's /api/state in numbered pieces ("json <i>/<n> <text>").
 
 #include <array>
 #include <string>

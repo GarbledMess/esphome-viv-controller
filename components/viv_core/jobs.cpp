@@ -708,6 +708,12 @@ std::vector<Named> numbered(const char *prefix, int n) {
   return out;
 }
 
+/// What heater `h` (0-based) is called: its own name, or "Heater <h + 1>".
+static std::string heater_label(const Limits &limits, int h) {
+  const bool named = h < static_cast<int>(limits.heater_names.size()) && !limits.heater_names[h].empty();
+  return named ? limits.heater_names[h] : "Heater " + std::to_string(h + 1);
+}
+
 std::string source_name(const Job &j, const Source &s, const Limits &limits) {
   switch (s.kind) {
     case Src::HA:
@@ -721,7 +727,7 @@ std::string source_name(const Job &j, const Source &s, const Limits &limits) {
     case Src::DEV:
       return name_in(limits.zones, s.idx, "Zone") + " above target";
     case Src::HEAT:
-      return "Heater " + std::to_string(s.idx + 1) + " output";
+      return heater_label(limits, s.idx) + " output";
     case Src::ALARM:
       return "Any alarm";
     case Src::SCRAM:

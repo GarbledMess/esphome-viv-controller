@@ -554,6 +554,7 @@ label.raw { margin-top: 12px; }
 .setting .saved:empty { min-width: 0; }
 .setting .saved.err { color: var(--danger); }
 .setting select { max-width: 17em; }
+.setting.name input { width: 14em; }
 
 /* The watcher card: what it reports can be long, so its rows give the value the room. */
 .watcher .wstatus .setting { grid-template-columns: auto minmax(0, 1fr); }
@@ -566,6 +567,7 @@ label.raw { margin-top: 12px; }
   .setting:not(.ro) { grid-template-columns: minmax(0, 1fr); }
   .setting:not(.ro) .control { grid-row: auto; grid-column: 1; justify-self: stretch; flex-wrap: wrap; }
   .setting select { flex: 1 1 12em; width: 100%; max-width: 100%; }
+  .setting.name input { flex: 1 1 10em; }
 }
 
 .chip {
@@ -585,7 +587,7 @@ label.raw { margin-top: 12px; }
 .chip.off { color: var(--mute); }
 
 .result { margin-top: 12px; font-size: 14px; color: var(--mute); overflow-wrap: anywhere; }
-.note { margin: 12px 0 0; font-size: 14px; color: var(--mute); }
+.note { position: relative; margin: 12px 0 0; font-size: 14px; color: var(--mute); }
 
 .days { display: flex; gap: 6px; flex-wrap: wrap; }
 .days label { position: relative; }
@@ -675,6 +677,13 @@ label.raw { margin-top: 12px; }
   line-height: 1.4;
   white-space: normal;
 }
+
+/* A note's tip ("Why") is often at the end of a line: it opens under the note, as wide as the note,
+   so it can't run off the side of the screen. */
+.note .tip { position: static; }
+
+.note .tip:not([data-tip=""]):hover::after,
+.note .tip:not([data-tip=""]):focus::after { left: 0; right: 0; width: auto; max-width: none; }
 
 /* ---------------------------------------------------------------------------------------
    Narrow screens

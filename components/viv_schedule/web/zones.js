@@ -58,9 +58,9 @@ function lampRow(ht, i) {
   bar.classList.add(`bg-${seriesClass(i)}`);
   bar.style.setProperty('--at', `${out ?? 0}%`);
   return h('div', { class: 'lamp-row' },
-    h('span', {}, ht.name),
+    h('span', {}, ht.label || ht.name),
     h('span', { class: 'pct' }, out === null ? '–' : `${out.toFixed(0)} %`),
-    h('span', { class: 'bar-track', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': out ?? 0, 'aria-label': `${ht.name} output` }, bar));
+    h('span', { class: 'bar-track', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': out ?? 0, 'aria-label': `${ht.label || ht.name} output` }, bar));
 }
 
 const figure = (value, label) => h('div', { class: 'figure' }, h('b', {}, value), h('span', {}, label));
@@ -196,7 +196,7 @@ export function drawLast24h() {
       pts: rows.map((r) => [r[0], r[1 + firstOutput + i]]), c: cssVar(seriesVar(i)), w: 1.6,
     })),
   });
-  fill($('#outleg'), app.state.heaters.map((ht, i) => legendItem(seriesClass(i), `${ht.name} output`)));
+  fill($('#outleg'), app.state.heaters.map((ht, i) => legendItem(seriesClass(i), `${ht.label || ht.name} output`)));
 }
 
 /** Why the device would refuse these steps, or "" if it wouldn't. */

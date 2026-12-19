@@ -26,7 +26,7 @@ export function renderLog() {
     $('#relays'),
     (app.state.relays || []).map((r) =>
       h('tr', {},
-        h('td', {}, r.name),
+        h('td', {}, r.label || r.name),
         h('td', { class: r.on ? 'on' : 'st' }, r.on ? 'On' : 'Off'),
         h('td', { class: 'num' }, String(r.count)),
         h('td', { class: 'num' }, r.hours === null ? '–' : r.hours.toFixed(1)))),

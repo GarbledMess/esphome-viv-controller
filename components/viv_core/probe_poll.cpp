@@ -86,7 +86,47 @@ ProbePoller::Frame ProbePoller::next_request(uint32_t now) {
     return this->ask_(d.address, Ask::POLL, now);
   }
   f = this->verify_due_(now);
+  if (f.empty())
+    f = this->new_probe_due_(now);
   return f.empty() ? this->scan_due_(now) : f;
+}
+
+/// Address 1, for a newly plugged-in probe: not while a zone uses it (one that did before zones
+/// couldn't), nor while a probe given an address from there is still waiting to be power-cycled
+/// (it still answers at 1 until then).
+ProbePoller::Frame ProbePoller::new_probe_due_(uint32_t now) {
+  const bool waiting_for_replug = this->re_from_ == PROBE_NEW_ADDRESS &&
+                                  (this->re_state_ == Readdress::PENDING || this->re_state_ == Readdress::CHECKING ||
+                                   this->re_state_ == Readdress::NOT_YET);
+  if (this->polled_(PROBE_NEW_ADDRESS) || waiting_for_replug || !reached(now, this->new_next_))
+    return {};
+  this->new_next_ = now + NEW_PROBE_EVERY_MS;
+  return this->ask_(PROBE_NEW_ADDRESS, Ask::NEW, now);
+}
+
+uint8_t ProbePoller::next_free() const {
+  for (int a = PROBE_NEW_ADDRESS + 1; a <= PROBE_ADDRESS_MAX; a++) {
+    const auto address = static_cast<uint8_t>(a);
+    const bool found = std::any_of(this->found_.begin(), this->found_.end(),
+                                   [address](const ProbeAnswer &f) { return f.address == address; });
+    if (!found && !this->polled_(address))
+      return address;
+  }
+  return 0;
+}
+
+/// A new probe answered at address 1, on its own: it's given the next free address.
+void ProbePoller::new_probe_answered_() {
+  const uint8_t to = this->next_free();
+  if (to != 0)
+    this->readdress(PROBE_NEW_ADDRESS, to);
+}
+
+/// No longer listed (an address that's gone quiet).
+void ProbePoller::forget_(uint8_t address) {
+  this->found_.erase(std::remove_if(this->found_.begin(), this->found_.end(),
+                                    [address](const ProbeAnswer &f) { return f.address == address; }),
+                     this->found_.end());
 }
 
 ProbePoller::Frame ProbePoller::ask_(uint8_t address, Ask why, uint32_t now) {
@@ -112,7 +152,8 @@ ProbePoller::Frame ProbePoller::readdress_due_(uint32_t now) {
 }
 
 ProbePoller::Frame ProbePoller::verify_due_(uint32_t now) {
-  if (this->re_state_ != Readdress::CHECKING || !reached(now, this->re_next_))
+  const bool checking = this->re_state_ == Readdress::CHECKING || this->re_state_ == Readdress::NOT_YET;
+  if (!checking || !reached(now, this->re_next_))
     return {};
   this->re_tries_++;
   return this->ask_(this->re_to_, Ask::VERIFY, now);
@@ -145,7 +186,7 @@ void ProbePoller::start_scan() {
 bool ProbePoller::readdress(uint8_t from, uint8_t to) {
   const auto valid = [](uint8_t a) { return a >= 1 && a <= PROBE_ADDRESS_MAX; };
   const bool busy = this->re_state_ == Readdress::PENDING || this->re_state_ == Readdress::CHECKING;
-  if (!valid(from) || !valid(to) || from == to || busy || this->is_garbled_(from))
+  if (!valid(from) || !valid(to) || to == PROBE_NEW_ADDRESS || from == to || busy || this->is_garbled_(from))
     return false;
   this->re_from_ = from;
   this->re_to_ = to;
@@ -208,8 +249,11 @@ bool ProbePoller::feed(uint8_t b, uint32_t now, ProbeAnswer &out) {
   this->remember_(out);  // the zones' probes are always listed, with their latest reading
   if (this->waiting_for_ == Ask::VERIFY)
     this->re_state_ = Readdress::DONE;
+  const bool is_new = this->waiting_for_ == Ask::NEW;
   this->set_garbled_(r.addr, false);
   this->finish_(now);
+  if (is_new)
+    this->new_probe_answered_();
   return true;
 }
 
@@ -223,19 +267,33 @@ bool ProbePoller::timed_out(uint32_t now, ProbeAnswer &out) {
     return false;
   out = {this->waiting_, false, 0.0f, 0.0f};
   const Ask why = this->waiting_for_;
-  if (this->heard_ >= GARBLED_MIN_BYTES)
+  const bool garbled = this->heard_ >= GARBLED_MIN_BYTES;
+  if (garbled)
     this->set_garbled_(this->waiting_, true);
-  if (why == Ask::VERIFY) {
-    this->re_next_ = now + READDRESS_RETRY_MS;
-    if (this->re_tries_ >= READDRESS_TRIES)
-      this->re_state_ = Readdress::NOT_YET;
-  } else if (why == Ask::POLL && !this->is_used_(this->waiting_)) {
-    for (Due &d : this->due_)
-      if (d.address == this->waiting_)
-        d.next = this->asked_ms_ + POLL_UNUSED_RETRY_MS;
-  }
+  if (why == Ask::NEW && !garbled)
+    this->forget_(PROBE_NEW_ADDRESS);  // nothing new there (any more)
+  else if (why == Ask::VERIFY)
+    this->verify_missed_(now);
+  else if (why == Ask::POLL)
+    this->poll_missed_();
   this->finish_(now);
   return why == Ask::POLL;  // a scan's or a check's silence is no zone's business
+}
+
+/// The changed address didn't answer: tried again soon, then (power-cycle it) every few seconds.
+void ProbePoller::verify_missed_(uint32_t now) {
+  if (this->re_tries_ >= READDRESS_TRIES)
+    this->re_state_ = Readdress::NOT_YET;
+  this->re_next_ = now + (this->re_state_ == Readdress::NOT_YET ? READDRESS_WAIT_MS : READDRESS_RETRY_MS);
+}
+
+/// A zone's probe didn't answer: one no heater uses is only asked again after a while.
+void ProbePoller::poll_missed_() {
+  if (this->is_used_(this->waiting_))
+    return;
+  for (Due &d : this->due_)
+    if (d.address == this->waiting_)
+      d.next = this->asked_ms_ + POLL_UNUSED_RETRY_MS;
 }
 
 }  // namespace esphome::viv_core

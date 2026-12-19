@@ -15,6 +15,9 @@ namespace viv_schedule {
 
 namespace {
 
+const char *const NEW_ADDRESS_TAKEN =
+    "address 1 is where new probes arrive: the controller gives each one an address of its own";
+
 const char *readdress_text(viv_core::Readdress r) {
   switch (r) {
     case viv_core::Readdress::PENDING:
@@ -50,10 +53,16 @@ void VivSchedule::probes_tick_() {
   doc["scanning"] = p.scanning();
   doc["at"] = p.scan_position();
   doc["max"] = viv_core::PROBE_ADDRESS_MAX;
+  doc["next"] = p.next_free();  // what a new probe at address 1 would be given
   JsonArray found = doc["found"].to<JsonArray>();
   for (const viv_core::ProbeAnswer &a : p.found()) {
     JsonObject o = found.add<JsonObject>();
     o["address"] = a.address;
+    const std::string name = this->probe_name(a.address);
+    if (name.empty())
+      o["name"] = nullptr;
+    else
+      o["name"] = name;
     set_tenths(o, "temp", a.temperature);
     set_tenths(o, "rh", a.humidity);
     const viv_core::ZoneDef *z = this->zones_.by_address(a.address);
@@ -106,6 +115,8 @@ std::string VivSchedule::readdress_problem_(long from, long to) {
     return "addresses are 1 to 247";
   if (from == to)
     return "that's already its address";
+  if (to == viv_core::PROBE_NEW_ADDRESS)
+    return NEW_ADDRESS_TAKEN;
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
     if (this->zones_.by_address(static_cast<uint8_t>(to)) != nullptr)
@@ -126,8 +137,10 @@ std::string VivSchedule::queue_readdress(long from, long to) {
   const auto f = static_cast<uint8_t>(from);
   const auto t = static_cast<uint8_t>(to);
   this->defer([this, f, t]() {
-    if (this->probes_->readdress(f, t))
-      this->log_event("Probe " + std::to_string(f) + " asked to change to address " + std::to_string(t));
+    if (!this->probes_->readdress(f, t))
+      return;
+    this->move_probe_name_(f, t);
+    this->log_event("Probe " + std::to_string(f) + " asked to change to address " + std::to_string(t));
   });
   return "";
 }
@@ -151,6 +164,7 @@ std::string VivSchedule::queue_probe_move(long from, long to) {
       this->log_event("Probe move refused: another address change is still going on");
       return;
     }
+    this->move_probe_name_(f, z.address);
     if (this->apply_zone_change("edit", z).empty())
       this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " +
                       std::to_string(z.address) + ": unplug it and plug it back in");

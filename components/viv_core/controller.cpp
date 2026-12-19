@@ -53,8 +53,10 @@ Controller::Controller(int zones, int heaters, int aux, ControllerIo &io, const 
   }
 
   this->out_.assign(this->nh_, OutputStage());
-  for (int h = 0; h < this->nh_; h++)
+  for (int h = 0; h < this->nh_; h++) {
     this->lamp_.emplace_back(h);
+    this->heater_names_.push_back("Heater " + std::to_string(h + 1));
+  }
   this->demand_.assign(this->nh_, 0.0f);
   this->reg_target_.assign(this->nh_, NAN);
   this->reg_temp_.assign(this->nh_, NAN);
@@ -105,7 +107,8 @@ void Controller::removing_zone(uint16_t id) {
       continue;
     this->out_[h].cut();
     this->io_.set_dimmer(h, 0.0f);
-    this->log_(format("Heater %d set to 0: %s, a zone it heats, removed", h + 1, this->zs_[z].name.c_str()));
+    this->log_(
+        format("%s set to 0: %s, a zone it heats, removed", this->heater_name(h).c_str(), this->zs_[z].name.c_str()));
   }
 }
 
@@ -465,6 +468,7 @@ ZoneState Controller::zone_state_(const Inputs &in, int z) const {
   }
   if (s.linked != 1)
     s.only_heater = -1;
+  s.only_heater_name = s.only_heater >= 0 ? this->heater_names_[s.only_heater].c_str() : nullptr;
   return s;
 }
 
@@ -680,7 +684,7 @@ void Controller::update_alarms_(const Inputs &in) {
   for (int h = 0; h < this->nh_; h++) {
     const char *lamp = lamp_fault_text(this->lamp_[h].fault());
     if (lamp != nullptr)
-      items.push_back(format("Heater %d %s", h + 1, lamp));
+      items.push_back(format("%s %s", this->heater_name(h).c_str(), lamp));
   }
   this->device_alarms_(in, items);
 
@@ -740,9 +744,10 @@ std::string Controller::self_test_summary() const {
     items.emplace_back("Watcher relay stuck closed");
   for (int h = 0; h < this->nh_; h++) {
     if (this->lamp_[h].fault() == LampFault::NO_HEAT)
-      items.push_back(format("Heater %d gives no heat (lamp blown or unplugged, or dimmer channel dead)", h + 1));
+      items.push_back(
+          format("%s gives no heat (lamp blown or unplugged, or dimmer channel dead)", this->heater_name(h).c_str()));
     if (this->lamp_[h].fault() == LampFault::STUCK_ON)
-      items.push_back(format("Heater %d dimmer channel stuck on", h + 1));
+      items.push_back(format("%s dimmer channel stuck on", this->heater_name(h).c_str()));
   }
   return items.empty() ? std::string("All OK") : join(items);
 }
@@ -832,7 +837,7 @@ void Controller::finish_tunes_(const Inputs &in) {
     this->io_.save();
     this->release_peers_(nullptr);
     this->tuning_heater_ = -1;
-    this->log_(format("Heater %d self-tune done after %.1f h: kp %.4f, ki %.6f", h + 1,
+    this->log_(format("%s self-tune done after %.1f h: kp %.4f, ki %.6f", this->heater_name(h).c_str(),
                       static_cast<float>(in.now - this->tune_start_ms_[h]) / HOUR_MS, g.kp, g.ki));
   }
   // Heaters held for a test are released if the tuned heater leaves Auto or the test runs too
@@ -914,8 +919,8 @@ void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, con
   this->tune_start_power_[h] = hold;
   this->tune_peers_start_[h] = peers;
   this->tune_hold_since_[h] = 0;
-  this->log_(format("Heater %d self-tune started (%s) at %.1f C: relay %.0f-%.0f %% power%s", h + 1, why, pid.target(),
-                    band.negative * 100.0f, band.positive * 100.0f,
+  this->log_(format("%s self-tune started (%s) at %.1f C: relay %.0f-%.0f %% power%s", this->heater_name(h).c_str(),
+                    why, pid.target(), band.negative * 100.0f, band.positive * 100.0f,
                     !peers.empty() ? ", heaters sharing its zones held" : ""));
 }
 
@@ -957,7 +962,7 @@ void Controller::request_retune(int heater) {
   // Queued: started as soon as the heater is in Auto with power and a live probe (it doesn't
   // wait for a flat schedule).
   this->tune_request_[heater] = true;
-  this->log_(format("Heater %d retune requested", heater + 1));
+  this->log_(format("%s retune requested", this->heater_name(heater).c_str()));
 }
 
 void Controller::silence_buzzer() {
@@ -984,6 +989,13 @@ void Controller::network_time_synced() {
     this->persist_.rtc_ever_set = true;
     this->io_.save();
   }
+}
+
+void Controller::set_heater_name(int h, const std::string &name) {
+  if (h < 0 || h >= this->nh_)
+    return;
+  this->heater_names_[h] = name.empty() ? "Heater " + std::to_string(h + 1) : name;
+  this->lamp_[h].set_name(this->heater_names_[h]);
 }
 
 }  // namespace esphome::viv_core

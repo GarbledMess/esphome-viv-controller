@@ -143,6 +143,16 @@ TEST_CASE("jobs engine: new limits re-read every job, so one naming a removed zo
   CHECK(e.status(0, 0) == "Error: if: e.g. z1h<60, z2t>32, alarm, !job2, ha:sensor.room_temperature<18");
 }
 
+TEST_CASE("jobs: a heater's own name in labels") {
+  Limits lim;
+  lim.zones = {{4, "Basking"}};
+  const jobs::Job j = jobs::parse_job("run=when;if=h2>50;do=aux1", lim);
+  REQUIRE(j.valid);
+  CHECK(jobs::source_name(j, j.src, lim) == "Heater 2 output");
+  lim.heater_names = {"Basking lamp", "Cool end mat", "", ""};
+  CHECK(jobs::source_name(j, j.src, lim) == "Cool end mat output");
+}
+
 TEST_CASE("jobs: zones and jobs by id and by name") {
   Limits lim;
   lim.zones = {{4, "Basking"}};
@@ -173,4 +183,14 @@ TEST_CASE("lists fingerprint: changes with an id or a name, not with anything el
   CHECK(f != lists_fingerprint({{1, "Hot end"}, {2, "Cool side"}}, jobs_));
   CHECK(f != lists_fingerprint(zones, {}));
   CHECK(f != lists_fingerprint({{1, "Hot end"}}, {{2, "Cool end"}, {1, "Lights"}}));  // a zone isn't a job
+}
+
+TEST_CASE("jobs: naming a heater or relay changes the lists' fingerprint; no names leaves it as it was") {
+  const std::vector<jobs::Named> zones{{1, "Hot end"}};
+  const std::vector<jobs::Named> js{{3, "Lights"}};
+  const uint32_t before = lists_fingerprint(zones, js);
+  CHECK(lists_fingerprint(zones, js, {}) == before);
+  const uint32_t named = lists_fingerprint(zones, js, {{1, "Basking lamp"}});
+  CHECK(named != before);
+  CHECK(lists_fingerprint(zones, js, {{1, "Basking light"}}) != named);
 }

@@ -23,6 +23,10 @@ static constexpr uint32_t ZONE_MAGIC_V1 = 0x565A5231;     // "VZR1"
 static constexpr uint32_t ZONE_MAGIC = 0x565A5232;        // "VZR2"
 static constexpr uint32_t LINKS_MAGIC = 0x564C4B31;       // "VLK1"
 static const char *const ZONE_INDEX_KEY = "viv_zones_v1";
+static const char *const CLEANED_KEY = "viv_cleaned_v1";  // the starters below were removed
+/// What earlier firmware set up by itself on every controller: Zone 1-3 (ids 1-3) and this job.
+static constexpr uint16_t OLD_STARTING_ZONES = 3;
+static const char *const OLD_STARTING_JOB = "name=Lights;run=window;from=08:00;to=20:00;do=aux1";
 static const char *const ZONE_KEY_V1 = "viv_zone_v1_";        // + zone id: before the watcher cut-off
 static const char *const ZONE_KEY = "viv_zone_v2_";           // + zone id
 static const char *const LINKS_KEY = "viv_links_v1_h";        // + heater number
@@ -202,8 +206,6 @@ void VivSchedule::read_links_(int h) {
 void VivSchedule::first_boot_zones_() {
   std::vector<std::vector<uint16_t>> links(this->zones_.heaters());
   for (size_t k = 0; k < this->starting_zones_.size(); k++) {
-    if (!this->zones_on_new_ && !this->had_zone_(k))
-      continue;  // a new controller starts with no zones: they're added on the page
     this->add_starting_zone_(k);
     this->starting_links_(k, links);
   }
@@ -214,26 +216,7 @@ void VivSchedule::first_boot_zones_() {
   for (const ZoneDef &z : this->zones_.zones())
     this->save_zone_(z.id);
   this->save_zone_index_();
-  this->log_event(this->zones_.size() > 0 ? "Zones carried over from the previous firmware"
-                                          : "No zones yet: add them on the page");
-}
-
-/// Whether the firmware before this one had starting zone k (0-based): it stored a schedule, a
-/// min or max, or a heater link for it. A new controller has none, and starts with no zones.
-bool VivSchedule::had_zone_(size_t k) {
-  const auto id = static_cast<uint16_t>(k + 1);
-  ZoneScheduleStore sched{};
-  if (this->pref_(id_key(SCHEDULE_KEY, id), sizeof(sched)).load(&sched) && sched.magic == STORE_MAGIC)
-    return true;
-  const std::string label = "Zone " + std::to_string(k + 1);
-  float v = NAN;
-  if (old_number(label + " min temperature", v) || old_number(label + " max temperature", v))
-    return true;
-  bool on = false;
-  for (int h = 0; h < this->zones_.heaters(); h++)
-    if (old_switch("Heater " + std::to_string(h + 1) + " linked to zone " + std::to_string(k + 1), on))
-      return true;
-  return false;
+  this->log_event(this->zones_.size() > 0 ? "Starting zones set up" : "No zones yet: add them on the page");
 }
 
 /// Starting zone k (0-based), id k + 1, with the min and max the old entities stored if they're
@@ -395,6 +378,9 @@ bool VivSchedule::has_zone(uint16_t id) {
 // ---------------------------------------------------------------------------
 std::string VivSchedule::queue_zone_change(const std::string &op, const ZoneDef &z) {
   std::string err;
+  if (op != "remove" && z.address == viv_core::PROBE_NEW_ADDRESS)
+    return "address 1 is where new probes arrive (the controller gives each one an address of its own): "
+           "pick the probe's own address";
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
     if (op == "add")
@@ -492,7 +478,7 @@ std::string VivSchedule::apply_zone_remove_(uint16_t id) {
   this->jobs_limits_changed_();
   std::string heaters;
   for (const int h : unlinked)
-    heaters += (heaters.empty() ? "" : " / ") + this->heaters_[h].name;  // the event log has no commas
+    heaters += (heaters.empty() ? "" : " / ") + this->heaters_[h].label;  // the event log has no commas
   this->log_event("Zone removed: " + name + (heaters.empty() ? "" : "; set to 0 and unlinked: " + heaters));
   return "";
 }
@@ -522,8 +508,44 @@ std::string VivSchedule::apply_links(int h, const std::vector<uint16_t> &ids) {
   std::string names;
   for (const uint16_t id : this->zones_.links(h))
     names += (names.empty() ? "" : " / ") + this->zones_.find(id)->name;  // the event log has no commas
-  this->log_event(this->heaters_[h].name + " heats: " + (names.empty() ? std::string("no zone") : names));
+  this->log_event(this->heaters_[h].label + " heats: " + (names.empty() ? std::string("no zone") : names));
   return "";
+}
+
+/// Once (main loop, after start-up): removes the zones and job that earlier firmware set up by
+/// itself on every controller, where they're still as it made them (a zone still named "Zone N"
+/// with id N; the job's text unchanged) and the YAML no longer lists them. Removing a zone sets
+/// its heaters to 0 first, so this only ever takes heat away.
+void VivSchedule::remove_old_starters_() {
+  uint8_t done = 0;
+  ESPPreferenceObject &flag = this->pref_(CLEANED_KEY, sizeof(done));
+  if (flag.load(&done) && done == 1)
+    return;
+  int removed = 0;
+  for (uint16_t id = 1; id <= OLD_STARTING_ZONES; id++)
+    removed += this->remove_old_zone_(id) ? 1 : 0;
+  std::vector<uint16_t> jobs;
+  for (const viv_core::JobDef &j : this->jobs_list_.jobs())
+    if (j.text == OLD_STARTING_JOB && this->starting_jobs_.empty())
+      jobs.push_back(j.id);
+  for (const uint16_t id : jobs)
+    removed += this->apply_job_remove_(id).empty() ? 1 : 0;
+  done = 1;
+  flag.save(&done);
+  global_preferences->sync();
+  if (removed > 0)
+    this->log_event("Removed " + std::to_string(removed) + " zones and jobs the firmware had set up by itself");
+}
+
+bool VivSchedule::remove_old_zone_(uint16_t id) {
+  const std::string name = "Zone " + std::to_string(id);
+  const ZoneDef *z = this->zones_.find(id);
+  if (z == nullptr || z->name != name)
+    return false;  // gone, or renamed: yours
+  for (const StartingZone &sz : this->starting_zones_)
+    if (sz.name == name)
+      return false;  // the YAML still asks for it (the host tests)
+  return this->apply_zone_remove_(id).empty();
 }
 
 }  // namespace viv_schedule

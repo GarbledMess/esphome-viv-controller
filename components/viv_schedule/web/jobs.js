@@ -26,8 +26,11 @@ const sourceOf = (v) => (v.startsWith('ha:') ? ['ha', v.slice(3)] : [v, '']);
 const spaced = (s) => (s || '').split(',').join(', ');
 const range = (n) => Array.from({ length: n }, (_, k) => k + 1);
 
-/** Heater n by its name (from /api/state), e.g. "Lamp 1". */
-const heaterName = (n) => app.state?.heaters[n - 1]?.name || `Heater ${n}`;
+/** Heater n by the name it's been given (from /api/state), e.g. "Basking lamp". */
+const heaterName = (n) => app.state?.heaters[n - 1]?.label || `Heater ${n}`;
+
+/** Aux relay n by the name it's been given. */
+const auxName = (n) => app.state?.relays?.find((r) => r.name === `Aux ${n}`)?.label || `Aux relay ${n}`;
 
 /** The readings a job can use, for this controller: [[code, label]]. Zones and other jobs by id,
  *  shown by name. */
@@ -396,7 +399,7 @@ export function jobSummaries() {
 function setLimitOptions() {
   setOptions($('#jsrc'), sources());
   setOptions($('#jdo'), [
-    ...range(limits.aux).map((n) => [`aux${n}`, `Aux relay ${n}`]),
+    ...range(limits.aux).map((n) => [`aux${n}`, auxName(n)]),
     ['ha', 'Something in Home Assistant'],
     ['sound', 'Only the buzzer'],
   ]);

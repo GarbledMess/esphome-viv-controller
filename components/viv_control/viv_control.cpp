@@ -139,6 +139,9 @@ void VivControl::setup() {
       [this](const std::string &tune) { this->ctl_->play_if_allowed(tune, this->buzzer_mode_now_()); });
   // A zone being removed: its heaters to 0 before their links go.
   this->sched_->set_zone_removing_handler([this](uint16_t id) { this->ctl_->removing_zone(id); });
+  // The names given to the heaters on the page, for the controller's messages and alarms.
+  this->sched_->set_heater_name_handler(
+      [this](int h, const std::string &name) { this->ctl_->set_heater_name(h, name); });
 
   this->zc_.setup();
 
@@ -369,7 +372,7 @@ void VivControl::publish_zones_heaters_(uint32_t now) {
     const HeaterEntities &e = this->heaters_[h];
     const LampFault f = c.lamp_fault(h);
     this->publish_change_(e.lamp_fault, f == LampFault::NO_HEAT || f == LampFault::STUCK_ON,
-                          format("Heater %d lamp or dimmer fault", h + 1));
+                          c.heater_name(h) + " lamp or dimmer fault");
     publish_bs_(e.cant_reach, f == LampFault::CANT_REACH);
     publish_bs_(e.tuning, c.tuning(h));
     publish_bs_(e.no_zone, c.no_zone_linked(h));

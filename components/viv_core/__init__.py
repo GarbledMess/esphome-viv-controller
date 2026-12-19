@@ -18,9 +18,9 @@ they share: entity(), ref(), ref_id() and web_section(), which lays out the devi
 """
 
 import esphome.codegen as cg
-from esphome.const import CONF_ID, CONF_VERSION
+from esphome.const import CONF_ID, CONF_NAME, CONF_VERSION
 from esphome.const import __version__ as esphome_version
-from esphome.core import CORE
+from esphome.core import CORE, ID
 
 # From 2026.12, ESPHome builds web_server's sorting groups into fixed tables from its own YAML,
 # so a component can no longer add sections while generating code. The controller's own page (at
@@ -43,20 +43,50 @@ SECTION_ORDER = [
 ]
 
 
+def _entity_names() -> dict[str, str]:
+    """Every entity's name, by its id (from the final config: names given on the page included)."""
+    found = CORE.data.get("viv_entity_names_by_id")
+    if found is None:
+        found = {}
+        stack = [CORE.config]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                if isinstance(node.get(CONF_ID), ID) and isinstance(node.get(CONF_NAME), str):
+                    found[str(node[CONF_ID].id)] = node[CONF_NAME]
+                stack.extend(node.values())
+            elif isinstance(node, list):
+                stack.extend(node)
+        CORE.data["viv_entity_names_by_id"] = found
+    return found
+
+
+def sections() -> list[tuple[str, list[str]]]:
+    """The sections of the controller's page and their entities' names, in page order (for
+    viv_schedule's /api/sections, which its page uses on every ESPHome version)."""
+    found = CORE.data.get("viv_sections", {})
+    return [(name, info["names"]) for name, info in sorted(found.items(), key=lambda kv: kv[1]["weight"])]
+
+
 async def web_section(entity, section, number=None):
     """Shows `entity` in `section` of the device's web page, after what's already there.
 
-    Does nothing without web_server version 3 (the only one with sections), e.g. on the host
-    platform used by the end-to-end tests, or from ESPHome 2026.12 (see _RUNTIME_SECTIONS).
+    Always recorded for the controller's page (sections()). ESPHome's own entity page gets the
+    section too, with web_server version 3 (the only one with sections) before ESPHome 2026.12
+    (see _RUNTIME_SECTIONS).
     """
+    name = section if number is None else f"{section} {number}"
+    recorded = CORE.data.setdefault("viv_sections", {})
+    weight = SECTION_ORDER.index(section) * 10 + (number or 0)
+    entity_name = _entity_names().get(str(entity))
+    if entity_name is not None:
+        recorded.setdefault(name, {"weight": weight, "names": []})["names"].append(entity_name)
     ws = CORE.config.get("web_server")
     if not _RUNTIME_SECTIONS or ws is None or ws.get(CONF_VERSION) != 3:
         return
     server = await cg.get_variable(ws[CONF_ID])
-    name = section if number is None else f"{section} {number}"
     sections = CORE.data.setdefault("viv_web_sections", {})
     if name not in sections:
-        weight = SECTION_ORDER.index(section) * 10 + (number or 0)
         sections[name] = {"id": len(sections) + 1, "entities": 0}
         cg.add_define("USE_WEBSERVER_SORTING")
         cg.add(server.add_sorting_group(sections[name]["id"], name, float(weight)))

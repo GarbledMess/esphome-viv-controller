@@ -140,7 +140,7 @@ def initial_zones() -> list[dict]:
         {
             "id": n,
             "name": z,
-            "address": n,
+            "address": n + 1,  # 1 is where new probes arrive: never a zone's
             "fresh": True,
             "temp": 30.1,
             "humidity": 60.0,
@@ -187,6 +187,20 @@ def _aux_entities(n: int) -> dict[tuple[str, str], dict]:
     return {
         ("select", f"Aux {n} mode"): sel("Jobs", "Jobs", "On", "Off"),
         ("switch", f"Aux {n} relay"): {"value": False},
+    }
+
+
+def relay_state(name: str) -> dict:
+    """/api/state's relay: an aux relay's entities by name (the controller is told them at build)."""
+    aux = [n for _, n in _aux_entities(int(name[4:]))] if name.startswith("Aux ") else []
+    return {
+        "name": name,
+        "label": name,
+        "entity": name,
+        "entities": aux,
+        "on": name == "SCRAM",
+        "count": 3,
+        "hours": 120.5,
     }
 
 
@@ -287,6 +301,25 @@ def entity_json(domain: str, name: str, e: dict, detail: bool) -> dict:
     return found
 
 
+def ungrouped(e: dict) -> dict:
+    """An entity without ESPHome's section (as from ESPHome 2026.12)."""
+    return {k: v for k, v in e.items() if k not in ("sorting_group", "sorting_weight")}
+
+
+def sections_json(device: Device) -> list[dict]:
+    """GET /api/sections: the page's sections and their entities' names, in page order (the
+    firmware records them at build)."""
+    order: dict[str, tuple[int, list]] = {}
+    for (_, name), e in device.entities.items():
+        group = e.get("sorting_group")
+        if group:
+            order.setdefault(group, (e["group_weight"], []))[1].append((e.get("sorting_weight", 0), name))
+    return [
+        {"name": g, "entities": [n for _, n in sorted(members)]}
+        for g, (_, members) in sorted(order.items(), key=lambda kv: kv[1][0])
+    ]
+
+
 def event(kind: str, data) -> str:
     text = data if isinstance(data, str) else json.dumps(data)
     return f"event: {kind}\ndata: {text}\n\n"
@@ -362,9 +395,17 @@ class Device:
             # lists change (the controller compares their fingerprint with the build's).
             "ha": {"items": True, "behind": False},
             "heaters": [
-                {"name": f"Lamp {i}", "output": 40.0, "links": [i] if i <= len(ZONES) else []} for i in range(1, 5)
+                {
+                    "name": f"Heater {i}",
+                    "label": f"Lamp {i}",
+                    "entity": f"Heater {i}",
+                    "entities": [name for _, name in _heater_entities(i)],
+                    "output": 40.0,
+                    "links": [i] if i <= len(ZONES) else [],
+                }
+                for i in range(1, 5)
             ],
-            "relays": [{"name": r, "on": r == "SCRAM", "count": 3, "hours": 120.5} for r in RELAYS],
+            "relays": [relay_state(r) for r in RELAYS],
             "sd": {"present": True, "free_mb": 29800, "total_mb": 30436, "dropped": 0},
             "events": ["2026-11-18 08:00:00,Controller started"],
             "self_test": "0 12 * * *",
@@ -381,11 +422,12 @@ class Device:
         }
         self.watch_cuts: dict[int, float] = {}  # zone id -> its own cut-off
         # The probe bus: what Find probes would find (address -> reading), and the last scan.
-        self.bus = {1: (30.1, 60.0), 2: (30.1, 60.0), 3: (30.1, 60.0), 7: (24.5, 71.0)}
+        self.bus = {2: (30.1, 60.0), 3: (30.1, 60.0), 4: (30.1, 60.0), 7: (24.5, 71.0)}
         self.probes = {"available": True, "scanning": False, "at": 0, "max": PROBE_ADDRESS_MAX, "found": []}
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
         self.probes["garbled"] = []
         self.collide: set[int] = set()  # addresses where several probes answer at once
+        self.probe_names: dict[int, str] = {}  # names given to probes, by address
 
 
 WATCH_CUT_MIN = 25.0
@@ -438,8 +480,13 @@ PROBE_ADDRESS_MAX = 247
 def probes_json(device: Device) -> dict:
     """GET /api/probes: the last scan's finds, with the zone using each."""
     zones = {z["address"]: z["name"] for z in device.state["zones"]}
-    found = [{**p, "zone": zones.get(p["address"])} for p in device.probes["found"]]
-    return {**device.probes, "found": found}
+    found = [
+        {**p, "zone": zones.get(p["address"]), "name": device.probe_names.get(p["address"])}
+        for p in device.probes["found"]
+    ]
+    used = set(zones) | {p["address"] for p in found}
+    nxt = next((a for a in range(2, PROBE_ADDRESS_MAX + 1) if a not in used), 0)
+    return {**device.probes, "found": found, "next": nxt}
 
 
 def finish_scan(device: Device) -> None:
@@ -458,6 +505,7 @@ def readdress_problem(device: Device, q: dict) -> str:
     zones = {z["address"] for z in device.state["zones"]}
     problems = [
         (not 1 <= dst <= PROBE_ADDRESS_MAX or src == dst, "addresses are 1 to 247"),
+        (dst == 1, "address 1 is where new probes arrive"),
         (src in device.probes["garbled"], f"more than one probe answers at address {src}"),
         (dst in zones, f"a zone already uses probe {dst}"),
         (q["op"] == "move" and src not in zones, f"no zone uses probe {src}"),
@@ -482,6 +530,27 @@ def post_probes(device: Device, q: dict) -> tuple[dict, int]:
     device.bus[dst] = device.bus.pop(src)
     device.probes["readdress"] = {"state": "done", "from": src, "to": dst}
     finish_scan(device)
+    return {"ok": True}, 200
+
+
+def post_names(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/names: kind=heater|relay (n 1-based) or probe (n its address), name ("" resets)."""
+    kind, n, name = q.get("kind"), int(q.get("n") or 0), q.get("name", "").strip()
+    if len(name) > 24:
+        return {"error": "the name must be 1–24 ordinary characters"}, 400
+    if kind == "probe":
+        if n == 1:
+            return {"error": "a new probe is named once it has an address of its own"}, 400
+        if name:
+            device.probe_names[n] = name
+        else:
+            device.probe_names.pop(n, None)
+        return {"ok": True}, 200
+    items = device.state.get({"heater": "heaters", "relay": "relays"}.get(kind, ""), [])
+    if not 1 <= n <= len(items):
+        return {"error": f"there's no such {kind}"}, 400
+    items[n - 1]["label"] = name or items[n - 1]["name"]
+    device.state["ha"]["behind"] = True  # Home Assistant's entities are named at the next build
     return {"ok": True}, 200
 
 
@@ -637,23 +706,27 @@ def post_job(device: Device, q: dict) -> tuple[dict, int]:
     return edit_job(job, q)
 
 
+NEW_ADDRESS_REFUSED = (
+    "address 1 is where new probes arrive (the controller gives each one an address of its own): "
+    "pick the probe's own address"
+)
+
+
 def zone_problem(device: Device, q: dict, self_id: int) -> str:
-    """What the controller would refuse in a zone (zone_list.cpp), roughly."""
+    """What the controller would refuse in a zone (zone_list.cpp, zones_glue.cpp), roughly."""
     others = [z for z in device.state["zones"] if z["id"] != self_id]
     name = q.get("name", "").strip()
     address = int(q.get("address") or 0)
-    if not name:
-        return "a zone needs a name"
-    if any(z["name"].lower() == name.lower() for z in others):
-        return f"there's already a zone called {name}"
-    if not 1 <= address <= 247:
-        return "the probe address must be 1–247"
     owner = next((z for z in others if z["address"] == address), None)
-    if owner:
-        return f"probe {address} is already {owner['name']}'s"
-    if float(q["max"]) - float(q["min"]) < 1:
-        return "max must be at least 1 °C above min"
-    return ""
+    problems = [
+        (not name, "a zone needs a name"),
+        (any(z["name"].lower() == name.lower() for z in others), f"there's already a zone called {name}"),
+        (not 1 <= address <= 247, "the probe address must be 1–247"),
+        (address == 1, NEW_ADDRESS_REFUSED),
+        (owner is not None, f"probe {address} is already {owner['name'] if owner else ''}'s"),
+        (float(q.get("max") or 0) - float(q.get("min") or 0) < 1, "max must be at least 1 °C above min"),
+    ]
+    return next((text for bad, text in problems if bad), "")
 
 
 def add_zone(device: Device, q: dict) -> tuple[dict, int]:
@@ -743,6 +816,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/jobs": lambda: {"jobs": self.device.jobs, "limits": job_limits(self.device)},
             "/api/lists": lambda: lists(self.device),
             "/api/probes": lambda: probes_json(self.device),
+            "/api/sections": lambda: sections_json(self.device),
             "/api/logdata": lambda: log_data(q),
             "/api/logsummary": lambda: log_summary(q),
         }.get(url.path)
@@ -758,17 +832,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.send(entity_json(parts[0], parts[1], e, q.get("detail") == "all"))
 
     def serve_events(self):
-        """ESPHome's event stream, as the device sends it to a new client: the config, the
-        sections, every entity in full, then log lines. The mock then closes it, asking the browser
-        not to reconnect for an hour."""
+        """ESPHome's event stream, as the device sends it to a new client: the config, every
+        entity in full, then log lines. The mock then closes it, asking the browser not to
+        reconnect for an hour. As from ESPHome 2026.12 there are no sections (sorting groups):
+        the page gets them from /api/sections."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.end_headers()
         out = ["retry: 3600000\n\n", event("ping", {"title": "viv-controller", "log": True, "lang": "en"})]
-        groups = sorted({(e["group_weight"], e.get("sorting_group", "")) for e in self.device.entities.values()})
-        out += [event("sorting_group", {"name": g, "sorting_weight": w * 10}) for w, g in groups if g]
-        out += [event("state", entity_json(d, n, e, True)) for (d, n), e in self.device.entities.items()]
+        out += [event("state", ungrouped(entity_json(d, n, e, True))) for (d, n), e in self.device.entities.items()]
         out += [event("log", line) for line in LOG_LINES]
         self.wfile.write("".join(out).encode())
 
@@ -804,6 +877,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/links": post_links,
             "/api/watcher": post_watcher,
             "/api/probes": post_probes,
+            "/api/names": post_names,
         }
         if url.path in posts:
             reply, code = posts[url.path](self.device, q)

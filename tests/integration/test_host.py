@@ -225,3 +225,19 @@ def test_page_state_has_every_reading(device):
             assert state["watcher"] == {"sync": "none"}
 
     run(scenario())
+
+
+def test_a_heater_named_on_the_page_is_called_that(device):
+    """The name given to a heater is kept, used in the log and alarms, and in /api/state."""
+
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            await ha.fake("name", 1, True)
+            await ha.wait_log("Renamed: Heater 1 is now Basking lamp")
+            state = await state_json(ha)
+            assert state["heaters"][0]["label"] == "Basking lamp"
+            assert state["heaters"][0]["name"] == "Heater 1"  # its entities keep their names
+            await ha.fake("name", 1, False)
+            await ha.wait_log("Renamed: Basking lamp is now Heater 1")
+
+    run(scenario())

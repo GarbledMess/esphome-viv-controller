@@ -28,6 +28,15 @@ static constexpr uint32_t RELAY_SAVE_MINUTES = 30;            // relay statistic
 // ---------------------------------------------------------------------------
 namespace {
 
+/// A heater's or relay's entities, for the page to find them by name: "entity" (what their names
+/// start with) and "entities" (their names), as the firmware was built.
+void add_entities(JsonObject o, const std::string &prefix, const std::vector<std::string> &names) {
+  o["entity"] = prefix;
+  JsonArray list = o["entities"].to<JsonArray>();
+  for (const std::string &n : names)
+    list.add(n);
+}
+
 /// A reading rounded to `decimals`.
 double rounded(float v, int decimals) {
   const double scale = std::pow(10.0, decimals);
@@ -104,7 +113,9 @@ void VivSchedule::setup() {
   }
 
   this->load_zones_();
+  this->load_names_();  // before the jobs: their labels use the heaters' names
   this->load_jobs_();
+  this->defer([this]() { this->remove_old_starters_(); });  // once everything is set up
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
 
   this->setup_relay_stats_();
@@ -152,7 +163,7 @@ void VivSchedule::relay_switched_(size_t i, bool state) {
     this->relay_stats_[i].on_s += (millis() - r.on_since_ms) / 1000;
   }
   r.last = state;
-  this->log_event(r.name + (state ? " ON" : " OFF"));
+  this->log_event(r.label + (state ? " ON" : " OFF"));
 }
 
 #ifdef VIV_SD
@@ -168,10 +179,10 @@ void VivSchedule::setup_sd_() {
     l.names.push_back(z.name + " target");
   }
   for (auto &h : this->heaters_)
-    l.names.push_back(h.name + " output");
+    l.names.push_back(h.label + " output");
   l.n_values = static_cast<uint16_t>(l.names.size());
   for (auto &r : this->relays_)
-    l.names.push_back(r.name);
+    l.names.push_back(r.label);
   l.n_relays = static_cast<uint16_t>(this->relays_.size());
   if (!rlog::fits(l)) {
     ESP_LOGE(TAG, "SD log: %d values and %d relays are too many for the log format, not logging", l.n_values,
@@ -446,6 +457,8 @@ void VivSchedule::add_heaters_json_(JsonArray heaters) const {
   for (int h = 0; h < static_cast<int>(this->heaters_.size()); h++) {
     JsonObject o = heaters.add<JsonObject>();
     o["name"] = this->heaters_[h].name;
+    o["label"] = this->heaters_[h].label;
+    add_entities(o, this->heaters_[h].entity_prefix, this->heaters_[h].entities);
     set_number(o, "output", state_of(this->heaters_[h].output), 0);
     JsonArray links = o["links"].to<JsonArray>();
     for (const uint16_t id : this->zones_.links(h))
@@ -478,6 +491,8 @@ std::string VivSchedule::state_json() {
   for (int i = 0; i < static_cast<int>(this->relays_.size()); i++) {
     JsonObject o = relays.add<JsonObject>();
     o["name"] = this->relays_[i].name;
+    o["label"] = this->relays_[i].label;
+    add_entities(o, this->relays_[i].entity_prefix, this->relays_[i].entities);
     o["on"] = this->relays_[i].sw->state;
     o["count"] = this->relay_count(i);
     set_number(o, "hours", this->relay_on_hours(i), 1);
@@ -542,7 +557,7 @@ std::string VivSchedule::history_json(int step) {
     names.add(z.name + " target");
   }
   for (const HeaterConfig &h : this->heaters_)
-    names.add(h.name + " output");
+    names.add(h.label + " output");
   JsonArray rows = doc["rows"].to<JsonArray>();
   if (this->hist_ != nullptr && this->hist_count_ > 0) {
     // Oldest -> newest, always including the newest sample
@@ -598,7 +613,7 @@ namespace {
 
 bool is_api_get(const std::string &u) {
   return u == "/api/state" || u == "/api/history" || u == "/api/logs" || u == "/logs" || u == "/api/logdata" ||
-         u == "/api/logsummary" || u == "/api/jobs" || u == "/api/lists" || u == "/api/probes";
+         u == "/api/logsummary" || u == "/api/jobs" || u == "/api/lists" || u == "/api/probes" || u == "/api/sections";
 }
 
 void send_json(AsyncWebServerRequest *request, int code, const JsonDocument &doc) {
@@ -651,6 +666,20 @@ void WebEntry::setup() {
   web_server_base::global_web_server_base->add_handler(handler);
 }
 
+/// The handler for a POST to `u` (other than /api/schedule), or nullptr.
+ScheduleWebHandler::PostHandler ScheduleWebHandler::post_handler(const std::string &u) {
+  static const std::pair<const char *, PostHandler> HANDLERS[] = {
+      {"/api/jobs", &ScheduleWebHandler::post_job_},        {"/api/zones", &ScheduleWebHandler::post_zone_},
+      {"/api/links", &ScheduleWebHandler::post_links_},     {"/api/selftest", &ScheduleWebHandler::post_self_test_},
+      {"/api/watcher", &ScheduleWebHandler::post_watcher_}, {"/api/probes", &ScheduleWebHandler::post_probes_},
+      {"/api/names", &ScheduleWebHandler::post_names_},
+  };
+  for (const auto &h : HANDLERS)
+    if (u == h.first)
+      return h.second;
+  return nullptr;
+}
+
 bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
   char buf[AsyncWebServerRequest::URL_BUF_SIZE];
   StringRef url = request->url_to(buf);
@@ -658,8 +687,7 @@ bool ScheduleWebHandler::canHandle(AsyncWebServerRequest *request) const {
   if (request->method() == HTTP_GET)
     return is_api_get(u);
   if (request->method() == HTTP_POST)
-    return u == "/api/schedule" || u == "/api/jobs" || u == "/api/zones" || u == "/api/links" || u == "/api/selftest" ||
-           u == "/api/watcher" || u == "/api/probes";
+    return u == "/api/schedule" || post_handler(u) != nullptr;
   return false;
 }
 
@@ -668,18 +696,9 @@ void ScheduleWebHandler::handleRequest(AsyncWebServerRequest *request) {
   StringRef url = request->url_to(buf);
   const std::string u(url.c_str(), url.size());
   if (request->method() == HTTP_POST) {
-    if (u == "/api/jobs")
-      this->post_job_(request);
-    else if (u == "/api/zones")
-      this->post_zone_(request);
-    else if (u == "/api/links")
-      this->post_links_(request);
-    else if (u == "/api/selftest")
-      this->post_self_test_(request);
-    else if (u == "/api/watcher")
-      this->post_watcher_(request);
-    else if (u == "/api/probes")
-      this->post_probes_(request);
+    const auto handler = post_handler(u);
+    if (handler != nullptr)
+      (this->*handler)(request);
     else
       this->post_schedule_(request);
     return;
@@ -701,6 +720,8 @@ void ScheduleWebHandler::get_api_(AsyncWebServerRequest *request, const std::str
     json(this->parent_->jobs_json());
   } else if (u == "/api/lists") {
     json(this->parent_->lists_json());
+  } else if (u == "/api/sections") {
+    json(this->parent_->sections_json());
   } else if (u == "/api/probes") {
     json(this->parent_->probes_json());
 #ifdef VIV_SD
@@ -809,6 +830,13 @@ void ScheduleWebHandler::post_watcher_(AsyncWebServerRequest *request) {
   const std::string cut = arg(request, "cut");
   const float value = cut.empty() ? NAN : strtof(cut.c_str(), nullptr);
   reply(request, this->parent_->queue_watch_cut(id_arg(request, "zone"), value));
+}
+
+// POST /api/names: kind=heater|relay (n=1-based) or kind=probe (n=its address) & name=... ("" for
+// a heater's or relay's own name again, or no name for a probe)
+void ScheduleWebHandler::post_names_(AsyncWebServerRequest *request) {
+  reply(request,
+        this->parent_->queue_name(arg(request, "kind"), atol(arg(request, "n").c_str()), arg(request, "name")));
 }
 
 // POST /api/probes: op=scan (find every probe on the bus)

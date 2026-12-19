@@ -155,8 +155,10 @@ void VivSchedule::first_boot_jobs_() {
   for (const JobDef &j : this->jobs_list_.jobs())
     this->save_job_(j.id);
   this->save_job_index_();
-  this->log_event(carried > 0 ? "Jobs carried over from the previous firmware: " + std::to_string(added)
-                              : "Jobs set up for the first time");
+  if (carried > 0)
+    this->log_event("Jobs carried over from the previous firmware: " + std::to_string(added));
+  else
+    this->log_event(added > 0 ? "Starting jobs set up" : "No jobs yet: add them on the page");
 }
 
 void VivSchedule::save_job_(uint16_t id) {
@@ -240,6 +242,8 @@ viv_core::jobs::Limits VivSchedule::job_limits() const {
   for (const viv_core::ZoneDef &z : this->zones_.zones())
     lim.zones.push_back({z.id, z.name});
   lim.heaters = this->heater_count_;
+  for (const HeaterConfig &h : this->heaters_)
+    lim.heater_names.push_back(h.label);
   lim.aux = this->aux_count_;
   lim.jobs = this->jobs_list_.named();
   return lim;
