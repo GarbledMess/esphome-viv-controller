@@ -1,13 +1,12 @@
 // The Probes tab: every probe on the RS485 bus (GET /api/probes), found with "Find probes", which
-// zone uses each, and changing a probe's address (POST /api/probes). XY-MD02s come set to address
-// 1; the controller gives a new one there the next free address by itself (probe_poll.h), which it
-// uses from its next power-up. Several new ones at once collide at 1, and are flagged.
+// zone uses each, changing a probe's address, and freeing the addresses kept for probes that aren't
+// plugged in (POST /api/probes). XY-MD02s come set to address 1; the controller gives a new one there
+// the next free address by itself (probe_poll.h), which it uses from its next power-up.
 
 import { getJson, postForm } from './api.js';
 import { $, h, show } from './dom.js';
 import { makeItem, syncList } from './lists.js';
 import { nameRow, showName } from './names.js';
-import { app } from './state.js';
 import { addZoneFor } from './zoneedit.js';
 
 const SCANNING_EVERY = 1000;
@@ -89,10 +88,9 @@ function newProbeText() {
   const texts = {
     checking: `Setting it to address ${to}…`,
     power_cycle: `Set to address ${to}, which it uses from its next power-up. You can unplug it now and plug in the next one.`,
-    unconfirmed: `Told to use address ${to}, but it hasn't confirmed it. Unplug it and plug it back in to check: it should come up as probe ${to}.`,
-    unreadable: 'It won\'t say which address it holds, so it isn\'t given one by itself. Set one below.',
+    unconfirmed: `Told to use address ${to}, but it didn't confirm it. Unplug it and plug it back in to check: it should come up as probe ${to}.`,
   };
-  return texts[newProbeState()] || 'Checking which address it holds…';
+  return texts[newProbeState()] || 'Found: giving it an address of its own in a moment…';
 }
 
 function updateProbe(item, [key, p]) {
@@ -103,7 +101,7 @@ function updateProbe(item, [key, p]) {
   show(item.nameRow, !isNew);  // named once it has an address of its own
   showName(item.nameRow, p.name || '', `Probe ${key}`);
   show(item.add, !p.zone && !isNew);
-  show(item.changeRow, !isNew || ['unconfirmed', 'unreadable'].includes(newProbeState()));
+  show(item.changeRow, !isNew);
   item.zone = p.zone;
   if (!item.typed) item.to.value = probes.next || '';
   item.setOpen(open === key);
@@ -129,23 +127,24 @@ function readdressText(r) {
   return texts[r.state] || '';
 }
 
-/** The warning for addresses where the replies came back garbled. */
-function garbledText(addresses) {
-  if (addresses.length === 0) return '';
-  const zoned = app.state?.zones?.find((z) => z.address === NEW_ADDRESS && addresses.includes(NEW_ADDRESS));
-  if (zoned) {
-    return `A new probe is answering at address 1 together with ${zoned.name}'s probe, so neither can be read. `
-      + `Unplug ${zoned.name}'s probe, give the new one an address of its own here, then plug ${zoned.name}'s back in.`;
-  }
-  if (addresses.length === 1 && addresses[0] === NEW_ADDRESS) {
-    return 'The replies at address 1, where new probes arrive, are garbled, so nothing there can be read or given an address. '
-      + 'Usually that\'s two or more new probes plugged in at once: unplug all but one. '
-      + 'If only one is plugged in, its signal is bad: check its A, B and GND wires.';
-  }
-  const where = addresses.length === 1 ? `address ${addresses[0]}` : `addresses ${addresses.join(', ')}`;
-  return `More than one probe seems to be answering at ${where}: their replies collide, so none can be read. `
-    + 'Leave only one probe at each address connected, give it a new address, then connect the next. '
-    + 'If only one is connected there, check its wiring.';
+/** One address kept for a probe that isn't answering now, with a button to free it. */
+function makeKept([key]) {
+  const item = { text: h('span', { class: 'kept-text' }) };
+  item.free = h('button', { class: 'btn', onclick: () => freeAddress(item, Number(key)) }, 'Free');
+  item.li = h('li', { class: 'kept', id: `kept-${key}` }, item.text, item.free);
+  return item;
+}
+
+function updateKept(item, [key, k]) {
+  item.text.textContent = k.had ? `${key}: a probe that isn't answering now` : `${key}: given to a probe, never answered there`;
+}
+
+async function freeAddress(item, address) {
+  item.free.disabled = true;
+  const { ok, data } = await postForm('/api/probes', { op: 'free', from: address });
+  setMsg($('#pkeptmsg'), ok ? `Address ${address} is free for another probe.` : data.error || 'Refused', ok);
+  item.free.disabled = false;
+  poll();
 }
 
 function render() {
@@ -166,11 +165,10 @@ function render() {
   const re = readdressText(probes.readdress || {});
   $('#pre').textContent = re;
   show($('#pre'), re !== '');
-  const garbled = garbledText(probes.garbled || []);
-  const reply = garbled && probes.garbled_reply ? ` Last garbled reply: ${probes.garbled_reply}` : '';
-  $('#pgarbled').textContent = garbled + reply;
-  show($('#pgarbled'), garbled !== '');
   syncList($('#probelist'), found.map((p) => [String(p.address), p]), makeProbe, updateProbe);
+  const kept = probes.kept || [];
+  show($('#pkept'), kept.length > 0);
+  syncList($('#pkeptlist'), kept.map((k) => [String(k.address), k]), makeKept, updateKept);
 }
 
 async function poll() {

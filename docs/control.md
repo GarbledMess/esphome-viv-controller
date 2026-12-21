@@ -67,24 +67,29 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 
 ## Finding probes and giving them addresses
 
+ESPHome's own `modbus` component does all the work on the probe bus: sending each request, waiting
+for the answer, checking it, and timing the gaps between requests (the same 200 ms wait and 100 ms
+gap the first firmware used). The controller only decides what to ask it: each zone's probe every
+5 seconds, address 1 for new probes, and the addresses below.
+
 **Probes** on the page lists every probe on the bus, with its reading and the zone that uses it.
-Listed probes are asked again all the time, so one that's unplugged soon shows as not answering
-(its address stays its own, over restarts too, and is never given to another probe). The
-controller remembers an address once a probe has answered there or said it has stored it, never
-just for having handed it out. Addresses 1
-to 32, where the controller puts probes, are asked in turn all the time, so a probe at any of them
-shows up by itself within about 15 seconds of being plugged in or of a restart. A board that hears
-zeros while it's sending is normal: they aren't counted as a garbled reply.
+After a restart, addresses 1 to 32 (where the controller puts probes) are each asked once, so the
+probes plugged in show up within about 10 seconds. From then on only the addresses a probe has had
+are asked, one every 2 seconds in turn, so one that's unplugged soon shows as not answering. (Each
+silent address costs a warning in ESPHome's `modbus` log, so silent addresses aren't asked for ever;
+that log is turned down to errors. The controller's own `viv_control.probes` log says when a probe
+is given an address and whether it confirmed it. To see every frame on the bus, set the logger to
+`VERBOSE` and `modbus: VERBOSE`.)
 **Find probes** asks every address from 1 to 247, in between the zones' own readings (which carry
-on as normal), and takes about 45 seconds. The low addresses, which the controller gives out, come
-first, are asked twice, and take about 10 seconds. Probes already in a zone are always listed.
+on as normal), and takes about a minute and a half.
 
 **Adding a probe:** plug it in. Every XY-MD02 comes set to address 1, and the controller checks
-address 1 every 3 seconds. When a probe answers there cleanly three times running, the controller
-asks which address it has stored. If that's 1 it's new, and it's set to the lowest address no zone
-uses and no probe has ever had (2, then 3, …); then it's asked again, to see that it stored it. The
-page shows it as **New probe**, "Set to address 5". A probe that already has another address stored
-isn't given a second one.
+address 1 every 3 seconds. When a probe answers there three times running (and once addresses 1 to
+32 have all been asked since start-up), it's told to take the lowest free address: one no zone uses
+and that isn't kept for another probe (2, then 3, …). It's told once, and not again until it has
+been unplugged. The page shows it as **New probe**, "Set to address 5". If the probe doesn't confirm
+it, the page says so; the address is kept for it anyway, since a probe can store an address and the
+confirmation still be lost.
 
 An XY-MD02 only uses its new address from its next power-up, and has no restart command, but that
 doesn't need a step of its own: once the page says it's set, take the probe out and put the next new
@@ -96,10 +101,19 @@ Probes already connected, in zones or not, can stay connected while you add new 
 being read, and a new probe is never given an address one of them has.
 
 **Plug new probes in one at a time.** Two or more new ones plugged in together all answer at address
-1 at once, so none can be read or told apart: the page says so, and nothing is changed until all
-but one are unplugged. (XY-MD02s have no serial number or other way to tell them apart on the bus.)
+1 at once, so their replies collide and fail their checksum: nothing there answers cleanly, and
+nothing is given out until all but one are unplugged. (XY-MD02s have no serial number or other way
+to tell them apart on the bus.)
 
-You can still give any probe another address yourself (**Change its address to**, 2–247).
+**Addresses kept for probes:** every address a probe has answered at, and every address given to a
+probe that hasn't answered there yet, is kept for that probe, over restarts too, so a probe on the
+shelf never finds another at its address. The page lists the ones whose probe isn't answering now,
+under **Kept for probes not plugged in**, each with a **Free** button for when that probe is gone
+for good. (Firmware before this kept a single list, which could hold addresses a probe never
+took; its addresses show here as "given to a probe, never answered there", ready to be freed.)
+
+You can still give any probe another address yourself (**Change its address to**, 2–247), as long
+as that address isn't kept for another probe.
 
 Changing the address of a probe a zone uses takes the zone with it: the zone's heaters are at 0
 until the probe, powered up again, answers at its new address.
@@ -108,15 +122,6 @@ A new controller has no zones and no jobs: there are none until you add them. Ea
 set up Zone 1–3 and a "Lights" job by itself on every controller; the first start with this one
 removes them where they're still as that firmware made them (a zone still named "Zone N", the job's
 text unchanged). Their heaters go to 0 first. A zone you renamed or a job you changed is kept.
-
-If more than one probe answers at the same address, their replies collide and none can be read.
-**Find probes** (and the zones' own readings) notice a reply that comes back garbled and the page
-says which address it was. Changing the address there is refused, since every probe sharing it
-would take the new address: leave only one of them connected, give it a new address, then connect
-the next. The address is asked again all the time, and the warning goes once it answers cleanly or
-not at all. A warning that stays with only one probe there means a bad signal (check A, B and GND);
-the page shows the bytes of the last garbled reply. Two probes that happen to send exactly the same
-reading at the same moment can't be told from one; a later reading usually shows them.
 
 `packages/probe-readdress.yaml` (a one-off firmware just for re-addressing) is no longer needed,
 but still works.

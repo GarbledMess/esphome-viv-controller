@@ -464,6 +464,8 @@ th.num, td.num { text-align: right; }
    Lists of items (jobs, zones, heaters, …): a row that opens to show or edit the item
    --------------------------------------------------------------------------------------- */
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.kept-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.kept { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
 .item { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
 .item.open { border-color: var(--heat); }
 .item-head { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 6px 12px 6px 6px; }

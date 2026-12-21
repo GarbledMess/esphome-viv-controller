@@ -220,23 +220,30 @@
         <h2>Probes</h2>
         <p>Every probe on the bus, and which zone uses it. Plug in a new probe and the controller gives it the next free address: unplug it and plug it back in to finish, then add it as a zone. Plug new probes in one at a time.</p>
       </div>
-      <div class="card">
-        <div class="card-head">
-          <h3>On the bus</h3>
-          <span class="st" id="pcount"></span>
-          <span class="sp"></span>
-          <button class="btn pri" id="pfind">Find probes</button>
+      <div class="grid">
+        <div class="card">
+          <div class="card-head">
+            <h3>On the bus</h3>
+            <span class="st" id="pcount"></span>
+            <span class="sp"></span>
+            <button class="btn pri" id="pfind">Find probes</button>
+          </div>
+          <div id="pprogress" role="status" hidden>
+            <progress id="pbar" max="247" value="0"></progress>
+            <p class="msg" id="pat"></p>
+          </div>
+          <p class="msg" id="pmsg" aria-live="polite"></p>
+          <p class="note" id="pre" role="status" hidden></p>
+          <ul class="items" id="probelist" aria-label="Probes on the bus"></ul>
+          <p class="msg" id="pnone" hidden>Nothing found yet. New probes show up here by themselves within a few seconds, and so do probes this controller has had before. Find probes asks every address up to 247, which takes about a minute and a half.</p>
+          <p class="msg err" id="pnobus" hidden>This build has no probe bus.</p>
         </div>
-        <div id="pprogress" role="status" hidden>
-          <progress id="pbar" max="247" value="0"></progress>
-          <p class="msg" id="pat"></p>
+        <div class="card" id="pkept" hidden>
+          <div class="card-head"><h3>Kept for probes not plugged in</h3></div>
+          <p class="note">These addresses aren't given to a new probe, so a probe on the shelf never finds another at its address. Free one only if its probe is gone for good.</p>
+          <ul class="kept-list" id="pkeptlist" aria-label="Addresses kept for probes not plugged in"></ul>
+          <p class="msg" id="pkeptmsg" aria-live="polite"></p>
         </div>
-        <p class="msg" id="pmsg" aria-live="polite"></p>
-        <p class="note" id="pre" role="status" hidden></p>
-        <p class="msg err" id="pgarbled" role="status" hidden></p>
-        <ul class="items" id="probelist" aria-label="Probes on the bus"></ul>
-        <p class="msg" id="pnone" hidden>Nothing found yet. Probes at addresses 1 to 32 show up here by themselves within about 15 seconds; Find probes asks every address up to 247, which takes about 45 seconds.</p>
-        <p class="msg err" id="pnobus" hidden>This build has no probe bus.</p>
       </div>
     </section>
 

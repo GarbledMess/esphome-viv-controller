@@ -76,7 +76,16 @@ time:
         - ds1307.write_time:
             id: rtc_time
 
-# RS485 probe bus: the controller polls each zone's probe itself (viv_control probe_bus below)
+# RS485 probe bus: ESPHome's modbus does the work on the bus; viv_control's probe_bus (below) decides
+# what to ask it. The same timings as before zones could be added on the page.
+modbus:
+  - id: modbus_probes
+    uart_id: uart_rs485
+    send_wait_time: 200ms
+    turnaround_time: 100ms
+    # An RS485 board with DE/RE pins would need flow_control_pin: on a free pin. Auto-direction
+    # boards (the one this build uses) don't, and the header has no pin left over for it.
+
 uart:
   - id: uart_rs485
     tx_pin: ${pin_rs485_tx}
@@ -190,9 +199,7 @@ binary_sensor:
 viv_control:
   network_time_id: sntp_time
   probe_bus:
-    uart_id: uart_rs485
-    # An RS485 board with DE/RE pins would need flow_control_pin: on a free pin. Auto-direction
-    # boards (the one this build uses) don't, and the header has no pin left over for it.
+    modbus_id: modbus_probes
   # Mains at the dimmer: its zero-cross pulses, counted in hardware on the same pin as the dimmer
   # (~100 Hz with the SCRAM relay closed, 0 open). Used by the relay self-tests.
   zero_cross_pin: ${pin_zero_cross}

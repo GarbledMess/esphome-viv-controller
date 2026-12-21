@@ -394,6 +394,9 @@ class VivSchedule : public PollingComponent
   /// The probe of the zone at `from` takes address `to`, and the zone follows it (so a probe never
   /// has to stay at address 1, where every new probe starts).
   std::string queue_probe_move(long from, long to);
+  /// Thread-safe: let another probe have `address` (one kept for a probe that isn't plugged in).
+  /// Returns "" or why not.
+  std::string queue_probe_free(long address);
 
   // Before viv_control (LATE), which reads the zone list at its setup.
   float get_setup_priority() const override { return setup_priority::LATE + 1.0f; }
@@ -577,8 +580,8 @@ class VivSchedule : public PollingComponent
   void add_heaters_json_(JsonArray heaters) const;
   void watcher_tick_(uint32_t now);
   void probes_tick_();
-  void load_known_probes_();
-  void save_known_probes_();
+  void load_kept_probes_();
+  void save_kept_probes_();
   void log_new_probe_();
   std::string readdress_problem_(long from, long to);
   void load_names_();
@@ -641,12 +644,12 @@ class VivSchedule : public PollingComponent
 
   WatcherLink *watcher_{nullptr};
   viv_core::ProbePoller *probes_{nullptr};
-  size_t known_probes_saved_{0};  // how many of the poller's known() are in flash
-  bool known_probes_loaded_{false};
+  uint32_t kept_probes_saved_{0};  // the poller's kept_version() last stored in flash
+  bool kept_probes_loaded_{false};
   uint8_t new_probe_logged_{0};
-  std::mutex probes_mutex_;  // probes_json_, probes_garbled_
+  std::mutex probes_mutex_;  // probes_json_, probes_kept_
   std::string probes_json_;
-  std::vector<uint8_t> probes_garbled_;  // a copy of the poller's, for queue_readdress
+  std::vector<uint8_t> probes_kept_;  // a copy of the poller's known() and given(), for queue_readdress
   switch_::Switch *watcher_fitted_{nullptr};
   number::Number *scram_margin_{nullptr};
   number::Number *watcher_box_cut_{nullptr};

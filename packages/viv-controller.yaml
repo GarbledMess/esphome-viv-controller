@@ -41,6 +41,11 @@ packages:
 
 logger:
   level: INFO
+  logs:
+    # ESPHome's modbus warns for every address that doesn't answer, and the controller asks some that
+    # usually don't (address 1, for a new probe). What matters is logged by viv_control.probes. To see
+    # every frame on the probe bus, set level: VERBOSE above and modbus: VERBOSE here.
+    modbus: ERROR
 
 wifi:
   # Never reboot because Wi-Fi is down (default 15 min): control must not depend on it.

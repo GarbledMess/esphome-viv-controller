@@ -8,10 +8,11 @@ components/                ESPHome external components
                              controller.cpp runs the controller; zone_guard, lamp_check,
                              relay_check, output_stage, self_tune and buzzer_policy each own one
                              rule; zone_list and job_list are the page's lists (ids, rules),
-                             probe_poll polls the probes; schedule, jobs, rlog, watch_logic,
-                             watch_config, watch_sync and modbus_sniff serve the other components
+                             probe_poll decides what to ask the probes; schedule, jobs, rlog,
+                             watch_logic, watch_config, watch_sync and modbus_sniff serve the
+                             other components
   viv_control/             the controller as an ESPHome component: entities in, hardware out,
-                             probe_bus polls the RS485 probes
+                             probe_bus asks the probes through ESPHome's modbus
   viv_schedule/            the zone and job lists in flash (zones_glue, jobs_glue), the watcher's
                            settings and the link that sends them (watcher_glue, watcher_link), schedules,
                              history, SD logging, the web page and its API; ha_items.py and
