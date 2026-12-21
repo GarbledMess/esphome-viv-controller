@@ -69,7 +69,9 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 
 **Probes** on the page lists every probe on the bus, with its reading and the zone that uses it.
 Listed probes are asked again all the time, so one that's unplugged soon shows as not answering
-(its address stays its own, over restarts too, and is never given to another probe). Addresses 1
+(its address stays its own, over restarts too, and is never given to another probe). The
+controller remembers an address once a probe has answered there or said it has stored it, never
+just for having handed it out. Addresses 1
 to 32, where the controller puts probes, are asked in turn all the time, so a probe at any of them
 shows up by itself within about 15 seconds of being plugged in or of a restart. A board that hears
 zeros while it's sending is normal: they aren't counted as a garbled reply.

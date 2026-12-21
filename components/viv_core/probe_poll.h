@@ -130,8 +130,10 @@ class ProbePoller {
   /// Nothing is given out until every likely address has been asked since start-up.
   /// The lowest such address, or 0 if there's none.
   uint8_t next_free() const;
-  /// Every address a probe has answered at or been given, plugged in now or not: never given to
-  /// another. Kept over restarts by the caller, which puts them back with add_known().
+  /// Every address a probe has answered at, or has said it stored, plugged in now or not: never
+  /// given to another, and never forgotten. An address only handed out isn't kept: if the probe
+  /// didn't confirm it, the same one is offered next time, so numbers aren't used up. Kept over restarts by the caller,
+  /// which puts them back with add_known().
   const std::vector<uint8_t> &known() const { return this->known_; }
   void add_known(uint8_t address);
 

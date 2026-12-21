@@ -751,3 +751,31 @@ TEST_CASE("probe poll: one new probe is given one address, even if it goes quiet
     CHECK(bus.pending.back() == 2);
   }
 }
+
+TEST_CASE("probe poll: an address only handed out isn't kept; one a probe took is, for good") {
+  Bus bus;
+  bus.stores = false;  // never takes it
+  bus.shows_pending = false;
+  bus.plug(1);
+  ProbePoller p;
+  uint32_t now = 0;
+  bus.run(p, now, 20 * 1000);
+  REQUIRE(bus.writes == 1);
+  const auto offered = static_cast<uint8_t>(p.readdress_to());
+  CHECK(p.readdress_state() == Readdress::UNCONFIRMED);
+  CHECK(std::find(p.known().begin(), p.known().end(), offered) == p.known().end());
+  bus.unplug_all();  // out and back in: offered the same address, not the next
+  bus.run(p, now, 10 * 1000);
+  bus.plug(1);
+  bus.run(p, now, 20 * 1000);
+  CHECK(bus.writes == 2);
+  CHECK(p.readdress_to() == offered);
+  Bus good;
+  good.plug(1);
+  ProbePoller q;
+  good.run(q, now, 20 * 1000);
+  CHECK(q.known() == std::vector<uint8_t>{2});
+  good.unplug_all();
+  good.run(q, now, 120 * 1000);  // gone for a long time: still its address
+  CHECK(q.next_free() == 3);
+}

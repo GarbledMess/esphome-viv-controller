@@ -238,7 +238,10 @@ void ProbePoller::give_address_(uint8_t holds) {
   }
   if (this->new_told_ && !this->reads_back_)
     return;  // told already, and it doesn't show what it's stored: don't keep telling it
-  const uint8_t to = this->next_free();
+  // An address offered but never confirmed is offered again rather than a new one used up.
+  const bool again = this->re_state_ == Readdress::UNCONFIRMED && this->re_from_ == PROBE_NEW_ADDRESS &&
+                     !has(this->known_, this->re_to_) && !this->polled_(this->re_to_);
+  const uint8_t to = again ? this->re_to_ : this->next_free();
   if (to != 0)
     this->readdress(PROBE_NEW_ADDRESS, to);
 }
@@ -483,11 +486,8 @@ void ProbePoller::scan_missed_(bool garbled) {
 /// The changed address didn't answer: tried again soon, then it's left as unconfirmed (it's
 /// rechecked with the listed probes meanwhile).
 void ProbePoller::verify_missed_(uint32_t now) {
-  if (this->re_tries_ >= READDRESS_TRIES) {
-    this->re_state_ = Readdress::UNCONFIRMED;
-    if (!this->reads_back_)
-      this->add_known(this->re_to_);  // it may have stored it without showing it
-  }
+  if (this->re_tries_ >= READDRESS_TRIES)
+    this->re_state_ = Readdress::UNCONFIRMED;  // not kept as taken: offered again next time
   this->re_next_ = now + READDRESS_RETRY_MS;
 }
 

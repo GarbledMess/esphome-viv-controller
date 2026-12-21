@@ -15,8 +15,11 @@ namespace viv_schedule {
 
 namespace {
 
-constexpr uint32_t KNOWN_MAGIC = 0x504B4E31;  // "PKN1"
-const char *const KNOWN_KEY = "viv_pknown_v1";
+constexpr uint32_t KNOWN_MAGIC = 0x504B4E32;  // "PKN2"
+/// v2: only addresses a probe has answered at, or has said it stored. The v1 record also held every
+/// address handed out to a probe that never took it (up to 20 on one controller), so it's left
+/// unread: the probes plugged in are found again within seconds, and their addresses kept from then.
+const char *const KNOWN_KEY = "viv_pknown_v2";
 
 /// Every address a probe has had: one bit each.
 struct KnownRecord {
