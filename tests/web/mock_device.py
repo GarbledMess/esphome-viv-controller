@@ -427,7 +427,6 @@ class Device:
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
         self.probes["garbled"] = []
         self.probes["garbled_reply"] = ""
-        self.probes["only_zeros"] = False
         self.collide: set[int] = set()  # addresses where several probes answer at once
         self.probe_names: dict[int, str] = {}  # names given to probes, by address
 

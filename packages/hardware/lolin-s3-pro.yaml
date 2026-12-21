@@ -80,11 +80,7 @@ time:
 uart:
   - id: uart_rs485
     tx_pin: ${pin_rs485_tx}
-    rx_pin:
-      number: ${pin_rs485_rx}
-      mode:
-        input: true
-        pullup: true  # idle high if the RS485 board's TXD is off, instead of picking up noise
+    rx_pin: ${pin_rs485_rx}
     baud_rate: 9600
     data_bits: 8
     parity: NONE

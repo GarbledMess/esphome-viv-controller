@@ -58,15 +58,18 @@ static constexpr uint32_t RECHECK_EVERY_MS = 1000;
 static constexpr uint32_t SCAN_TIMEOUT_MS = 150;
 /// Quiet time after a silent address in a scan (nothing was sent, so the bus is already quiet).
 static constexpr uint32_t SCAN_GAP_MS = 5;
-/// Up to here a scan asks a silent address twice: the controller gives out the lowest addresses,
-/// so this is where the probes are.
-static constexpr uint8_t SCAN_TWICE_TO = 32;
+/// The controller gives out the lowest addresses, so up to here is where the probes are: a scan
+/// asks a silent one twice, and without a scan they're all asked in turn, so a probe shows up by
+/// itself wherever it was put (after a restart too).
+static constexpr uint8_t LIKELY_TO = 32;
+/// How often one of those is asked, once each has been asked since start-up.
+static constexpr uint32_t SWEEP_EVERY_MS = 250;
 /// While bytes are still coming in, a timeout waits until the line has been quiet this long.
 static constexpr uint32_t RECEIVING_MS = 30;
 /// Bytes heard while waiting for an answer that never came out whole, from which the address
 /// counts as garbled: usually two or more probes answering at once at the same address (or a
-/// wiring fault). A real answer is 9 bytes; a lone glitch is a byte or two. An echo of the
-/// request itself (an RS485 board that hears its own sending) isn't counted.
+/// wiring fault). A real answer is 9 bytes; a lone glitch is a byte or two. What an RS485 board
+/// hears of its own sending isn't counted: an echo of the request, or a run of zeros.
 static constexpr uint16_t GARBLED_MIN_BYTES = 4;
 
 /// Where a change of address has got to.
@@ -118,8 +121,13 @@ class ProbePoller {
   /// probe still to be plugged back in uses, and is listed there once it's been unplugged and
   /// plugged back in (XY-MD02s take a new address at power-on). If it's unplugged for good, the
   /// next one at 1 is a new one too. Several at once collide (garbled()): nothing is changed.
+  /// Nothing is given out until every likely address has been asked since start-up.
   /// The lowest such address, or 0 if there's none.
   uint8_t next_free() const;
+  /// Every address a probe has answered at or been given, plugged in now or not: never given to
+  /// another. Kept over restarts by the caller, which puts them back with add_known().
+  const std::vector<uint8_t> &known() const { return this->known_; }
+  void add_known(uint8_t address);
 
   // --- Finding probes (the page's Probes tab) ---
   /// Asks every address from 1 to PROBE_ADDRESS_MAX once, between the zones' own polls, and keeps
@@ -139,9 +147,6 @@ class ProbePoller {
   /// Addresses that answered garbled when last asked. They're asked again until they answer
   /// cleanly or not at all.
   const std::vector<uint8_t> &garbled() const { return this->garbled_; }
-  /// The last request that got no answer got only zeros: the receive line was low, not two probes
-  /// answering at once (their answers would both start with the address and function).
-  bool only_zeros() const { return this->only_zeros_; }
   /// The start of the last garbled answer, as it came in.
   const Frame &garbled_reply() const { return this->garbled_reply_; }
   Readdress readdress_state() const { return this->re_state_; }
@@ -156,7 +161,7 @@ class ProbePoller {
   };
   /// What a request is for: a miss of POLL goes to the controller; the others only to the probe
   /// list.
-  enum class Ask : uint8_t { POLL, SCAN, VERIFY, NEW, RECHECK };
+  enum class Ask : uint8_t { POLL, SCAN, VERIFY, NEW, RECHECK, SWEEP };
   int most_overdue_(uint32_t now) const;
   void finish_(uint32_t now, uint32_t gap);
   bool still_waiting_(uint32_t now) const;
@@ -167,6 +172,7 @@ class ProbePoller {
   Frame new_probe_due_(uint32_t now);
   Frame recheck_due_(uint32_t now);
   std::vector<uint8_t> to_recheck_() const;
+  Frame sweep_due_(uint32_t now);
   void new_probe_answered_();
   void new_probe_missed_(bool garbled);
   void scan_missed_(bool garbled);
@@ -195,7 +201,6 @@ class ProbePoller {
   std::vector<uint8_t> garbled_;
   std::vector<uint8_t> given_;  ///< addresses given out whose probe hasn't answered there yet
   Frame garbled_reply_;
-  bool only_zeros_{false};
   Frame heard_;  ///< bytes heard since the last request, its echo aside (up to HEARD_MAX)
   uint32_t heard_ms_{0};
   Frame sent_;         ///< the last request, to tell its echo apart
@@ -211,6 +216,10 @@ class ProbePoller {
   bool new_told_{false};  ///< the probe at 1 has been given an address: it needs a power cycle
   uint32_t recheck_next_{0};
   uint8_t recheck_at_{0};  ///< the last address rechecked
+  std::vector<uint8_t> known_;
+  uint32_t sweep_next_{0};
+  uint8_t sweep_at_{PROBE_NEW_ADDRESS};  ///< the last likely address asked
+  bool swept_{false};                    ///< each has been asked since start-up
   uint32_t asked_ms_{0};
   uint32_t quiet_until_{0};
 };

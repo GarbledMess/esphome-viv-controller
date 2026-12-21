@@ -837,20 +837,6 @@ def test_probes_answering_together_are_flagged(page, mock):
     page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)  # by itself: no Find probes needed
 
 
-def test_a_receive_line_held_low_isnt_called_two_probes(page, mock):
-    _, device = mock
-    finish_scan(device)
-    device.probes["only_zeros"] = True
-    go(page, "probes")
-    page.wait_for_selector("#probelist .item")
-    assert page.is_hidden("#pgarbled")  # probes are being read: it doesn't matter
-    device.probes["found"] = []
-    page.wait_for_selector("#pgarbled:not([hidden])", timeout=5000)
-    assert "hears only zeros" in page.inner_text("#pgarbled")
-    device.probes["only_zeros"] = False
-    page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)
-
-
 def test_new_probes_get_an_address_and_two_at_once_are_explained(page, mock):
     _, device = mock
     device.collide = {1}  # two new probes plugged in at once
