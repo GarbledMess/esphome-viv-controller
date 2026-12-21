@@ -586,7 +586,7 @@ def test_status_shows_ok_alarms_and_a_scram_with_its_reset(page, mock):
     assert page.get_attribute("#status", "aria-expanded") == "true"
     page.click("#status")
     assert page.is_hidden("#alarms")
-    device.entities[("text_sensor", "Alarms")]["value"] = ""
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"
 
 
 def saved_says(page, card: str, text: str):
@@ -673,7 +673,7 @@ def test_tests_view_shows_what_a_check_has_found(page, mock):
     page.wait_for_function("document.querySelector('#test-clock .chip').textContent === 'Found a fault'")
     page.wait_for_function("document.querySelector('#test-lost .chip').textContent === 'Found a fault'")
     assert page.inner_text("#test-runaway .chip") == "OK"
-    device.entities[("text_sensor", "Alarms")]["value"] = ""
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"
     device.entities[("binary_sensor", "Clock battery fault")]["value"] = False
 
 
@@ -753,7 +753,7 @@ def test_watcher_says_when_it_is_behind_or_away_and_relays_reset(page, mock):
     device.watcher.update(sync="in_step", wire="ok", wifi=False, behind=False)
     page.wait_for_function("document.querySelector('#wlink').textContent === 'Wire'")
     device.entities[("binary_sensor", "Watcher allows heating")]["value"] = True
-    device.entities[("text_sensor", "Alarms")]["value"] = ""
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"
 
 
 # Checks every element against its card; kept in its own file (no JavaScript inside Python).

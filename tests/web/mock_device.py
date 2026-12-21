@@ -251,7 +251,7 @@ def initial_entities() -> dict[tuple[str, str], dict]:
     return {
         ("binary_sensor", "SCRAM tripped"): {"value": False},
         ("text_sensor", "SCRAM reason"): {"value": "Normal"},
-        ("text_sensor", "Alarms"): {"value": ""},
+        ("text_sensor", "Alarms"): {"value": "None"},  # as the controller says it
         ("text_sensor", "Self-test"): {"value": "All OK"},
         ("binary_sensor", "SCRAM relay fault"): {"value": False},
         ("binary_sensor", "Clock battery fault"): {"value": False},

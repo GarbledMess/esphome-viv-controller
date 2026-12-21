@@ -122,13 +122,19 @@ function setStatus(kind, text) {
   pill.textContent = text;
 }
 
+/** The alarms in the "Alarms" entity's text, which is "None" when there aren't any. */
+function alarmList(text) {
+  if (!text || text === 'None') return [];
+  return text.split(';').map((a) => a.trim()).filter(Boolean);
+}
+
 async function loadStatus() {
   const [tripped, reason, alarms] = await Promise.all([
     getEntity('binary_sensor', 'SCRAM tripped'),
     getEntity('text_sensor', 'SCRAM reason'),
     getEntity('text_sensor', 'Alarms'),
   ]);
-  const list = alarms && typeof alarms.value === 'string' ? alarms.value.split(';').map((a) => a.trim()).filter(Boolean) : [];
+  const list = alarmList(alarms?.value);
   const scram = tripped?.value === true;
   $('#banner').hidden = !scram;
   if (scram) {
