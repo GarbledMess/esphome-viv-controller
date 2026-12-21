@@ -23,8 +23,7 @@ struct SyncTiming {
 };
 
 enum class SyncAction : uint8_t { NONE, SEND, ASK };
-/// DEAF: it doesn't answer, but says by itself that it hears nothing.
-enum class SyncState : uint8_t { IN_STEP, WAITING, UNREACHABLE, DEAF };
+enum class SyncState : uint8_t { IN_STEP, WAITING, UNREACHABLE };
 
 class WatchSync {
  public:
@@ -39,8 +38,6 @@ class WatchSync {
   void started(SyncAction a, uint32_t now);
   /// The watcher answered, holding the settings with `fingerprint`.
   void answered(uint32_t fingerprint, uint32_t now);
-  /// The watcher spoke without being asked: it runs, but hears nothing from here.
-  void spoke_unasked(uint32_t now);
   /// The last action got no usable answer.
   void failed(uint32_t now);
 
@@ -57,8 +54,6 @@ class WatchSync {
   uint32_t acked_{0};
   bool answered_{false};  ///< since begin()
   uint32_t last_answer_{0};
-  bool spoke_{false};  ///< unasked, since begin()
-  uint32_t last_spoke_{0};
   bool last_failed_{false};
   bool send_pending_{true};
   bool sending_{false};      ///< the last action was a send, not yet answered

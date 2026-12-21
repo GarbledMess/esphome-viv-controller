@@ -43,6 +43,9 @@ substitutions:
   # Many ESP32-C3 SuperMinis have a poorly matched chip antenna, and drop off Wi-Fi at full power;
   # 8.5 dB is the usual fix. On a board with a good antenna, raise it (up to 20dB).
   wifi_output_power: 8.5dB
+  # Only with more than one controller on the network: a word of its own for each controller and its
+  # watcher, the same on both, so their Wi-Fi messages can't be mixed up.
+  watcher_pair: viv
 
 esphome:
   min_version: 2026.11.0
@@ -96,12 +99,26 @@ uart:
     baud_rate: 9600
     rx_buffer_size: 1024
 
+# Wi-Fi, for while the wire between the controller and the watcher is down (docs/watcher.md). Signed
+# with the web password, which both boards share.
+udp:
+  id: watcher_udp
+  port: 18512
+
+viv_radio:
+  id: watcher_radio
+  udp_id: watcher_udp
+  role: watcher
+  password: !secret web_password
+  pair: ${watcher_pair}
+
 viv_watcher:
   id: watch
   uart_id: uart_bus
   relay: watcher_relay
   ok_line: ok_line
   link_uart_id: uart_link
+  radio_id: watcher_radio
   allowing_heating:
     name: "Watcher allows heating"
   tripped:

@@ -285,6 +285,20 @@ TEST_CASE("an alarm when the watcher hasn't taken the latest settings, only whil
   CHECK(v.ctl->alarms().find("Watcher hasn't") == std::string::npos);
 }
 
+TEST_CASE("an alarm for as long as the watcher's wire is failing, and another when nothing gets through") {
+  Vivarium v;
+  v.watcher_fitted_hw = true;
+  v.in.watcher_fitted = true;
+  v.in.watcher_wire_down = true;
+  v.run(5);
+  CHECK(v.ctl->alarms().find("Watcher's wire is failing: using Wi-Fi instead") != std::string::npos);
+  v.in.watcher_lost = true;
+  v.run(5);
+  CHECK(v.ctl->alarms().find("No contact with the watcher") != std::string::npos);
+  CHECK(v.ctl->alarms().find("using Wi-Fi") == std::string::npos);
+  CHECK_FALSE(v.ctl->scram_latched());
+}
+
 TEST_CASE("SCRAM doesn't close while a fitted watcher isn't allowing heating") {
   Vivarium v;
   v.watcher_fitted_hw = true;

@@ -19,6 +19,7 @@ components/                ESPHome external components
                              from the running controller's lists
     web/                   the page: index.html, style.css and ES modules
   viv_watcher/             the independent watcher
+  viv_radio/               the watcher link over Wi-Fi, for when its wire is down
 packages/                  ESPHome configuration
   viv-controller.yaml      the controller (all but name and network): what an instance imports
   viv-watcher.yaml         the watcher, likewise

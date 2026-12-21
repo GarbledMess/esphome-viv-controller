@@ -5,6 +5,9 @@
 // watcher", and opens it for the scheduled proof test. When to send or ask is decided by
 // viv_core/watch_sync.h.
 //
+// While the wire is down (viv_core/link_health.h) every message also goes over Wi-Fi (viv_radio), and
+// the controller raises an alarm for as long as it lasts. The wire is still tried every time.
+//
 // Everything runs on the main loop; the web server's task only reads status() and sync_state(),
 // under the mutex. A build without the `watcher:` block (the host build used by the end-to-end
 // tests) has no VIV_WATCHER_LINK: no wire, so it sends nothing and hears nothing.
@@ -20,6 +23,10 @@
 #ifdef VIV_WATCHER_LINK
 #include "esphome/components/uart/uart.h"
 #endif
+#ifdef VIV_WATCHER_RADIO
+#include "esphome/components/viv_radio/viv_radio.h"
+#endif
+#include "esphome/components/viv_core/link_health.h"
 #include "esphome/components/viv_core/watch_config.h"
 #include "esphome/components/viv_core/watch_sync.h"
 #include "esphome/components/viv_core/watch_wire.h"
@@ -54,6 +61,9 @@ class WatcherLink {
 #ifdef VIV_WATCHER_LINK
   void set_uart(uart::UARTComponent *uart) { this->uart_ = uart; }
 #endif
+#ifdef VIV_WATCHER_RADIO
+  void set_radio(viv_radio::VivRadio *radio);
+#endif
   /// Main loop, every pass: reads the watcher's answers and sends whatever is due.
   void loop(uint32_t now);
   /// Main loop, every second: whether a watcher is fitted, and what it should watch.
@@ -64,15 +74,24 @@ class WatcherLink {
   void set_proof_open(bool open);
   /// It hasn't taken the latest settings for 10 min (while fitted).
   bool behind(uint32_t now);
-  /// "in_step", "waiting", "unreachable" (nothing at all comes back), "garbled" (something comes
-  /// back on pin 18, but no valid answer), "deaf" (it speaks on pin 18, but says it hears nothing
-  /// from pin 42) or "off" (not fitted).
+  /// "in_step", "waiting", "unreachable" (no answer, by wire or Wi-Fi) or "off" (not fitted).
   std::string sync_state(uint32_t now);
+  /// "ok", "starting", "deaf" (it speaks on pin 18, but says it hears nothing from pin 42),
+  /// "garbled" (something comes back on pin 18, but nothing valid) or "silent" (nothing does).
+  std::string wire_state(uint32_t now);
+  /// Its answers are coming over Wi-Fi.
+  bool wifi(uint32_t now);
+  /// For the alarms: the wire is down (or was within the last minute); nothing gets through at all.
+  bool wire_warning();
+  bool lost(uint32_t now);
   WatcherStatus status();
 
  protected:
   void read_(uint32_t now);
-  void on_status_(const viv_core::watch::WireStatus &s, uint32_t now);
+  void on_status_(const viv_core::watch::WireStatus &s, bool by_wifi, uint32_t now);
+#ifdef VIV_WATCHER_RADIO
+  void on_radio_(const viv_core::watch::RadioMessage &m);
+#endif
   void send_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload = {});
   void step_(uint32_t now);
   void send_due_(uint32_t now);
@@ -80,6 +99,10 @@ class WatcherLink {
 #ifdef VIV_WATCHER_LINK
   uart::UARTComponent *uart_{nullptr};
 #endif
+#ifdef VIV_WATCHER_RADIO
+  viv_radio::VivRadio *radio_{nullptr};
+#endif
+  viv_core::watch::WireType radio_sent_{viv_core::watch::WireType::NONE};  // the last one over Wi-Fi
   viv_core::watch::WireReader reader_;
   std::vector<uint8_t> config_;  // CONFIG's payload: what it should watch now
   bool proof_open_{false};
@@ -93,8 +116,7 @@ class WatcherLink {
   viv_core::watch::WatchSync sync_{viv_core::watch::SyncTiming{2000, 5000, 10000, 10 * 60 * 1000}};
   bool fitted_{false};
   bool reset_wanted_{false};
-  bool heard_{false};     // any byte at all from the watcher yet
-  uint32_t heard_ms_{0};  // when the last one came
+  viv_core::watch::LinkHealth health_;  // changed only on the main loop
   WatcherStatus status_;
 };
 

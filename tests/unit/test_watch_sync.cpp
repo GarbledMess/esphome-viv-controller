@@ -82,19 +82,3 @@ TEST_CASE("watcher sync: in step from an earlier start needs no send, and fittin
   CHECK_FALSE(s.behind(29 * MIN));
   CHECK(s.behind(30 * MIN));
 }
-
-TEST_CASE("watcher sync: a watcher that speaks but never answers is deaf, not unreachable") {
-  WatchSync s;
-  s.begin(0);
-  s.want(111, 0);
-  s.started(SyncAction::SEND, 0);
-  s.failed(10);
-  CHECK(s.state(10) == SyncState::UNREACHABLE);
-  s.spoke_unasked(20);
-  CHECK(s.state(20) == SyncState::DEAF);
-  CHECK(s.behind(10 * MIN));                                     // it still hasn't taken the settings
-  CHECK(s.state(20 + T.unreachable) == SyncState::UNREACHABLE);  // and now it has stopped speaking
-  s.spoke_unasked(10 * MIN);
-  s.answered(111, 10 * MIN + 10);  // the wire is mended
-  CHECK(s.state(10 * MIN + 10) == SyncState::IN_STEP);
-}

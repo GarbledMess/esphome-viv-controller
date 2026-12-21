@@ -32,6 +32,7 @@ namespace esphome::viv_core::watch {
 static constexpr uint32_t WIRE_BAUD = 9600;
 static constexpr uint8_t WIRE_START = 0xA5;
 static constexpr size_t WIRE_MAX_PAYLOAD = 1024;
+static constexpr size_t WIRE_OVERHEAD = 6;    ///< a frame's bytes besides its payload
 static constexpr size_t WIRE_STATE_MAX = 80;  ///< the watcher's state text is cut to this
 
 enum class WireType : uint8_t {
@@ -99,7 +100,8 @@ struct WireStatus {
   std::vector<WireProbe> probes;
 };
 
-std::vector<uint8_t> status_payload(const WireStatus &s);
+/// Probes that would take it past `max` bytes are left out.
+std::vector<uint8_t> status_payload(const WireStatus &s, size_t max = WIRE_MAX_PAYLOAD);
 /// False if `p` isn't a STATUS payload (`s` may be part filled).
 bool read_status(const std::vector<uint8_t> &p, WireStatus &s);
 

@@ -1,4 +1,5 @@
 #include "viv_watcher.h"
+#include "esphome/core/defines.h"
 
 #include <cmath>
 #include <cstring>
@@ -248,7 +249,10 @@ void VivWatcher::read_link_(uint32_t now) {
     this->link_bytes_++;
     if (this->reader_.feed(b)) {
       this->link_messages_++;
-      this->on_message_(this->reader_.type(), this->reader_.payload(), now);
+      this->link_heard_ = true;
+      this->link_heard_ms_ = now;
+      this->act_(this->reader_.type(), this->reader_.payload(), now);
+      this->send_status_(now, false);
     }
   }
 }
@@ -275,10 +279,34 @@ void VivWatcher::report_link_(uint32_t now) {
   this->link_messages_ = 0;
 }
 
-/// A message from the controller: acted on, then answered with how it is now.
-void VivWatcher::on_message_(WireType type, const std::vector<uint8_t> &payload, uint32_t now) {
-  this->link_heard_ = true;
-  this->link_heard_ms_ = now;
+#ifdef VIV_WATCHER_RADIO
+void VivWatcher::set_radio(viv_radio::VivRadio *radio) {
+  this->radio_ = radio;
+  radio->set_listener([this](const viv_core::watch::RadioMessage &m) { this->on_radio_(m); });
+}
+
+/// A message over Wi-Fi: the wire is down, in one direction at least. While the controller is still
+/// heard on the wire, that's the one acted on, and only the answer needs Wi-Fi.
+void VivWatcher::on_radio_(const viv_core::watch::RadioMessage &m) {
+  viv_core::watch::WireReader reader;
+  bool whole = false;
+  for (const uint8_t b : m.frame)
+    whole = reader.feed(b);
+  if (!whole)
+    return;
+  const uint32_t now = millis();
+  if (m.fresh && !this->link_heard_)
+    this->act_(reader.type(), reader.payload(), now);
+  const size_t room =
+      viv_core::watch::RADIO_MAX_PACKET - viv_core::watch::RADIO_OVERHEAD - viv_core::watch::WIRE_OVERHEAD;
+  this->radio_->send(
+      viv_core::watch::wire_frame(WireType::STATUS, viv_core::watch::status_payload(this->status_(now), room)),
+      m.fresh || this->link_heard_);
+}
+#endif
+
+/// Does what a message from the controller asks.
+void VivWatcher::act_(WireType type, const std::vector<uint8_t> &payload, uint32_t now) {
   WatchConfig c;
   switch (type) {
     case WireType::CONFIG:
@@ -297,18 +325,24 @@ void VivWatcher::on_message_(WireType type, const std::vector<uint8_t> &payload,
     default:
       break;  // POLL: just the answer
   }
-  this->send_status_(now, false);
 }
 
 bool VivWatcher::proof_open_(uint32_t now) const {
   return this->proof_until_ != 0 && static_cast<int32_t>(this->proof_until_ - now) > 0;
 }
 
-/// STATUS: the settings it holds (by fingerprint), its state, and every probe it watches.
+/// How it is, over the wire: an answer, or unasked.
 void VivWatcher::send_status_(uint32_t now, bool unasked) {
   this->status_sent_ms_ = now;
-  WireStatus s;
+  WireStatus s = this->status_(now);
   s.unasked = unasked;
+  const std::vector<uint8_t> frame = viv_core::watch::wire_frame(WireType::STATUS, viv_core::watch::status_payload(s));
+  this->link_->write_array(frame.data(), frame.size());
+}
+
+/// STATUS: the settings it holds (by fingerprint), its state, and every probe it watches.
+WireStatus VivWatcher::status_(uint32_t now) const {
+  WireStatus s;
   s.fingerprint = viv_core::watch::fingerprint(this->set_.config());
   s.allows = this->ok_line_ != nullptr && this->ok_line_->state;
   s.tripped = this->logic_.tripped();
@@ -325,8 +359,7 @@ void VivWatcher::send_status_(uint32_t now, bool unasked) {
     }
     s.probes.push_back(p);
   }
-  const std::vector<uint8_t> frame = viv_core::watch::wire_frame(WireType::STATUS, viv_core::watch::status_payload(s));
-  this->link_->write_array(frame.data(), frame.size());
+  return s;
 }
 
 }  // namespace viv_watcher

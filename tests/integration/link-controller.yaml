@@ -1,0 +1,40 @@
+# The controller on the PC, as in host.yaml, with its real link to the watcher: the wire is a
+# pseudo-terminal the tests can cut (test_watcher_link.py), and Wi-Fi is this PC's loopback.
+
+packages:
+  host: !include host.yaml
+
+esphome:
+  name: viv-link-controller
+
+api:
+  port: 6059
+
+uart:
+  - id: uart_watcher
+    port: /tmp/viv-link-controller
+    baud_rate: 9600
+
+udp:
+  id: watcher_udp
+  port: 18512
+  addresses: 127.255.255.255
+
+viv_radio:
+  id: watcher_radio
+  udp_id: watcher_udp
+  role: controller
+  password: "a test password"
+  pair: test
+
+viv_schedule:
+  watcher:
+    uart_id: uart_watcher
+    radio_id: watcher_radio
+    test:
+      id: link_test
+      name: "Link proof test"
+      internal: false
+    fitted: watcher_fitted
+    margin: scram_margin
+    box_cut_off: watcher_box_cut

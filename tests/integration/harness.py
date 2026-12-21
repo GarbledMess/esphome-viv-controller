@@ -21,15 +21,15 @@ def binary() -> Path:
     return Path(os.environ.get("VIV_HOST_BINARY", DEFAULT_BINARY))
 
 
-def start_device(prefdir: Path, log_path: Path) -> subprocess.Popen:
+def start_device(prefdir: Path, log_path: Path, program: Path | None = None, port: int = PORT) -> subprocess.Popen:
     """Starts the host build with empty stored settings and waits for its API port."""
     env = dict(os.environ, ESPHOME_PREFDIR=str(prefdir))
     log = open(log_path, "w")  # noqa: SIM115 (closed with the process)
-    proc = subprocess.Popen([str(binary())], stdout=log, stderr=subprocess.STDOUT, env=env)
+    proc = subprocess.Popen([str(program or binary())], stdout=log, stderr=subprocess.STDOUT, env=env)
     deadline = time.time() + 30
     while time.time() < deadline:
         try:
-            with socket.create_connection(("127.0.0.1", PORT), timeout=0.5):
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
                 return proc
         except OSError:
             time.sleep(0.2)
@@ -40,8 +40,9 @@ def start_device(prefdir: Path, log_path: Path) -> subprocess.Popen:
 class FakeHomeAssistant:
     """Connects, records states, logs and action calls, and answers action calls."""
 
-    def __init__(self) -> None:
-        self.client = APIClient("127.0.0.1", PORT, None)
+    def __init__(self, port: int = PORT) -> None:
+        self.port = port
+        self.client = APIClient("127.0.0.1", port, None)
         self.by_name: dict[str, object] = {}
         self.services: dict[str, object] = {}
         self.states: dict[str, object] = {}
@@ -66,7 +67,7 @@ class FakeHomeAssistant:
         self.reconnects += 1
         for _ in range(50):
             try:
-                self.client = APIClient("127.0.0.1", PORT, None)
+                self.client = APIClient("127.0.0.1", self.port, None)
                 await self._connect()
                 return
             except Exception:

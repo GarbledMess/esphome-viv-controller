@@ -107,8 +107,10 @@ struct Inputs {
   // Hardware feedback
   bool watcher_fitted{false};
   bool watcher_ok{false};
-  bool watcher_behind{false};  ///< the watcher hasn't taken the latest settings (watch_sync.h)
-  float mains_hz{NAN};         ///< zero-cross pulse rate at the dimmer, NAN if unknown
+  bool watcher_behind{false};     ///< the watcher hasn't taken the latest settings (watch_sync.h)
+  bool watcher_wire_down{false};  ///< its wire is failing: Wi-Fi stands in (link_health.h)
+  bool watcher_lost{false};       ///< neither gets through
+  float mains_hz{NAN};            ///< zero-cross pulse rate at the dimmer, NAN if unknown
   BuzzerMode buzzer{BuzzerMode::OFF};
   std::string job_faults;  ///< jobs whose Home Assistant device didn't respond, "" if none
 };
@@ -247,6 +249,7 @@ class Controller {
   void run_proof_test_(const Inputs &in);
   void update_alarms_(const Inputs &in);
   void device_alarms_(const Inputs &in, std::vector<std::string> &items) const;
+  void watcher_alarms_(const Inputs &in, std::vector<std::string> &items) const;
   std::string zone_alarm_(const Inputs &in, int z) const;
   bool lost_zone_witnessed_(const Inputs &in, int zone) const;
   bool zone_heaters_off_(const Inputs &in, int z) const;

@@ -8,6 +8,8 @@
 // STATUS back: which settings it holds, its state and readings. While it hears nothing from the
 // controller it sends STATUS by itself, so the controller can tell which of the two wires is dead.
 
+#include "esphome/core/defines.h"
+
 #include <string>
 #include <vector>
 
@@ -17,6 +19,9 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/uart/uart.h"
+#ifdef VIV_WATCHER_RADIO
+#include "esphome/components/viv_radio/viv_radio.h"
+#endif
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/components/viv_core/modbus_sniff.h"
@@ -58,6 +63,9 @@ class VivWatcher : public Component, public uart::UARTDevice {
     this->ok_line_ = ok_line;
   }
   void set_link(ControllerLink *link) { this->link_ = link; }
+#ifdef VIV_WATCHER_RADIO
+  void set_radio(viv_radio::VivRadio *radio);
+#endif
   void set_status(binary_sensor::BinarySensor *allowing, binary_sensor::BinarySensor *tripped,
                   text_sensor::TextSensor *state) {
     this->allowing_ = allowing;
@@ -89,9 +97,14 @@ class VivWatcher : public Component, public uart::UARTDevice {
   void read_bus_(uint32_t now);
   void read_link_(uint32_t now);
   void report_link_(uint32_t now);
-  void on_message_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload, uint32_t now);
+  void act_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload, uint32_t now);
   void speak_up_(uint32_t now);
   void send_status_(uint32_t now, bool unasked);
+  viv_core::watch::WireStatus status_(uint32_t now) const;
+#ifdef VIV_WATCHER_RADIO
+  void on_radio_(const viv_core::watch::RadioMessage &m);
+  viv_radio::VivRadio *radio_{nullptr};
+#endif
   bool proof_open_(uint32_t now) const;
   void decide_(uint32_t now);
   void publish_(const WatchDecision &d);

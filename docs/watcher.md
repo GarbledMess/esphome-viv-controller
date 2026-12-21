@@ -27,9 +27,13 @@ The card also shows the watcher's state ("Allowing heating", "Waiting for Hot en
 
 - **Up to date:** it holds exactly what the controller would send now.
 - **Waiting for the watcher to take them:** sent (or being sent), not yet confirmed.
-- **Nothing arrives on pin 18:** not a single byte for 10 seconds. A watcher on this version's firmware sends its state every 3 seconds even when it hears nothing, so the fault is between its pin 10 and pin 18, or it isn't running. Firmware from before this only ever answered, so with it the wire from pin 42 to its pin 7 gives the same message.
-- **The watcher is running, but nothing reaches it from pin 42:** it says so itself, on pin 18. The fault is between LOLIN pin 42 and its pin 7.
-- **Something comes back on pin 18, but not a valid answer:** bytes arrive, but none is a valid answer: usually the watcher's firmware doesn't match the controller's, or the wire goes to the wrong pin on the watcher.
+- **No answer from the watcher:** nothing valid by wire or over Wi-Fi.
+
+**Link** says how the two are talking: **Wire**, or **Wi-Fi, because the wire is down**, with which way the wire has failed:
+
+- **Nothing arrives on pin 18:** not a single byte for 10 seconds. A watcher on this version's firmware sends its state every 3 seconds even when it hears nothing, so the fault is between its pin 10 and pin 18, or it isn't running.
+- **Something arrives on pin 18, but nothing valid:** a poor connection, or firmware that doesn't match.
+- **Pin 18 works, but nothing reaches the watcher from pin 42:** the watcher says so itself. The fault is between LOLIN pin 42 and its pin 7.
 
 The watcher's own log (its USB-C port) says every minute when it has heard nothing valid from the controller (on its pin 7), and how many bytes came anyway, so the two ends can be checked apart. "Watcher hears the controller", in HA and on its own page, says the same without a cable.
 
@@ -37,7 +41,7 @@ If the watcher hasn't taken the latest settings 10 minutes after they changed (o
 
 ## How the settings get there
 
-They go over a wire pair of their own, not the network, so the watcher needs no Wi-Fi for any of this:
+They go over a wire pair of their own, not the network, so the watcher needs no Wi-Fi for any of this while the wire works:
 
 - **LOLIN pin 42 → C3 pin 7:** the controller's messages: the settings, the proof test's "open" and "close", and Reset.
 - **C3 pin 10 → LOLIN pin 18:** the watcher's answer to every message: which settings it holds (by fingerprint), its state, whether it allows heating, and what it last read from each probe. After 5 seconds of hearing nothing it sends the same by itself, marked as not an answer.
@@ -45,6 +49,19 @@ They go over a wire pair of their own, not the network, so the watcher needs no 
 It's plain serial at 9600 baud. Every message carries a checksum (the same CRC as Modbus), so noise or a loose Dupont can only lose a message, never make one up; anything lost is simply sent again. The controller sends the settings as soon as anything changes and every 5 seconds until the watcher confirms it holds them, and asks it how it is every 2 seconds. The format is in `components/viv_core/watch_wire.h`.
 
 The watcher keeps the settings in flash and applies them after any restart, so it goes on watching with the wire unplugged; the wire is only needed to change them, for the proof test and for the page. The wire carries no safety decision: the watcher still decides everything from what it hears on the probe bus. While the proof test wants it open, the controller repeats "open" every second, and the watcher closes again by itself 5 seconds after the last one, so a wire pulled out mid-test can't leave it open.
+
+## Wi-Fi when the wire fails
+
+If the watcher hasn't answered over the wire for 10 seconds, the controller sends everything over Wi-Fi as well: settings, the proof test and Reset. It goes on trying the wire, and uses it again as soon as it works.
+
+- **It never does so quietly.** The alarm **"Watcher's wire is failing: using Wi-Fi instead"** (on the page, in HA's "Alarms" and "Any alarm", and on the buzzer if it's set to sound for alarms) stays for as long as the wire is down, and until it has worked for a minute. If Wi-Fi doesn't get through either for 30 seconds, it's **"No contact with the watcher, by wire or Wi-Fi"**. Neither stops heating.
+- **What doesn't use Wi-Fi:** the "allows heating" line (C3 6 → LOLIN 39) and the watcher's own relay. The watcher still decides everything from the probe bus.
+- **What it needs:** both boards on the same network, able to reach each other. Client or device isolation on the Wi-Fi blocks it. Both broadcast on UDP port 18512, so there are no addresses to set.
+- **Security:** every message is signed with a key made from the `web_password` secret, which must be the same on both boards, and a recorded message can't be used again. The contents (temperatures, zone names) aren't encrypted.
+- **More than one controller on the network:** give each controller and its watcher a word of their own, the same on both, or a watcher could take another controller's settings while its wire is down. In both devices' files: `substitutions:` → `watcher_pair: arty`.
+- **Many zones:** with more than about 11 watched probes with long names, the page shows no watcher reading for the last ones while on Wi-Fi. They're still watched.
+
+The code is `components/viv_radio` (sending), `components/viv_core/watch_radio.h` (signing) and `link_health.h` (when).
 
 ## Safeguards on the watcher
 

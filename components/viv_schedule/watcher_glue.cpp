@@ -59,6 +59,10 @@ void VivSchedule::watcher_tick_(uint32_t now) {
 
 bool VivSchedule::watcher_behind() { return this->watcher_ != nullptr && this->watcher_->behind(millis()); }
 
+bool VivSchedule::watcher_wire_warning() { return this->watcher_ != nullptr && this->watcher_->wire_warning(); }
+
+bool VivSchedule::watcher_lost() { return this->watcher_ != nullptr && this->watcher_->lost(millis()); }
+
 std::string VivSchedule::queue_watch_cut(uint16_t id, float cut) {
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
@@ -117,7 +121,7 @@ void VivSchedule::add_watcher_zone_json_(JsonObject o, const ZoneDef &z, const W
     o["age"] = nullptr;
 }
 
-/// /api/state "watcher": {"fitted", "sync", "state", "allows", "tripped", "zones": [...],
+/// /api/state "watcher": {"fitted", "sync", "state", "allows", "tripped", "wire", "wifi", "zones": [...],
 /// "held": [...], "box": {...} or null, "cut_off_min", "cut_off_max"}.
 void VivSchedule::add_watcher_json_(JsonObject o) {
   if (this->watcher_ == nullptr) {
@@ -128,6 +132,8 @@ void VivSchedule::add_watcher_json_(JsonObject o) {
   const WatcherStatus s = this->watcher_->status();
   o["fitted"] = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
   o["sync"] = this->watcher_->sync_state(now);
+  o["wire"] = this->watcher_->wire_state(now);
+  o["wifi"] = this->watcher_->wifi(now);
   o["behind"] = this->watcher_->behind(now);
   o["cut_off_min"] = watch::CUT_OFF_MIN;
   o["cut_off_max"] = watch::CUT_OFF_MAX;

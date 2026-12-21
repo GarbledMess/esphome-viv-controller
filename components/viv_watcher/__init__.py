@@ -7,7 +7,7 @@ wire between them (`link_uart_id`, viv_core/watch_wire.h); the watcher keeps it 
 """
 
 import esphome.codegen as cg
-from esphome.components import binary_sensor, button, sensor, switch, text_sensor, uart
+from esphome.components import binary_sensor, button, sensor, switch, text_sensor, uart, viv_radio
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_STATE, CONF_TEMPERATURE
 
@@ -19,6 +19,7 @@ CONF_RELAY = "relay"
 CONF_OK_LINE = "ok_line"
 CONF_LINK_UART_ID = "link_uart_id"
 CONF_LINK_ID = "link_id"
+CONF_RADIO_ID = "radio_id"
 CONF_ALLOWING = "allowing_heating"
 CONF_TRIPPED = "tripped"
 CONF_HEARS = "hears_controller"
@@ -51,6 +52,8 @@ CONFIG_SCHEMA = (
             # The wire from (and back to) the controller: settings, the proof test, Reset.
             cv.GenerateID(CONF_LINK_ID): cv.declare_id(ControllerLink),
             cv.Required(CONF_LINK_UART_ID): cv.use_id(uart.UARTComponent),
+            # Wi-Fi, for while that wire is down.
+            cv.Optional(CONF_RADIO_ID): cv.use_id(viv_radio.VivRadio),
             cv.Optional(CONF_ALLOWING): binary_sensor.binary_sensor_schema(),
             cv.Optional(CONF_TRIPPED): binary_sensor.binary_sensor_schema(device_class="problem"),
             cv.Optional(CONF_HEARS): binary_sensor.binary_sensor_schema(
@@ -92,6 +95,9 @@ async def to_code(config):
     link = cg.new_Pvariable(config[CONF_LINK_ID])
     cg.add(link.set_uart_parent(await cg.get_variable(config[CONF_LINK_UART_ID])))
     cg.add(var.set_link(link))
+    if CONF_RADIO_ID in config:
+        cg.add_define("VIV_WATCHER_RADIO")
+        cg.add(var.set_radio(await cg.get_variable(config[CONF_RADIO_ID])))
     cg.add(
         var.set_status(
             await _maybe(binary_sensor.new_binary_sensor, config, CONF_ALLOWING),
