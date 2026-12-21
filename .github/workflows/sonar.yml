@@ -50,5 +50,5 @@ jobs:
           pytest tests/python --cov=tools --cov-report=xml:build/coverage-python.xml
       - name: Analyse and wait for the quality gate (sonar.qualitygate.wait)
         if: steps.gate.outputs.run == 'true'
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@v9
         timeout-minutes: 15
