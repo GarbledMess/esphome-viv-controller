@@ -11,9 +11,10 @@ import select
 import threading
 import tty
 
-from harness import HERE, FakeHomeAssistant, start_device
 import pytest
 from test_host import state_json
+
+from harness import HERE, FakeHomeAssistant, start_device
 
 CONTROLLER_PORT = 6059
 WATCHER_PORT = 6060
