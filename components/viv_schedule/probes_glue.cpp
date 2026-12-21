@@ -36,6 +36,10 @@ const char *readdress_text(viv_core::Readdress r) {
       return "done";
     case viv_core::Readdress::NOT_YET:
       return "power_cycle";
+    case viv_core::Readdress::UNCONFIRMED:
+      return "unconfirmed";
+    case viv_core::Readdress::UNREADABLE:
+      return "unreadable";
     default:
       return "idle";
   }
@@ -92,6 +96,16 @@ void VivSchedule::save_known_probes_() {
   this->known_probes_saved_ = known.size();
 }
 
+/// Each new probe's address, once it's stored it, in the log.
+void VivSchedule::log_new_probe_() {
+  const viv_core::ProbePoller &p = *this->probes_;
+  if (p.readdress_state() != viv_core::Readdress::NOT_YET || p.readdress_from() != viv_core::PROBE_NEW_ADDRESS ||
+      p.readdress_to() == this->new_probe_logged_)
+    return;
+  this->new_probe_logged_ = p.readdress_to();
+  this->log_event("New probe set to address " + std::to_string(this->new_probe_logged_));
+}
+
 /// Every second (main loop): /api/probes' answer, from the poller and the zone list.
 void VivSchedule::probes_tick_() {
   if (this->probes_ == nullptr)
@@ -99,6 +113,7 @@ void VivSchedule::probes_tick_() {
   if (!this->known_probes_loaded_)
     this->load_known_probes_();
   this->save_known_probes_();
+  this->log_new_probe_();
   const viv_core::ProbePoller &p = *this->probes_;
   JsonDocument doc;
   doc["available"] = true;
@@ -222,7 +237,7 @@ std::string VivSchedule::queue_probe_move(long from, long to) {
     this->move_probe_name_(f, z.address);
     if (this->apply_zone_change("edit", z).empty())
       this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " +
-                      std::to_string(z.address) + ": unplug it and plug it back in");
+                      std::to_string(z.address) + ", from its next power-up");
   });
   return "";
 }

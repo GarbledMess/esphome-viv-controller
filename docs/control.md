@@ -78,10 +78,16 @@ on as normal), and takes about 45 seconds. The low addresses, which the controll
 first, are asked twice, and take about 10 seconds. Probes already in a zone are always listed.
 
 **Adding a probe:** plug it in. Every XY-MD02 comes set to address 1, and the controller checks
-address 1 every 3 seconds. When a probe answers there cleanly three times running, it's given the
-lowest address no zone uses and no probe has ever had (2, then 3, …), and shows on the page as **New probe**. An XY-MD02
-takes a new address at its next power-on, so unplug it and plug it back in: it then shows as that
-probe, ready for **Add as zone**. Address 1 is never a zone's, and nothing is given it, so it's
+address 1 every 3 seconds. When a probe answers there cleanly three times running, the controller
+asks which address it has stored. If that's 1 it's new, and it's set to the lowest address no zone
+uses and no probe has ever had (2, then 3, …); then it's asked again, to see that it stored it. The
+page shows it as **New probe**, "Set to address 5". A probe that already has another address stored
+isn't given a second one.
+
+An XY-MD02 only uses its new address from its next power-up, and has no restart command, but that
+doesn't need a step of its own: once the page says it's set, take the probe out and put the next new
+one in. When you connect them all where they belong, each comes up at its own address, ready for
+**Add as zone**. Address 1 is never a zone's, and nothing is given it, so it's
 always free for the next new probe.
 
 **Plug new probes in one at a time.** Two or more new ones plugged in together all answer at address
@@ -91,7 +97,7 @@ but one are unplugged. (XY-MD02s have no serial number or other way to tell them
 You can still give any probe another address yourself (**Change its address to**, 2–247).
 
 Changing the address of a probe a zone uses takes the zone with it: the zone's heaters are at 0
-until the probe, unplugged and plugged back in, answers at its new address.
+until the probe, powered up again, answers at its new address.
 
 A new controller has no zones and no jobs: there are none until you add them. Earlier firmware
 set up Zone 1–3 and a "Lights" job by itself on every controller; the first start with this one

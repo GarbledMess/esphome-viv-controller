@@ -1,7 +1,7 @@
 // The Probes tab: every probe on the RS485 bus (GET /api/probes), found with "Find probes", which
 // zone uses each, and changing a probe's address (POST /api/probes). XY-MD02s come set to address
 // 1; the controller gives a new one there the next free address by itself (probe_poll.h), which it
-// takes when next powered on. Several new ones at once collide at 1, and are flagged.
+// uses from its next power-up. Several new ones at once collide at 1, and are flagged.
 
 import { getJson, postForm } from './api.js';
 import { $, h, show } from './dom.js';
@@ -56,6 +56,7 @@ async function changeAddress(item, from) {
 function makeProbe([key]) {
   const item = makeItem(`probe-${key}`, `probes/${key}`, 'probes');
   item.to = h('input', { type: 'number', min: NEW_ADDRESS + 1, max: ADDRESS_MAX, step: 1, id: `probe-${key}-to`, inputmode: 'numeric' });
+  item.to.addEventListener('input', () => { item.typed = item.to.value !== ''; });
   item.msg = h('p', { class: 'msg', 'aria-live': 'polite' });
   item.add = h('button', { class: 'btn', onclick: () => addZoneFor(Number(key), item.probeName || '') }, 'Add as zone');
   item.nameRow = nameRow(`probe-${key}-name`, 'probe', Number(key), (name) => {
@@ -63,26 +64,35 @@ function makeProbe([key]) {
     poll();
   });
 
+  item.changeRow = h('div', { class: 'setting' },
+    h('label', { class: 'label', for: item.to.id }, 'Change its address to'),
+    h('span', { class: 'hint' }, 'It uses the new address from its next power-up.'),
+    h('div', { class: 'control' }, item.to,
+      h('button', { class: 'btn', onclick: () => changeAddress(item, Number(key)) }, 'Change')));
   item.body.append(
-    h('div', { class: 'settings' },
-      item.nameRow,
-      h('div', { class: 'setting' },
-        h('label', { class: 'label', for: item.to.id }, 'Change its address to'),
-        h('span', { class: 'hint' }, 'It takes the new address when next powered on: unplug it, plug it back in, then Find probes.'),
-        h('div', { class: 'control' }, item.to,
-          h('button', { class: 'btn', onclick: () => changeAddress(item, Number(key)) }, 'Change')))),
+    h('div', { class: 'settings' }, item.nameRow, item.changeRow),
     h('div', { class: 'actions' }, item.add),
     item.msg,
   );
   return item;
 }
 
+/** Where the new probe at address 1 has got to, or '' if the last change was another probe's. */
+function newProbeState() {
+  const r = probes.readdress || {};
+  return r.from === NEW_ADDRESS ? r.state : '';
+}
+
 /** A new probe at address 1, being given its own: what's happening, instead of its readings. */
 function newProbeText() {
-  const r = probes.readdress || {};
-  const mine = r.from === NEW_ADDRESS && (r.state === 'checking' || r.state === 'power_cycle');
-  if (!mine) return `New probe: being given address ${probes.next || '…'}`;
-  return `New probe, given address ${r.to}: unplug it and plug it back in to finish`;
+  const { to } = probes.readdress || {};
+  const texts = {
+    checking: `Setting it to address ${to}…`,
+    power_cycle: `Set to address ${to}, which it uses from its next power-up. You can unplug it now and plug in the next one.`,
+    unconfirmed: `Told to use address ${to}, but it hasn't confirmed it. Unplug it and plug it back in to check: it should come up as probe ${to}.`,
+    unreadable: 'It won\'t say which address it holds, so it isn\'t given one by itself. Set one below.',
+  };
+  return texts[newProbeState()] || 'Checking which address it holds…';
 }
 
 function updateProbe(item, [key, p]) {
@@ -93,8 +103,9 @@ function updateProbe(item, [key, p]) {
   show(item.nameRow, !isNew);  // named once it has an address of its own
   showName(item.nameRow, p.name || '', `Probe ${key}`);
   show(item.add, !p.zone && !isNew);
+  show(item.changeRow, !isNew || ['unconfirmed', 'unreadable'].includes(newProbeState()));
   item.zone = p.zone;
-  if (!item.to.value) item.to.value = probes.next || '';
+  if (!item.typed) item.to.value = probes.next || '';
   item.setOpen(open === key);
 }
 
@@ -102,16 +113,18 @@ function updateProbe(item, [key, p]) {
 function readdressText(r) {
   if (r.from === NEW_ADDRESS) {
     const fresh = {
-      checking: `New probe found: giving it address ${r.to}…`,
       done: `The new probe is now probe ${r.to}: open it below to add it as a zone.`,
-      // power_cycle: said on the new probe's own line
+      // the rest is said on the new probe's own line, while it's plugged in
+      power_cycle: probes.found.some((p) => p.address === NEW_ADDRESS) ? ''
+        : `The last new probe was set to address ${r.to}: write that on it.`,
     };
     return fresh[r.state] || '';
   }
   const texts = {
     checking: `Changing probe ${r.from} to ${r.to}: checking for it at ${r.to}…`,
     done: `Probe ${r.from} now answers at ${r.to}.`,
-    power_cycle: `Probe ${r.from} was told to change to ${r.to}. Unplug it and plug it back in, then press Find probes.`,
+    power_cycle: `Probe ${r.from} is set to address ${r.to}, and uses it from its next power-up.`,
+    unconfirmed: `Probe ${r.from} was told to use address ${r.to}, but hasn't confirmed it. Unplug it and plug it back in to check.`,
   };
   return texts[r.state] || '';
 }

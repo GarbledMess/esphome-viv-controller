@@ -206,9 +206,9 @@ TEST_CASE("probe poll: a changed address is checked, and a probe that needs a po
   ProbePoller q;
   now = 0;
   REQUIRE(q.readdress(1, 6));
-  run_bus(q, {1}, now, 10 * 1000);  // still answers only at 1 (needs a power cycle)
-  CHECK(q.readdress_state() == Readdress::NOT_YET);
-  CHECK(q.readdress(1, 6));  // can be tried again
+  run_bus(q, {1}, now, 10 * 1000);                       // still answers only at 1 (needs a power cycle)
+  CHECK(q.readdress_state() == Readdress::UNCONFIRMED);  // and won't say what it's stored
+  CHECK(q.readdress(1, 6));                              // can be tried again
 }
 
 TEST_CASE("probe poll: bad address changes are refused") {
@@ -306,6 +306,12 @@ struct Bus {
   int agree{0};                  // this many answers from probes sharing an address are identical
   int lose{0};                   // this many answers never arrive
   bool zeros{false};             // the controller hears a zero for each byte it sends
+  bool shows_pending{true};      // the address register reads back the new address before a power cycle
+  bool readable{true};           // the address register can be read at all
+  bool stores{true};             // a change of address is stored
+  uint32_t busy{0};              // a probe is silent this long after storing an address, ms
+  uint32_t busy_until{0};
+  int writes{0};  // changes of address asked for
   struct Byte {
     uint32_t when;
     uint8_t value;
@@ -326,22 +332,42 @@ struct Bus {
   }
   void power_cycle() { at = pending; }
 
-  void take_address(const ProbePoller::Frame &f) {
+  void take_address(const ProbePoller::Frame &f, uint32_t now) {
+    writes++;
+    busy_until = now + busy;
     for (size_t i = 0; i < at.size(); i++)
-      if (at[i] == f[0])
+      if (at[i] == f[0] && stores)
         pending[i] = f[5];  // every probe at that address takes it
   }
   void read(uint8_t address, uint32_t now) {
     for (uint32_t i = 0; zeros && i < 8; i++)
       line.push_back({now + 1 + i, 0x00});
     const auto n = std::count(at.begin(), at.end(), address);
-    if (n == 0 || (lose > 0 && lose-- > 0))
+    if (n == 0 || now < busy_until || (lose > 0 && lose-- > 0))
       return;
     const auto one = answer(address, 250, 500);
     const bool clean = n == 1 || (agree > 0 && agree-- > 0);
     uint32_t when = now + latency;
     for (const uint8_t b : clean ? one : collided(one, answer(address, 213, 671)))
       line.push_back({when++, b});  // 9600 baud: about a byte a ms
+  }
+  /// Function 0x03, register 0x0101: the address it holds.
+  void read_stored(uint8_t address, uint32_t now) {
+    std::vector<uint8_t> all;
+    for (size_t i = 0; i < at.size(); i++)
+      if (at[i] == address)
+        all.push_back(shows_pending ? pending[i] : at[i]);
+    if (all.empty() || !readable || now < busy_until)
+      return;
+    std::vector<uint8_t> f{address, 0x03, 0x02, 0x00, all[0]};
+    const uint16_t crc = watch::modbus_crc(f.data(), f.size());
+    f.push_back(static_cast<uint8_t>(crc & 0xFF));
+    f.push_back(static_cast<uint8_t>(crc >> 8));
+    if (all.size() > 1)
+      f = collided(f, answer(address, 213, 671));
+    uint32_t when = now + latency;
+    for (const uint8_t b : f)
+      line.push_back({when++, b});
   }
   void deliver(ProbePoller &p, uint32_t now) {
     ProbeAnswer a;
@@ -357,7 +383,9 @@ struct Bus {
       p.timed_out(now, a);
       const ProbePoller::Frame f = p.next_request(now);
       if (!f.empty() && f[1] == 0x06)
-        take_address(f);
+        take_address(f, now);
+      else if (!f.empty() && f[1] == 0x03)
+        read_stored(f[0], now);
       else if (!f.empty())
         read(f[0], now);
     }
@@ -634,5 +662,92 @@ TEST_CASE("probe poll: an answer is read, and a collision still noticed, after a
     feed_all(p, collided(answer(4, 250, 500), answer(4, 213, 671)), 5040, a);
     p.timed_out(5600, a);
     CHECK(p.garbled() == std::vector<uint8_t>{4});
+  }
+}
+
+TEST_CASE("probe poll: asking which address is stored (XY-MD02, holding register 0x0101)") {
+  const auto f = ProbePoller::stored_request_for(1);
+  REQUIRE(f.size() == 8);
+  CHECK(std::vector<uint8_t>(f.begin(), f.begin() + 6) == std::vector<uint8_t>{0x01, 0x03, 0x01, 0x01, 0x00, 0x01});
+  CHECK(watch::modbus_crc(f.data(), f.size()) == 0);
+}
+
+TEST_CASE("probe poll: a probe told before a restart is recognised, not told again") {
+  Bus bus;
+  bus.plug(1);
+  bus.pending.back() = 13;
+  ProbePoller p;
+  uint32_t now = 0;
+  bus.run(p, now, 60 * 1000);
+  CHECK(bus.writes == 0);
+  CHECK(p.readdress_state() == Readdress::NOT_YET);
+  CHECK(p.readdress_to() == 13);
+  CHECK(p.next_free() == 2);
+}
+
+TEST_CASE("probe poll: new probes can be swapped in one after another, each plugged in only once") {
+  ProbePoller p;
+  uint32_t now = 0;
+  std::vector<uint8_t> stored;
+  for (int i = 0; i < 4; i++) {
+    Bus bus;
+    bus.zeros = true;
+    bus.busy = 1500;
+    bus.plug(1);
+    bus.run(p, now, 20 * 1000);
+    CHECK(p.readdress_state() == Readdress::NOT_YET);
+    CHECK(bus.writes == 1);
+    stored.push_back(bus.pending.back());
+  }
+  CHECK(stored == std::vector<uint8_t>{2, 3, 4, 5});
+  Bus all;  // then all of them together
+  all.zeros = true;
+  for (const uint8_t a : stored)
+    all.plug(a);
+  all.run(p, now, 30 * 1000);
+  for (const uint8_t a : stored)
+    CHECK(answering(p, a));
+}
+
+TEST_CASE("probe poll: a probe that doesn't store, or won't say, isn't told over and over") {
+  uint32_t now = 0;
+  Bus deaf;
+  deaf.stores = false;
+  deaf.plug(1);
+  ProbePoller p;
+  deaf.run(p, now, 120 * 1000);
+  CHECK(deaf.writes == 1);
+  CHECK(p.readdress_state() == Readdress::UNCONFIRMED);
+  Bus hidden;  // stores it, but shows the old one until it's power-cycled
+  hidden.shows_pending = false;
+  hidden.plug(1);
+  ProbePoller q;
+  hidden.run(q, now, 120 * 1000);
+  CHECK(hidden.writes == 1);
+  CHECK(q.readdress_state() == Readdress::UNCONFIRMED);
+  hidden.power_cycle();
+  hidden.run(q, now, 15 * 1000);
+  CHECK(q.readdress_state() == Readdress::DONE);
+  Bus mute;
+  mute.readable = false;
+  mute.plug(1);
+  ProbePoller r;
+  mute.run(r, now, 60 * 1000);
+  CHECK(mute.writes == 0);
+  CHECK(r.readdress_state() == Readdress::UNREADABLE);
+}
+
+TEST_CASE("probe poll: one new probe is given one address, even if it goes quiet after storing it") {
+  for (const uint32_t busy : {0u, 1500u, 3000u, 8000u}) {
+    CAPTURE(busy);
+    Bus bus;
+    bus.busy = busy;
+    bus.zeros = true;
+    bus.plug(1);
+    ProbePoller p;
+    uint32_t now = 0;
+    bus.run(p, now, 120 * 1000);
+    CHECK(bus.writes == 1);
+    CHECK(bus.pending.back() == 2);
   }
 }
