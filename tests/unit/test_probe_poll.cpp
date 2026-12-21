@@ -300,18 +300,18 @@ namespace {
 /// A probe bus where each probe has the address it answers at; a readdress frame is remembered
 /// and only taken at the next power-on (power_cycle), as an XY-MD02 does.
 struct Bus {
-  std::vector<uint8_t> at;       // each probe's address now
-  std::vector<uint8_t> pending;  // each probe's address after its next power-on
-  uint32_t latency{20};          // from the request to the first byte of the answer, ms
-  int agree{0};                  // this many answers from probes sharing an address are identical
-  int lose{0};                   // this many answers never arrive
-  bool zeros{false};             // the controller hears a zero for each byte it sends
-  bool shows_pending{true};      // the address register reads back the new address before a power cycle
-  bool readable{true};           // the address register can be read at all
-  bool stores{true};             // a change of address is stored
-  uint32_t busy{0};              // a probe is silent this long after storing an address, ms
-  uint32_t busy_until{0};
-  int writes{0};  // changes of address asked for
+  std::vector<uint8_t> at;           // each probe's address now
+  std::vector<uint8_t> pending;      // each probe's address after its next power-on
+  uint32_t latency{20};              // from the request to the first byte of the answer, ms
+  int agree{0};                      // this many answers from probes sharing an address are identical
+  int lose{0};                       // this many answers never arrive
+  bool zeros{false};                 // the controller hears a zero for each byte it sends
+  bool shows_pending{true};          // the address register reads back the new address before a power cycle
+  bool readable{true};               // the address register can be read at all
+  bool stores{true};                 // a change of address is stored
+  uint32_t busy{0};                  // a probe is silent this long after storing an address, ms
+  std::vector<uint32_t> busy_until;  // per probe
+  int writes{0};                     // changes of address asked for
   struct Byte {
     uint32_t when;
     uint8_t value;
@@ -321,20 +321,25 @@ struct Bus {
   void plug(uint8_t address) {
     at.push_back(address);
     pending.push_back(address);
+    busy_until.push_back(0);
   }
   void unplug_last() {
     at.pop_back();
     pending.pop_back();
+    busy_until.pop_back();
   }
   void unplug_all() {
     at.clear();
     pending.clear();
+    busy_until.clear();
   }
   void power_cycle() { at = pending; }
 
   void take_address(const ProbePoller::Frame &f, uint32_t now) {
     writes++;
-    busy_until = now + busy;
+    for (size_t i = 0; i < at.size(); i++)
+      if (at[i] == f[0])
+        busy_until[i] = now + busy;
     for (size_t i = 0; i < at.size(); i++)
       if (at[i] == f[0] && stores)
         pending[i] = f[5];  // every probe at that address takes it
@@ -343,7 +348,7 @@ struct Bus {
     for (uint32_t i = 0; zeros && i < 8; i++)
       line.push_back({now + 1 + i, 0x00});
     const auto n = std::count(at.begin(), at.end(), address);
-    if (n == 0 || now < busy_until || (lose > 0 && lose-- > 0))
+    if (n == 0 || quiet(address, now) || (lose > 0 && lose-- > 0))
       return;
     const auto one = answer(address, 250, 500);
     const bool clean = n == 1 || (agree > 0 && agree-- > 0);
@@ -351,13 +356,19 @@ struct Bus {
     for (const uint8_t b : clean ? one : collided(one, answer(address, 213, 671)))
       line.push_back({when++, b});  // 9600 baud: about a byte a ms
   }
+  bool quiet(uint8_t address, uint32_t now) const {
+    for (size_t i = 0; i < at.size(); i++)
+      if (at[i] == address && now < busy_until[i])
+        return true;
+    return false;
+  }
   /// Function 0x03, register 0x0101: the address it holds.
   void read_stored(uint8_t address, uint32_t now) {
     std::vector<uint8_t> all;
     for (size_t i = 0; i < at.size(); i++)
       if (at[i] == address)
         all.push_back(shows_pending ? pending[i] : at[i]);
-    if (all.empty() || !readable || now < busy_until)
+    if (all.empty() || !readable || quiet(address, now))
       return;
     std::vector<uint8_t> f{address, 0x03, 0x02, 0x00, all[0]};
     const uint16_t crc = watch::modbus_crc(f.data(), f.size());
@@ -778,4 +789,90 @@ TEST_CASE("probe poll: an address only handed out isn't kept; one a probe took i
   good.unplug_all();
   good.run(q, now, 120 * 1000);  // gone for a long time: still its address
   CHECK(q.next_free() == 3);
+}
+
+namespace {
+/// Zone polls that went unanswered while running the bus (a live zone must never miss one).
+struct ZoneWatch {
+  int asked{0};
+  int missed{0};
+};
+void run_watching(ProbePoller &p, Bus &bus, uint32_t &now, uint32_t ms, ZoneWatch &w) {
+  ProbeAnswer a;
+  for (const uint32_t end = now + ms; now < end; now += 5) {
+    bus.deliver(p, now);
+    if (p.timed_out(now, a)) {
+      w.missed++;
+    }
+    const ProbePoller::Frame f = p.next_request(now);
+    if (f.empty())
+      continue;
+    if (f[1] == 0x06)
+      bus.take_address(f, now);
+    else if (f[1] == 0x03)
+      bus.read_stored(f[0], now);
+    else
+      bus.read(f[0], now);
+  }
+}
+}  // namespace
+
+TEST_CASE("probe poll: new probes added one by one while zones' probes are connected and read") {
+  for (const bool restart : {false, true}) {  // hot-plugged, or added with the box switched off
+    CAPTURE(restart);
+    Bus bus;
+    bus.zeros = true;
+    bus.busy = 1500;
+    for (const uint8_t a : std::vector<uint8_t>{2, 3, 4})
+      bus.plug(a);
+    ProbePoller p;
+    p.set_addresses({2, 3, 4});
+    p.set_used({2, 3, 4});
+    uint32_t now = 0;
+    ZoneWatch w;
+    run_watching(p, bus, now, 20 * 1000, w);
+    std::vector<uint8_t> given;
+    for (int i = 0; i < 3; i++) {
+      if (restart) {  // the controller restarts; the zones and the saved addresses come back
+        const std::vector<uint8_t> kept = p.known();
+        p = ProbePoller{};
+        p.set_addresses({2, 3, 4});
+        p.set_used({2, 3, 4});
+        for (const uint8_t k : kept)
+          p.add_known(k);
+        bus.power_cycle();
+      }
+      bus.plug(1);
+      run_watching(p, bus, now, 30 * 1000, w);
+      CHECK(p.readdress_state() == Readdress::NOT_YET);
+      given.push_back(bus.pending.back());
+      bus.unplug_last();  // out it comes; the next goes in
+      bus.line.clear();
+    }
+    CHECK(given == std::vector<uint8_t>{5, 6, 7});
+    CHECK(bus.writes == 3);
+    CHECK(w.missed == 0);                                  // the zones' probes were read all the way through
+    for (const uint8_t a : std::vector<uint8_t>{5, 6, 7})  // then all connected in place
+      bus.plug(a);
+    bus.power_cycle();
+    run_watching(p, bus, now, 30 * 1000, w);
+    for (const uint8_t a : std::vector<uint8_t>{2, 3, 4, 5, 6, 7})
+      CHECK(answering(p, a));
+    CHECK(w.missed == 0);
+    CHECK(p.garbled().empty());
+  }
+}
+
+TEST_CASE("probe poll: a new probe never takes the address of a connected probe that's in no zone") {
+  Bus bus;
+  for (const uint8_t a :
+       std::vector<uint8_t>{2, 9})  // 9: connected, not in a zone, not saved (first start after updating)
+    bus.plug(a);
+  bus.plug(1);
+  ProbePoller p;
+  p.set_addresses({2});
+  uint32_t now = 0;
+  bus.run(p, now, 30 * 1000);
+  CHECK(bus.pending.back() == 3);
+  CHECK(std::find(p.known().begin(), p.known().end(), 9) != p.known().end());
 }

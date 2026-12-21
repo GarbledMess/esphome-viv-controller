@@ -92,6 +92,9 @@ one in. When you connect them all where they belong, each comes up at its own ad
 **Add as zone**. Address 1 is never a zone's, and nothing is given it, so it's
 always free for the next new probe.
 
+Probes already connected, in zones or not, can stay connected while you add new ones: they keep
+being read, and a new probe is never given an address one of them has.
+
 **Plug new probes in one at a time.** Two or more new ones plugged in together all answer at address
 1 at once, so none can be read or told apart: the page says so, and nothing is changed until all
 but one are unplugged. (XY-MD02s have no serial number or other way to tell them apart on the bus.)
