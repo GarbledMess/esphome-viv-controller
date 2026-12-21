@@ -298,27 +298,61 @@ namespace {
 struct Bus {
   std::vector<uint8_t> at;       // each probe's address now
   std::vector<uint8_t> pending;  // each probe's address after its next power-on
+  uint32_t latency{20};          // from the request to the first byte of the answer, ms
+  int agree{0};                  // this many answers from probes sharing an address are identical
+  int lose{0};                   // this many answers never arrive
+  struct Byte {
+    uint32_t when;
+    uint8_t value;
+  };
+  std::vector<Byte> line;  // what's on its way to the controller
+
   void plug(uint8_t address) {
     at.push_back(address);
     pending.push_back(address);
   }
+  void unplug_last() {
+    at.pop_back();
+    pending.pop_back();
+  }
+  void unplug_all() {
+    at.clear();
+    pending.clear();
+  }
   void power_cycle() { at = pending; }
+
+  void take_address(const ProbePoller::Frame &f) {
+    for (size_t i = 0; i < at.size(); i++)
+      if (at[i] == f[0])
+        pending[i] = f[5];  // every probe at that address takes it
+  }
+  void read(uint8_t address, uint32_t now) {
+    const auto n = std::count(at.begin(), at.end(), address);
+    if (n == 0 || (lose > 0 && lose-- > 0))
+      return;
+    const auto one = answer(address, 250, 500);
+    const bool clean = n == 1 || (agree > 0 && agree-- > 0);
+    uint32_t when = now + latency;
+    for (const uint8_t b : clean ? one : collided(one, answer(address, 213, 671)))
+      line.push_back({when++, b});  // 9600 baud: about a byte a ms
+  }
+  void deliver(ProbePoller &p, uint32_t now) {
+    ProbeAnswer a;
+    for (const Byte &b : line)
+      if (b.when <= now)
+        p.feed(b.value, now, a);
+    line.erase(std::remove_if(line.begin(), line.end(), [now](const Byte &b) { return b.when <= now; }), line.end());
+  }
   void run(ProbePoller &p, uint32_t &now, uint32_t ms) {
     ProbeAnswer a;
-    for (const uint32_t end = now + ms; now < end; now += 10) {
-      const ProbePoller::Frame f = p.next_request(now);
-      if (!f.empty() && f[1] == 0x06) {
-        for (size_t i = 0; i < at.size(); i++)
-          if (at[i] == f[0])
-            pending[i] = f[5];  // every probe at that address takes it
-      } else if (!f.empty()) {
-        const auto n = std::count(at.begin(), at.end(), f[0]);
-        if (n == 1)
-          feed_all(p, answer(f[0], 250, 500), now + 5, a);
-        else if (n > 1)
-          feed_all(p, collided(answer(f[0], 250, 500), answer(f[0], 213, 671)), now + 5, a);
-      }
+    for (const uint32_t end = now + ms; now < end; now += 5) {
+      deliver(p, now);
       p.timed_out(now, a);
+      const ProbePoller::Frame f = p.next_request(now);
+      if (!f.empty() && f[1] == 0x06)
+        take_address(f);
+      else if (!f.empty())
+        read(f[0], now);
     }
   }
 };
@@ -380,4 +414,156 @@ TEST_CASE("probe poll: nothing is ever given address 1, and a zone at 1 is left 
   uint32_t now = 0;
   bus.run(old, now, 20 * 1000);
   CHECK(bus.pending == std::vector<uint8_t>{1});
+}
+
+namespace {
+/// An address in poller.found(), and whether it's answering now.
+bool answering(const ProbePoller &p, uint8_t address) {
+  return std::any_of(p.found().begin(), p.found().end(),
+                     [address](const ProbeAnswer &f) { return f.address == address && f.ok; });
+}
+
+/// How long a scan takes on `bus`, in ms (up to 5 minutes).
+uint32_t scan_time(ProbePoller &p, Bus &bus, uint32_t &now) {
+  const uint32_t start = now;
+  p.start_scan();
+  while (p.scanning() && now - start < 300 * 1000)
+    bus.run(p, now, 100);
+  return now - start;
+}
+}  // namespace
+
+TEST_CASE("probe poll: the collision warning goes when the probes are unplugged") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(1);
+  bus.plug(1);
+  uint32_t now = 0;
+  bus.run(p, now, 10 * 1000);
+  REQUIRE(p.garbled() == std::vector<uint8_t>{1});
+  bus.unplug_all();
+  bus.run(p, now, 10 * 1000);
+  CHECK(p.garbled().empty());
+}
+
+TEST_CASE("probe poll: the collision warning goes when the one probe left has its own address") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(1);
+  bus.plug(1);
+  uint32_t now = 0;
+  bus.run(p, now, 10 * 1000);
+  bus.unplug_all();
+  bus.plug(5);  // one given an address before
+  bus.run(p, now, 10 * 1000);
+  CHECK(p.garbled().empty());
+  scan_time(p, bus, now);
+  CHECK(answering(p, 5));
+}
+
+TEST_CASE("probe poll: a collision a scan finds away from address 1 clears without another scan") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(12);
+  bus.plug(12);
+  uint32_t now = 0;
+  scan_time(p, bus, now);
+  REQUIRE(p.garbled() == std::vector<uint8_t>{12});
+  bus.unplug_last();
+  bus.run(p, now, 10 * 1000);
+  CHECK(p.garbled().empty());
+  CHECK(answering(p, 12));
+}
+
+TEST_CASE("probe poll: a probe that's unplugged stops being shown as there, but keeps its address") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(2);
+  bus.plug(3);
+  uint32_t now = 0;
+  scan_time(p, bus, now);
+  REQUIRE(answering(p, 2));
+  REQUIRE(answering(p, 3));
+  bus.unplug_last();
+  bus.run(p, now, 15 * 1000);
+  CHECK(answering(p, 2));
+  CHECK_FALSE(answering(p, 3));
+  CHECK(p.next_free() == 4);  // 3 may be plugged back in
+}
+
+TEST_CASE("probe poll: a new probe is dealt with even if the one before was never plugged back in") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(1);
+  uint32_t now = 0;
+  bus.run(p, now, 15 * 1000);
+  REQUIRE(bus.pending.back() == 2);
+  bus.unplug_all();  // put aside, before it's powered up at 2
+  bus.run(p, now, 5 * 1000);
+  bus.plug(1);  // another new one
+  bus.run(p, now, 15 * 1000);
+  CHECK(bus.pending.back() == 3);  // not 2: that's the first one's
+  bus.power_cycle();
+  bus.plug(2);  // and the first comes back
+  bus.run(p, now, 15 * 1000);
+  CHECK(answering(p, 2));
+  CHECK(answering(p, 3));
+}
+
+TEST_CASE("probe poll: two new probes that happen to agree once aren't taken for one") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(1);
+  bus.plug(1);
+  bus.agree = 1;  // their first answers are the same, byte for byte
+  uint32_t now = 0;
+  bus.run(p, now, 20 * 1000);
+  CHECK(bus.pending == std::vector<uint8_t>{1, 1});
+  CHECK(p.garbled() == std::vector<uint8_t>{1});
+}
+
+TEST_CASE("probe poll: a scan takes under a minute, and is done with the low addresses in seconds") {
+  ProbePoller p;
+  p.set_addresses({2});
+  Bus bus;
+  bus.plug(2);
+  bus.plug(6);
+  bus.plug(240);
+  uint32_t now = 0;
+  p.start_scan();
+  bus.run(p, now, 5 * 1000);
+  CHECK(answering(p, 6));
+  const uint32_t took = scan_time(p, bus, now);
+  MESSAGE("a scan takes ", took, " ms");
+  CHECK(took < 60 * 1000);
+  CHECK(answering(p, 2));
+  CHECK(answering(p, 6));
+  CHECK(answering(p, 240));
+}
+
+TEST_CASE("probe poll: a scan finds a probe that's slow to answer") {
+  for (const uint32_t latency : {20u, 80u, 130u, 200u, 350u, 450u}) {
+    CAPTURE(latency);
+    ProbePoller p;
+    Bus bus;
+    bus.latency = latency;
+    bus.plug(7);
+    bus.plug(100);
+    uint32_t now = 0;
+    scan_time(p, bus, now);
+    CHECK(answering(p, 7));
+    CHECK(answering(p, 100));
+    CHECK(p.found().size() == 2);
+    CHECK(p.garbled().empty());  // a late answer isn't a garbled one from the next address
+  }
+}
+
+TEST_CASE("probe poll: a scan asks again where probes are usually put, so one lost answer isn't a miss") {
+  ProbePoller p;
+  Bus bus;
+  bus.plug(4);
+  bus.lose = 1;
+  uint32_t now = 0;
+  scan_time(p, bus, now);
+  CHECK(answering(p, 4));
 }

@@ -426,6 +426,7 @@ class Device:
         self.probes = {"available": True, "scanning": False, "at": 0, "max": PROBE_ADDRESS_MAX, "found": []}
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
         self.probes["garbled"] = []
+        self.probes["garbled_reply"] = ""
         self.collide: set[int] = set()  # addresses where several probes answer at once
         self.probe_names: dict[int, str] = {}  # names given to probes, by address
 
@@ -481,7 +482,7 @@ def probes_json(device: Device) -> dict:
     """GET /api/probes: the last scan's finds, with the zone using each."""
     zones = {z["address"]: z["name"] for z in device.state["zones"]}
     found = [
-        {**p, "zone": zones.get(p["address"]), "name": device.probe_names.get(p["address"])}
+        {"answering": True, **p, "zone": zones.get(p["address"]), "name": device.probe_names.get(p["address"])}
         for p in device.probes["found"]
     ]
     used = set(zones) | {p["address"] for p in found}
@@ -490,13 +491,14 @@ def probes_json(device: Device) -> dict:
 
 
 def finish_scan(device: Device) -> None:
-    """What a finished scan finds (the mock doesn't take 3 minutes)."""
+    """What a finished scan finds (the mock doesn't take 45 seconds)."""
     device.probes["scanning"] = False
     device.probes["at"] = PROBE_ADDRESS_MAX
     device.probes["found"] = [
         {"address": a, "temp": t, "rh": rh} for a, (t, rh) in sorted(device.bus.items()) if a not in device.collide
     ]
     device.probes["garbled"] = sorted(device.collide)
+    device.probes["garbled_reply"] = "01 04 04 00 D0 01 94 FA 45" if device.collide else ""
 
 
 def readdress_problem(device: Device, q: dict) -> str:

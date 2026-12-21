@@ -68,12 +68,15 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 ## Finding probes and giving them addresses
 
 **Probes** on the page lists every probe on the bus, with its reading and the zone that uses it.
-**Find probes** asks every address from 1 to 247 once, in between the zones' own readings (which
-carry on as normal), and takes about 3 minutes. Probes already in a zone are always listed.
+Listed probes are asked again all the time, so one that's unplugged soon shows as not answering
+(it keeps its address until the next Find probes).
+**Find probes** asks every address from 1 to 247, in between the zones' own readings (which carry
+on as normal), and takes about 45 seconds. The low addresses, which the controller gives out, come
+first, are asked twice, and take about 10 seconds. Probes already in a zone are always listed.
 
 **Adding a probe:** plug it in. Every XY-MD02 comes set to address 1, and the controller checks
-address 1 every 3 seconds. When a probe answers there on its own, it's given the lowest address no
-zone and no listed probe uses (2, then 3, …), and shows on the page as **New probe**. An XY-MD02
+address 1 every 3 seconds. When a probe answers there cleanly three times running, it's given the
+lowest address no zone and no listed probe uses (2, then 3, …), and shows on the page as **New probe**. An XY-MD02
 takes a new address at its next power-on, so unplug it and plug it back in: it then shows as that
 probe, ready for **Add as zone**. Address 1 is never a zone's, and nothing is given it, so it's
 always free for the next new probe.
@@ -96,9 +99,10 @@ If more than one probe answers at the same address, their replies collide and no
 **Find probes** (and the zones' own readings) notice a reply that comes back garbled and the page
 says which address it was. Changing the address there is refused, since every probe sharing it
 would take the new address: leave only one of them connected, give it a new address, then connect
-the next. A garbled reply with only one probe there means a wiring fault. Two probes that happen to
-send exactly the same reading at the same moment can't be told from one; a later reading (or
-another Find probes) usually shows them.
+the next. The address is asked again all the time, and the warning goes once it answers cleanly or
+not at all. A warning that stays with only one probe there means a bad signal (check A, B and GND);
+the page shows the bytes of the last garbled reply. Two probes that happen to send exactly the same
+reading at the same moment can't be told from one; a later reading usually shows them.
 
 `packages/probe-readdress.yaml` (a one-off firmware just for re-addressing) is no longer needed,
 but still works.

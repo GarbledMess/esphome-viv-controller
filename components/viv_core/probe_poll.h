@@ -41,11 +41,28 @@ static constexpr uint32_t READDRESS_SETTLE_MS = 300;
 /// told to power-cycle the probe: XY-MD02s take a new address at their next power-on.
 static constexpr int READDRESS_TRIES = 3;
 static constexpr uint32_t READDRESS_RETRY_MS = 1000;
-/// Once it says to power-cycle the probe, the new address is still tried this often, so the probe
-/// shows up there as soon as it's been unplugged and plugged back in.
-static constexpr uint32_t READDRESS_WAIT_MS = 3000;
-/// How often address 1 (PROBE_NEW_ADDRESS) is asked for a newly plugged-in probe.
+/// How often address 1 (PROBE_NEW_ADDRESS) is asked for a newly plugged-in probe, and how often
+/// once one is there.
 static constexpr uint32_t NEW_PROBE_EVERY_MS = 3000;
+static constexpr uint32_t NEW_PROBE_SOON_MS = 1000;
+/// Clean answers in a row at address 1 before a new probe is given an address: two probes there
+/// can happen to send the same reading, and then look like one.
+static constexpr int NEW_PROBE_ANSWERS = 3;
+/// Misses in a row after which a probe counts as unplugged, not just a lost answer.
+static constexpr uint8_t GONE_MISSES = 2;
+/// One of the probes on the list that no zone polls is asked this often, in turn.
+static constexpr uint32_t RECHECK_EVERY_MS = 1000;
+
+/// A scan's wait at each address. A probe slower than this is still found: during a scan a whole
+/// answer counts whichever address it comes from.
+static constexpr uint32_t SCAN_TIMEOUT_MS = 150;
+/// Quiet time after a silent address in a scan (nothing was sent, so the bus is already quiet).
+static constexpr uint32_t SCAN_GAP_MS = 5;
+/// Up to here a scan asks a silent address twice: the controller gives out the lowest addresses,
+/// so this is where the probes are.
+static constexpr uint8_t SCAN_TWICE_TO = 32;
+/// While bytes are still coming in, a timeout waits until the line has been quiet this long.
+static constexpr uint32_t RECEIVING_MS = 30;
 /// Bytes heard while waiting for an answer that never came out whole, from which the address
 /// counts as garbled: usually two or more probes answering at once at the same address (or a
 /// wiring fault). A real answer is 9 bytes; a lone glitch is a byte or two. An echo of the
@@ -66,6 +83,7 @@ struct ProbeAnswer {
   bool ok{false};  ///< false: no (valid) answer in time
   float temperature{0.0f};
   float humidity{0.0f};
+  uint8_t missed{0};  ///< on the probe list: misses in a row since this reading
 };
 
 class ProbePoller {
@@ -96,29 +114,33 @@ class ProbePoller {
 
   // --- New probes ---
   /// Unless a zone uses it, address 1 is asked every NEW_PROBE_EVERY_MS. A probe that answers there
-  /// on its own is a new one: it's asked to take the lowest address no zone and no probe found
-  /// uses, and is listed there once it's been unplugged and plugged back in (XY-MD02s take a new
-  /// address at power-on). Several new ones at once collide (garbled()): nothing is changed.
+  /// on its own is a new one: it's asked to take the lowest address no zone, no probe found and no
+  /// probe still to be plugged back in uses, and is listed there once it's been unplugged and
+  /// plugged back in (XY-MD02s take a new address at power-on). If it's unplugged for good, the
+  /// next one at 1 is a new one too. Several at once collide (garbled()): nothing is changed.
   /// The lowest such address, or 0 if there's none.
   uint8_t next_free() const;
 
   // --- Finding probes (the page's Probes tab) ---
   /// Asks every address from 1 to PROBE_ADDRESS_MAX once, between the zones' own polls, and keeps
-  /// what answers (zones' probes included). About 3 minutes with nothing else on the bus.
+  /// what answers (zones' probes included). About 45 seconds; the low addresses, where the
+  /// controller puts probes, come first.
   void start_scan();
   bool scanning() const { return this->scanning_; }
   /// The last address asked by the scan (0 before it starts).
   uint8_t scan_position() const { return this->scan_at_; }
-  /// What has answered since the last scan started, by address: the zones' probes always, with
-  /// their latest reading.
+  /// What has answered since the last scan started, by address, with its latest reading. ok is
+  /// false once it's stopped answering (it's kept, so its address isn't given to another).
   const std::vector<ProbeAnswer> &found() const { return this->found_; }
   /// Asks the probe at `from` to change to `to`. False (nothing done) if either is out of
   /// 1-PROBE_ADDRESS_MAX, `to` is PROBE_NEW_ADDRESS, they're the same, a change is still going on,
   /// or `from` is garbled (every probe sharing it would take the new address).
   bool readdress(uint8_t from, uint8_t to);
-  /// Addresses that answered garbled when last asked, since the last scan started. Cleared for an
-  /// address when it next answers cleanly.
+  /// Addresses that answered garbled when last asked. They're asked again until they answer
+  /// cleanly or not at all.
   const std::vector<uint8_t> &garbled() const { return this->garbled_; }
+  /// The start of the last garbled answer, as it came in.
+  const Frame &garbled_reply() const { return this->garbled_reply_; }
   Readdress readdress_state() const { return this->re_state_; }
   uint8_t readdress_from() const { return this->re_from_; }
   uint8_t readdress_to() const { return this->re_to_; }
@@ -129,25 +151,32 @@ class ProbePoller {
     uint32_t next;  ///< when it's next asked
     bool asked;     ///< asked at least once
   };
-  /// What a request is for: an answer to POLL goes to the controller; SCAN and VERIFY only to
-  /// the probe list.
-  enum class Ask : uint8_t { POLL, SCAN, VERIFY, NEW };
+  /// What a request is for: a miss of POLL goes to the controller; the others only to the probe
+  /// list.
+  enum class Ask : uint8_t { POLL, SCAN, VERIFY, NEW, RECHECK };
   int most_overdue_(uint32_t now) const;
-  void finish_(uint32_t now);
+  void finish_(uint32_t now, uint32_t gap);
+  bool still_waiting_(uint32_t now) const;
   Frame ask_(uint8_t address, Ask why, uint32_t now);
   Frame readdress_due_(uint32_t now);
   Frame verify_due_(uint32_t now);
   Frame scan_due_(uint32_t now);
   Frame new_probe_due_(uint32_t now);
+  Frame recheck_due_(uint32_t now);
+  std::vector<uint8_t> to_recheck_() const;
   void new_probe_answered_();
+  void new_probe_missed_(bool garbled);
+  void scan_missed_(bool garbled);
+  void answered_at_(uint8_t address);
   void forget_(uint8_t address);
+  void missed_(uint8_t address);
   void verify_missed_(uint32_t now);
   void poll_missed_();
   bool polled_(uint8_t address) const;
   void remember_(const ProbeAnswer &a);
   bool is_garbled_(uint8_t address) const;
   void set_garbled_(uint8_t address, bool garbled);
-  void count_heard_(uint8_t b);
+  void count_heard_(uint8_t b, uint32_t now);
 
   bool is_used_(uint8_t address) const;
   std::vector<Due> due_;
@@ -158,9 +187,13 @@ class ProbePoller {
   Ask waiting_for_{Ask::POLL};
   bool scanning_{false};
   uint8_t scan_at_{0};
+  bool scan_again_{false};  ///< the address being asked by the scan is on its second try
   std::vector<ProbeAnswer> found_;
   std::vector<uint8_t> garbled_;
-  uint16_t heard_{0};  ///< bytes heard since the last request, its echo aside
+  std::vector<uint8_t> given_;  ///< addresses given out whose probe hasn't answered there yet
+  Frame garbled_reply_;
+  Frame heard_;  ///< bytes heard since the last request, its echo aside (up to HEARD_MAX)
+  uint32_t heard_ms_{0};
   Frame sent_;         ///< the last request, to tell its echo apart
   size_t echo_at_{0};  ///< how much of sent_ has come back as an echo
   Readdress re_state_{Readdress::IDLE};
@@ -169,6 +202,11 @@ class ProbePoller {
   int re_tries_{0};
   uint32_t re_next_{0};
   uint32_t new_next_{0};  ///< when address 1 is next asked for a new probe
+  int new_answers_{0};    ///< clean answers in a row there
+  uint8_t new_missed_{0};
+  bool new_told_{false};  ///< the probe at 1 has been given an address: it needs a power cycle
+  uint32_t recheck_next_{0};
+  uint8_t recheck_at_{0};  ///< the last address rechecked
   uint32_t asked_ms_{0};
   uint32_t quiet_until_{0};
 };
