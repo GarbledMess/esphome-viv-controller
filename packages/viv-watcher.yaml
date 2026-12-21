@@ -86,7 +86,13 @@ uart:
   # The wire to and from the controller (viv_core/watch_wire.h): 9600 baud like the bus.
   - id: uart_link
     tx_pin: ${pin_link_tx}
-    rx_pin: ${pin_link_rx}
+    rx_pin:
+      number: ${pin_link_rx}
+      # The pull-up also makes ESPHome set the pin up as a plain input. Without a mode it stays on
+      # its start-up function, and GPIO7's is the C3's JTAG output (MTDO), on the controller's wire.
+      mode:
+        input: true
+        pullup: true
     baud_rate: 9600
     rx_buffer_size: 1024
 
@@ -100,6 +106,8 @@ viv_watcher:
     name: "Watcher allows heating"
   tripped:
     name: "Watcher tripped"
+  hears_controller:
+    name: "Watcher hears the controller"
   state:
     name: "Watcher state"
   reset:

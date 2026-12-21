@@ -734,13 +734,15 @@ def test_watcher_says_when_it_is_behind_or_away_and_relays_reset(page, mock):
     device.entities[("binary_sensor", "Watcher allows heating")]["value"] = False
     device.entities[("text_sensor", "Alarms")]["value"] = "Watcher hasn't taken the latest settings"
     open_watcher(page)
-    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('Nothing comes back')")
-    assert page.inner_text("#wsync").endswith("(older ones never answer on the wire) (for over 10 minutes)")
+    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('Nothing arrives on pin 18')")
+    assert page.inner_text("#wsync").endswith("could be at fault instead (for over 10 minutes)")
     page.wait_for_function("document.querySelector('#test-watcher .chip').textContent === 'Found a fault'")
     page.wait_for_function("document.querySelector('#wallows').textContent === 'No'")
     page.click("#wreset")
     page.wait_for_selector("#wmsg.ok")
     assert device.posts[-1] == ("/api/watcher", {"op": "reset"})
+    device.watcher.update(sync="deaf")
+    page.wait_for_function("document.querySelector('#wsync').textContent.includes('nothing reaches it from pin 42')")
     device.watcher.update(sync="garbled")
     page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('Something comes back on pin 18')")
     page.wait_for_function("document.querySelector('#wstate').textContent === 'Allowing heating'")

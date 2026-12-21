@@ -23,6 +23,10 @@ static constexpr float PROBE_MAX = 90.0f;
 static constexpr uint32_t PROOF_HOLD_MS = 5000;
 /// How often the log says the controller hasn't been heard (it asks every 2 s).
 static constexpr uint32_t LINK_REPORT_MS = 60 * 1000;
+/// No valid message for this long: the controller isn't heard.
+static constexpr uint32_t LINK_SILENT_MS = 5000;
+/// While it isn't heard, STATUS goes out unasked this often.
+static constexpr uint32_t SPEAK_EVERY_MS = 3000;
 
 using viv_core::watch::WatchEntry;
 using viv_core::watch::WatchProbe;
@@ -153,6 +157,7 @@ void VivWatcher::loop() {
   const uint32_t now = millis();
   this->read_bus_(now);
   this->read_link_(now);
+  this->speak_up_(now);
   this->report_link_(now);
   if (now - this->decided_ms_ >= DECIDE_EVERY_MS) {
     this->decided_ms_ = now;
@@ -216,6 +221,8 @@ void VivWatcher::publish_(const WatchDecision &d) {
   set_switch(this->ok_line_, ok);
   if (this->allowing_ != nullptr)
     this->allowing_->publish_state(ok);
+  if (this->hears_ != nullptr)
+    this->hears_->publish_state(this->link_heard_);
   if (this->tripped_ != nullptr)
     this->tripped_->publish_state(this->logic_.tripped());
   if (this->state_ != nullptr && this->state_->state != d.status)
@@ -246,6 +253,15 @@ void VivWatcher::read_link_(uint32_t now) {
   }
 }
 
+/// While nothing valid comes from the controller, tells it so (its pin 18 may still work).
+void VivWatcher::speak_up_(uint32_t now) {
+  if (this->link_heard_ && now - this->link_heard_ms_ >= LINK_SILENT_MS)
+    this->link_heard_ = false;
+  if (this->link_ == nullptr || this->link_heard_ || now - this->status_sent_ms_ < SPEAK_EVERY_MS)
+    return;
+  this->send_status_(now, true);
+}
+
 /// Once a minute, if nothing valid came from the controller: says so in the log (its USB-C port),
 /// with whether any bytes came at all, so a wiring fault can be told from a firmware mismatch.
 void VivWatcher::report_link_(uint32_t now) {
@@ -261,6 +277,8 @@ void VivWatcher::report_link_(uint32_t now) {
 
 /// A message from the controller: acted on, then answered with how it is now.
 void VivWatcher::on_message_(WireType type, const std::vector<uint8_t> &payload, uint32_t now) {
+  this->link_heard_ = true;
+  this->link_heard_ms_ = now;
   WatchConfig c;
   switch (type) {
     case WireType::CONFIG:
@@ -279,7 +297,7 @@ void VivWatcher::on_message_(WireType type, const std::vector<uint8_t> &payload,
     default:
       break;  // POLL: just the answer
   }
-  this->answer_(now);
+  this->send_status_(now, false);
 }
 
 bool VivWatcher::proof_open_(uint32_t now) const {
@@ -287,8 +305,10 @@ bool VivWatcher::proof_open_(uint32_t now) const {
 }
 
 /// STATUS: the settings it holds (by fingerprint), its state, and every probe it watches.
-void VivWatcher::answer_(uint32_t now) {
+void VivWatcher::send_status_(uint32_t now, bool unasked) {
+  this->status_sent_ms_ = now;
   WireStatus s;
+  s.unasked = unasked;
   s.fingerprint = viv_core::watch::fingerprint(this->set_.config());
   s.allows = this->ok_line_ != nullptr && this->ok_line_->state;
   s.tripped = this->logic_.tripped();

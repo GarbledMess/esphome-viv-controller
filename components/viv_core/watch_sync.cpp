@@ -72,6 +72,11 @@ void WatchSync::answered(uint32_t fingerprint, uint32_t now) {
     this->send_pending_ = true;
 }
 
+void WatchSync::spoke_unasked(uint32_t now) {
+  this->spoke_ = true;
+  this->last_spoke_ = now;
+}
+
 void WatchSync::failed(uint32_t now) {
   (void) now;
   this->last_failed_ = true;
@@ -81,8 +86,10 @@ void WatchSync::failed(uint32_t now) {
 
 SyncState WatchSync::state(uint32_t now) const {
   const bool silent = !this->answered_ || now - this->last_answer_ >= this->t_.unreachable;
-  if (this->last_failed_ && silent)
-    return SyncState::UNREACHABLE;
+  if (this->last_failed_ && silent) {
+    const bool speaks = this->spoke_ && now - this->last_spoke_ < this->t_.unreachable;
+    return speaks ? SyncState::DEAF : SyncState::UNREACHABLE;
+  }
   return this->in_step_ ? SyncState::IN_STEP : SyncState::WAITING;
 }
 

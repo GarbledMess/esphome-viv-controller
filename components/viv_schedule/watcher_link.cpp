@@ -81,6 +81,8 @@ std::string WatcherLink::sync_state(uint32_t now) {
   switch (this->sync_.state(now)) {
     case SyncState::IN_STEP:
       return "in_step";
+    case SyncState::DEAF:
+      return "deaf";
     case SyncState::UNREACHABLE:
       return this->heard_ && now - this->heard_ms_ < HEARD_RECENTLY_MS ? "garbled" : "unreachable";
     default:
@@ -126,9 +128,13 @@ void WatcherLink::read_(uint32_t now) {
 }
 
 void WatcherLink::on_status_(const WireStatus &s, uint32_t now) {
-  this->waiting_ = false;
   std::lock_guard<std::mutex> lock(this->mutex_);
   this->status_ = from_wire(s);
+  if (s.unasked) {
+    this->sync_.spoke_unasked(now);
+    return;
+  }
+  this->waiting_ = false;
   this->sync_.answered(s.fingerprint, now);
 }
 
@@ -150,7 +156,7 @@ void WatcherLink::step_(uint32_t now) {
     if (this->waiting_ && now - this->asked_ms_ > ANSWER_WITHIN_MS) {
       this->waiting_ = false;
       this->sync_.failed(now);
-      this->status_.known = false;
+      this->status_.known = this->status_.known && this->sync_.state(now) == SyncState::DEAF;
     }
   }
   if (!fitted)
