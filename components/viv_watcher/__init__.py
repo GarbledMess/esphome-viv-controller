@@ -21,6 +21,7 @@ CONF_LINK_UART_ID = "link_uart_id"
 CONF_LINK_ID = "link_id"
 CONF_ALLOWING = "allowing_heating"
 CONF_TRIPPED = "tripped"
+CONF_HEARS = "hears_controller"
 CONF_RESET = "reset"
 CONF_PROBE_SILENT = "probe_silent"
 CONF_BUS_QUIET = "bus_quiet"
@@ -52,6 +53,9 @@ CONFIG_SCHEMA = (
             cv.Required(CONF_LINK_UART_ID): cv.use_id(uart.UARTComponent),
             cv.Optional(CONF_ALLOWING): binary_sensor.binary_sensor_schema(),
             cv.Optional(CONF_TRIPPED): binary_sensor.binary_sensor_schema(device_class="problem"),
+            cv.Optional(CONF_HEARS): binary_sensor.binary_sensor_schema(
+                device_class="connectivity", entity_category="diagnostic"
+            ),
             cv.Optional(CONF_STATE): text_sensor.text_sensor_schema(icon="mdi:shield-check-outline"),
             cv.Optional(CONF_RESET): button.button_schema(ResetButton, icon="mdi:restart-alert"),
             # Only read on the first boot with this firmware: the probe addresses the firmware
@@ -95,6 +99,7 @@ async def to_code(config):
             await _maybe(text_sensor.new_text_sensor, config, CONF_STATE),
         )
     )
+    cg.add(var.set_hears(await _maybe(binary_sensor.new_binary_sensor, config, CONF_HEARS)))
     if CONF_RESET in config:
         b = await button.new_button(config[CONF_RESET])
         cg.add(b.set_parent(var))

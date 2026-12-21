@@ -14,6 +14,8 @@
 //
 // The controller sends CONFIG (what to watch, as the watcher stores it), POLL, PROOF_OPEN /
 // PROOF_CLOSE (the scheduled proof test) and RESET; the watcher answers every one with STATUS.
+// Hearing nothing, it sends STATUS by itself, marked unasked, so the controller can tell which
+// of the two wires is dead.
 // The link carries no safety decision: the watcher decides everything itself from what it hears
 // on the probe bus, and a dead link only means it keeps its stored settings and the proof test
 // can't open it.
@@ -90,6 +92,7 @@ struct WireStatus {
   bool tripped{false};
   bool proof_open{false};  ///< open for the proof test
   bool has_box{false};
+  bool unasked{false};  ///< not an answer: the watcher hears nothing from the controller
   float box_temp{NAN};
   float box_cut_off{NAN};
   std::string state;

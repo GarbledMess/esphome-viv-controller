@@ -27,10 +27,11 @@ The card also shows the watcher's state ("Allowing heating", "Waiting for Hot en
 
 - **Up to date:** it holds exactly what the controller would send now.
 - **Waiting for the watcher to take them:** sent (or being sent), not yet confirmed.
-- **Nothing comes back from the watcher on pin 18:** not a single byte has come back over the wire for 10 seconds. The wire from its pin 10 to pin 18 is missing or broken, the watcher has no power, or it runs firmware from before the wire (which never answers on it).
+- **Nothing arrives on pin 18:** not a single byte for 10 seconds. A watcher on this version's firmware sends its state every 3 seconds even when it hears nothing, so the fault is between its pin 10 and pin 18, or it isn't running. Firmware from before this only ever answered, so with it the wire from pin 42 to its pin 7 gives the same message.
+- **The watcher is running, but nothing reaches it from pin 42:** it says so itself, on pin 18. The fault is between LOLIN pin 42 and its pin 7.
 - **Something comes back on pin 18, but not a valid answer:** bytes arrive, but none is a valid answer: usually the watcher's firmware doesn't match the controller's, or the wire goes to the wrong pin on the watcher.
 
-The watcher's own log (its USB-C port) says every minute when it has heard nothing valid from the controller (on its pin 7), and how many bytes came anyway, so the two ends can be checked apart.
+The watcher's own log (its USB-C port) says every minute when it has heard nothing valid from the controller (on its pin 7), and how many bytes came anyway, so the two ends can be checked apart. "Watcher hears the controller", in HA and on its own page, says the same without a cable.
 
 If the watcher hasn't taken the latest settings 10 minutes after they changed (or after start-up, or after "Fitted" was turned on), the controller raises the alarm **"Watcher hasn't taken the latest settings"** (on the page and in HA's "Alarms" and "Any alarm"). It doesn't stop heating: the watcher goes on with the settings it has.
 
@@ -39,7 +40,7 @@ If the watcher hasn't taken the latest settings 10 minutes after they changed (o
 They go over a wire pair of their own, not the network, so the watcher needs no Wi-Fi for any of this:
 
 - **LOLIN pin 42 → C3 pin 7:** the controller's messages: the settings, the proof test's "open" and "close", and Reset.
-- **C3 pin 10 → LOLIN pin 18:** the watcher's answer to every message: which settings it holds (by fingerprint), its state, whether it allows heating, and what it last read from each probe.
+- **C3 pin 10 → LOLIN pin 18:** the watcher's answer to every message: which settings it holds (by fingerprint), its state, whether it allows heating, and what it last read from each probe. After 5 seconds of hearing nothing it sends the same by itself, marked as not an answer.
 
 It's plain serial at 9600 baud. Every message carries a checksum (the same CRC as Modbus), so noise or a loose Dupont can only lose a message, never make one up; anything lost is simply sent again. The controller sends the settings as soon as anything changes and every 5 seconds until the watcher confirms it holds them, and asks it how it is every 2 seconds. The format is in `components/viv_core/watch_wire.h`.
 

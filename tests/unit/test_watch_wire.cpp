@@ -56,6 +56,7 @@ TEST_CASE("watcher wire: a status goes through") {
   s.allows = true;
   s.proof_open = true;
   s.has_box = true;
+  s.unasked = true;
   s.box_temp = 31.4f;
   s.box_cut_off = 65.0f;
   s.state = "Allowing heating";
@@ -68,6 +69,7 @@ TEST_CASE("watcher wire: a status goes through") {
   CHECK(got.allows);
   CHECK_FALSE(got.tripped);
   CHECK(got.proof_open);
+  CHECK(got.unasked);
   CHECK(got.box_temp == doctest::Approx(31.4f));
   CHECK(got.state == "Allowing heating");
   REQUIRE(got.probes.size() == 2);

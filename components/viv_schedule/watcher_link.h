@@ -65,7 +65,8 @@ class WatcherLink {
   /// It hasn't taken the latest settings for 10 min (while fitted).
   bool behind(uint32_t now);
   /// "in_step", "waiting", "unreachable" (nothing at all comes back), "garbled" (something comes
-  /// back on pin 18, but no valid answer) or "off" (not fitted).
+  /// back on pin 18, but no valid answer), "deaf" (it speaks on pin 18, but says it hears nothing
+  /// from pin 42) or "off" (not fitted).
   std::string sync_state(uint32_t now);
   WatcherStatus status();
 
