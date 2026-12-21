@@ -30,8 +30,8 @@ uint64_t random_number() {
 }  // namespace
 
 VivRadio::VivRadio(udp::UDPComponent *udp, RadioRole role)
-    : udp_(udp), end_(role, [this](const uint8_t *data, size_t len) { return this->sign_(data, len); }, random_number) {
-}
+    : udp_(udp),
+      end_(role, [this](const uint8_t *data, size_t len) { return this->sign_(data, len); }, random_number) {}
 
 void VivRadio::setup() {
   this->udp_->add_listener([this](std::span<const uint8_t> packet) { this->receive_(packet); });

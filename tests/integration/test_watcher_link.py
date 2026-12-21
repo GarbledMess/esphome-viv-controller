@@ -99,7 +99,9 @@ async def wait_alarm(ha: FakeHomeAssistant, text: str, there: bool = True, timeo
 async def proof_test(controller: FakeHomeAssistant, watcher: FakeHomeAssistant) -> None:
     """The controller asks the watcher to open, then to close again."""
     controller.switch("Link proof test", True)
-    await watcher.wait_for(lambda: "test" in str(watcher.states.get("Watcher state")).lower(), 10, "the watcher to open")
+    await watcher.wait_for(
+        lambda: "test" in str(watcher.states.get("Watcher state")).lower(), 10, "the watcher to open"
+    )
     controller.switch("Link proof test", False)
     await watcher.wait_for(
         lambda: "test" not in str(watcher.states.get("Watcher state")).lower(), 10, "the watcher to close"
