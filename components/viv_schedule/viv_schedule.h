@@ -574,6 +574,8 @@ class VivSchedule : public PollingComponent
   void add_heaters_json_(JsonArray heaters) const;
   void watcher_tick_(uint32_t now);
   void probes_tick_();
+  void load_known_probes_();
+  void save_known_probes_();
   std::string readdress_problem_(long from, long to);
   void load_names_();
   void apply_name_(const std::string &kind, int which, const std::string &name);
@@ -635,6 +637,8 @@ class VivSchedule : public PollingComponent
 
   WatcherLink *watcher_{nullptr};
   viv_core::ProbePoller *probes_{nullptr};
+  size_t known_probes_saved_{0};  // how many of the poller's known() are in flash
+  bool known_probes_loaded_{false};
   std::mutex probes_mutex_;  // probes_json_, probes_garbled_
   std::string probes_json_;
   std::vector<uint8_t> probes_garbled_;  // a copy of the poller's, for queue_readdress

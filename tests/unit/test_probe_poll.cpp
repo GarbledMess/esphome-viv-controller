@@ -54,7 +54,9 @@ TEST_CASE("probe poll: asks each probe in turn, reads its answer, signed tempera
   CHECK(r[0] == 2);
   REQUIRE(feed_all(p, answer(2, -205, 900), 300, a));
   CHECK(a.temperature == doctest::Approx(-20.5f));
-  CHECK(p.next_request(600).empty());  // both asked: next due 5 s after each was asked
+  r = p.next_request(600);  // both asked: next due 5 s after each was asked
+  CHECK((r.empty() || r[0] > 2));
+  p.timed_out(1200, a);
   r = p.next_request(5000);
   REQUIRE(!r.empty());
   CHECK(r[0] == 1);
@@ -112,7 +114,9 @@ TEST_CASE("probe poll: a silent probe no heater uses is asked once a minute; a u
   for (; now < 120 * 1000; now += 50) {
     const ProbePoller::Frame f = p.next_request(now);
     if (!f.empty())
-      (f[0] == 1 ? asked1 : asked2)++;
+      asked1 += f[0] == 1 ? 1 : 0;
+    if (!f.empty())
+      asked2 += f[0] == 2 ? 1 : 0;
     p.timed_out(now, a);  // neither ever answers
   }
   CHECK(asked1 >= 20);  // every 5 s for 2 min
@@ -301,6 +305,7 @@ struct Bus {
   uint32_t latency{20};          // from the request to the first byte of the answer, ms
   int agree{0};                  // this many answers from probes sharing an address are identical
   int lose{0};                   // this many answers never arrive
+  bool zeros{false};             // the controller hears a zero for each byte it sends
   struct Byte {
     uint32_t when;
     uint8_t value;
@@ -327,6 +332,8 @@ struct Bus {
         pending[i] = f[5];  // every probe at that address takes it
   }
   void read(uint8_t address, uint32_t now) {
+    for (uint32_t i = 0; zeros && i < 8; i++)
+      line.push_back({now + 1 + i, 0x00});
     const auto n = std::count(at.begin(), at.end(), address);
     if (n == 0 || (lose > 0 && lose-- > 0))
       return;
@@ -566,4 +573,66 @@ TEST_CASE("probe poll: a scan asks again where probes are usually put, so one lo
   uint32_t now = 0;
   scan_time(p, bus, now);
   CHECK(answering(p, 4));
+}
+
+TEST_CASE("probe poll: a probe given an address before a restart is found again by itself") {
+  Bus bus;
+  bus.zeros = true;
+  bus.plug(2);    // given 2, and power-cycled, before the controller restarted
+  ProbePoller p;  // the restart: nothing remembered
+  uint32_t now = 0;
+  bus.run(p, now, 15 * 1000);
+  CHECK(answering(p, 2));
+  CHECK(p.garbled().empty());
+}
+
+TEST_CASE("probe poll: zeros heard while sending are never a garbled answer") {
+  Bus bus;
+  bus.zeros = true;
+  ProbePoller p;
+  uint32_t now = 0;
+  bus.run(p, now, 10 * 1000);  // nothing plugged in at all
+  CHECK(p.garbled().empty());
+  bus.plug(1);
+  bus.run(p, now, 10 * 1000);
+  CHECK(bus.pending.back() == 2);
+}
+
+TEST_CASE("probe poll: a new probe never gets the address of one that's on the shelf, even after a restart") {
+  Bus bus;
+  bus.plug(1);
+  ProbePoller p;
+  p.add_known(2);  // kept over the restart; not plugged in
+  uint32_t now = 0;
+  bus.run(p, now, 20 * 1000);
+  CHECK(bus.pending.back() == 3);
+  CHECK(p.known() == std::vector<uint8_t>{2, 3});
+}
+
+TEST_CASE("probe poll: after a restart with nothing kept, a new probe doesn't get a plugged-in one's address") {
+  Bus bus;
+  bus.zeros = true;
+  bus.plug(2);
+  bus.plug(1);
+  ProbePoller p;
+  uint32_t now = 0;
+  bus.run(p, now, 20 * 1000);
+  CHECK(bus.pending == std::vector<uint8_t>{2, 3});
+}
+
+TEST_CASE("probe poll: an answer is read, and a collision still noticed, after any number of zeros") {
+  for (size_t zeros = 0; zeros <= 20; zeros++) {
+    CAPTURE(zeros);
+    ProbePoller p;
+    p.set_addresses({4});
+    REQUIRE_FALSE(p.next_request(0).empty());
+    ProbeAnswer a;
+    feed_all(p, std::vector<uint8_t>(zeros, 0x00), 10, a);
+    CHECK(feed_all(p, answer(4, 250, 500), 40, a));
+    REQUIRE_FALSE(p.next_request(5000).empty());
+    feed_all(p, std::vector<uint8_t>(zeros, 0x00), 5010, a);
+    feed_all(p, collided(answer(4, 250, 500), answer(4, 213, 671)), 5040, a);
+    p.timed_out(5600, a);
+    CHECK(p.garbled() == std::vector<uint8_t>{4});
+  }
 }

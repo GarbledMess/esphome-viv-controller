@@ -95,7 +95,9 @@ ProbePoller::Frame ProbePoller::next_request(uint32_t now) {
     f = this->scan_due_(now);
   if (f.empty())
     f = this->new_probe_due_(now);
-  return f.empty() ? this->recheck_due_(now) : f;
+  if (f.empty())
+    f = this->recheck_due_(now);
+  return f.empty() ? this->sweep_due_(now) : f;
 }
 
 /// Address 1, for a newly plugged-in probe: not while a zone uses it (one that did before zones
@@ -134,12 +136,32 @@ ProbePoller::Frame ProbePoller::recheck_due_(uint32_t now) {
   return this->ask_(this->recheck_at_, Ask::RECHECK, now);
 }
 
+/// The next likely address nothing else asks.
+ProbePoller::Frame ProbePoller::sweep_due_(uint32_t now) {
+  if (this->swept_ && !reached(now, this->sweep_next_))
+    return {};
+  const std::vector<uint8_t> others = this->to_recheck_();
+  while (this->sweep_at_ < LIKELY_TO) {
+    this->sweep_at_++;
+    if (this->polled_(this->sweep_at_) || has(others, this->sweep_at_))
+      continue;
+    this->sweep_next_ = now + SWEEP_EVERY_MS;
+    return this->ask_(this->sweep_at_, Ask::SWEEP, now);
+  }
+  this->sweep_at_ = PROBE_NEW_ADDRESS;  // round again
+  this->swept_ = true;
+  return {};
+}
+
+void ProbePoller::add_known(uint8_t address) {
+  if (address != PROBE_NEW_ADDRESS && !has(this->known_, address))
+    this->known_.push_back(address);
+}
+
 uint8_t ProbePoller::next_free() const {
   for (int a = PROBE_NEW_ADDRESS + 1; a <= PROBE_ADDRESS_MAX; a++) {
     const auto address = static_cast<uint8_t>(a);
-    const bool found = std::any_of(this->found_.begin(), this->found_.end(),
-                                   [address](const ProbeAnswer &f) { return f.address == address; });
-    if (!found && !this->polled_(address) && !has(this->given_, address))
+    if (!this->polled_(address) && !has(this->known_, address))
       return address;
   }
   return 0;
@@ -149,7 +171,7 @@ uint8_t ProbePoller::next_free() const {
 /// here until it's power-cycled), it's new: given the next free one once it's surely on its own.
 void ProbePoller::new_probe_answered_() {
   this->new_missed_ = 0;
-  if (this->new_told_ || ++this->new_answers_ < NEW_PROBE_ANSWERS)
+  if (this->new_told_ || ++this->new_answers_ < NEW_PROBE_ANSWERS || !this->swept_)
     return;
   this->new_answers_ = 0;
   const uint8_t to = this->next_free();
@@ -263,6 +285,7 @@ bool ProbePoller::readdress(uint8_t from, uint8_t to) {
   this->re_state_ = Readdress::PENDING;
   if (!has(this->given_, to))
     this->given_.push_back(to);
+  this->add_known(to);
   if (from == PROBE_NEW_ADDRESS)
     this->new_told_ = true;
   return true;
@@ -270,6 +293,7 @@ bool ProbePoller::readdress(uint8_t from, uint8_t to) {
 
 /// Kept for the probe list, by address (the latest answer wins).
 void ProbePoller::remember_(const ProbeAnswer &a) {
+  this->add_known(a.address);
   const auto it = std::find_if(this->found_.begin(), this->found_.end(),
                                [&a](const ProbeAnswer &f) { return f.address == a.address; });
   if (it != this->found_.end()) {
@@ -291,8 +315,9 @@ void ProbePoller::set_garbled_(uint8_t address, bool garbled) {
     this->garbled_.erase(it);
 }
 
-/// A byte heard while waiting: the request's own echo first (if the board echoes), anything else
-/// counts towards a garbled answer.
+/// A byte heard while waiting: first what the board hears of its own sending (the request's echo,
+/// or zeros), anything after that counts towards a garbled answer. An answer never starts with a
+/// zero: that would be address 0.
 void ProbePoller::count_heard_(uint8_t b, uint32_t now) {
   if (this->waiting_ == 0)
     return;
@@ -300,6 +325,8 @@ void ProbePoller::count_heard_(uint8_t b, uint32_t now) {
     this->echo_at_++;
     return;
   }
+  if (b == 0x00 && this->heard_.empty())
+    return;
   this->echo_at_ = this->sent_.size();  // not an echo: none follows
   this->heard_ms_ = now;
   if (this->heard_.size() < HEARD_MAX)
@@ -317,14 +344,12 @@ bool ProbePoller::feed(uint8_t b, uint32_t now, ProbeAnswer &out) {
   if (!this->parser_.feed(b, r) || r.count != ANSWER_BYTES)
     return false;
   const bool awaited = this->waiting_ != 0 && r.addr == this->waiting_;
-  if (!awaited && !this->scanning_)
-    return false;
   const auto temp = static_cast<int16_t>((r.data[0] << 8) | r.data[1]);
   const auto rh = static_cast<uint16_t>((r.data[2] << 8) | r.data[3]);
   out = {r.addr, true, static_cast<float>(temp) / SCALE, static_cast<float>(rh) / SCALE};
   this->remember_(out);  // the zones' probes are always listed, with their latest reading
   this->answered_at_(r.addr);
-  if (!awaited) {  // a slow probe, after the scan moved on: not a garbled answer from the next
+  if (!awaited) {  // a slow probe, after the next was asked: not a garbled answer from that one
     this->heard_.clear();
     return false;
   }
@@ -341,7 +366,8 @@ bool ProbePoller::is_used_(uint8_t address) const { return !this->used_known_ ||
 
 /// The time to answer isn't up, or an answer is still coming in.
 bool ProbePoller::still_waiting_(uint32_t now) const {
-  const uint32_t limit = this->waiting_for_ == Ask::SCAN ? SCAN_TIMEOUT_MS : POLL_TIMEOUT_MS;
+  const bool quick = this->waiting_for_ == Ask::SCAN || this->waiting_for_ == Ask::SWEEP;
+  const uint32_t limit = quick ? SCAN_TIMEOUT_MS : POLL_TIMEOUT_MS;
   if (!elapsed(now, this->asked_ms_, limit))
     return true;
   const bool receiving = !this->heard_.empty() && !elapsed(now, this->heard_ms_, RECEIVING_MS);
@@ -366,13 +392,13 @@ bool ProbePoller::timed_out(uint32_t now, ProbeAnswer &out) {
     this->scan_missed_(garbled);
   else if (why == Ask::POLL)
     this->poll_missed_();
-  this->finish_(now, why == Ask::SCAN && this->heard_.empty() ? SCAN_GAP_MS : POLL_GAP_MS);
+  this->finish_(now, (why == Ask::SCAN || why == Ask::SWEEP) && this->heard_.empty() ? SCAN_GAP_MS : POLL_GAP_MS);
   return why == Ask::POLL;  // a scan's or a check's silence is no zone's business
 }
 
 /// A silent address is asked once more if it's a likely one.
 void ProbePoller::scan_missed_(bool garbled) {
-  this->scan_again_ = !this->scan_again_ && !garbled && this->waiting_ <= SCAN_TWICE_TO;
+  this->scan_again_ = !this->scan_again_ && !garbled && this->waiting_ <= LIKELY_TO;
   if (this->scan_again_)
     this->scan_at_--;
 }

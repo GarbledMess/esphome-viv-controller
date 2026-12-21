@@ -15,6 +15,15 @@ namespace viv_schedule {
 
 namespace {
 
+constexpr uint32_t KNOWN_MAGIC = 0x504B4E31;  // "PKN1"
+const char *const KNOWN_KEY = "viv_pknown_v1";
+
+/// Every address a probe has had: one bit each.
+struct KnownRecord {
+  uint32_t magic;
+  uint8_t bits[viv_core::PROBE_ADDRESS_MAX / 8 + 1];
+};
+
 const char *const NEW_ADDRESS_TAKEN =
     "address 1 is where new probes arrive: the controller gives each one an address of its own";
 
@@ -56,10 +65,40 @@ std::string hex_text(const std::vector<uint8_t> &bytes) {
 
 }  // namespace
 
+/// The addresses already taken, so a probe on the shelf never finds another at its address.
+void VivSchedule::load_known_probes_() {
+  this->known_probes_loaded_ = true;
+  KnownRecord rec{};
+  if (!this->pref_(KNOWN_KEY, sizeof(rec)).load(&rec) || rec.magic != KNOWN_MAGIC)
+    return;
+  for (int a = 1; a <= viv_core::PROBE_ADDRESS_MAX; a++) {
+    if (!(rec.bits[a / 8] & (1 << (a % 8))))
+      continue;
+    this->probes_->add_known(static_cast<uint8_t>(a));
+    this->known_probes_saved_++;
+  }
+}
+
+void VivSchedule::save_known_probes_() {
+  const std::vector<uint8_t> &known = this->probes_->known();
+  if (known.size() == this->known_probes_saved_)
+    return;
+  KnownRecord rec{};
+  rec.magic = KNOWN_MAGIC;
+  for (const uint8_t a : known)
+    rec.bits[a / 8] |= static_cast<uint8_t>(1 << (a % 8));
+  this->pref_(KNOWN_KEY, sizeof(rec)).save(&rec);
+  global_preferences->sync();  // at once: the next thing done is often switching off to replug it
+  this->known_probes_saved_ = known.size();
+}
+
 /// Every second (main loop): /api/probes' answer, from the poller and the zone list.
 void VivSchedule::probes_tick_() {
   if (this->probes_ == nullptr)
     return;
+  if (!this->known_probes_loaded_)
+    this->load_known_probes_();
+  this->save_known_probes_();
   const viv_core::ProbePoller &p = *this->probes_;
   JsonDocument doc;
   doc["available"] = true;

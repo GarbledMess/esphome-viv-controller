@@ -69,14 +69,17 @@ If the clock isn't set, each zone uses the **coolest temperature in its schedule
 
 **Probes** on the page lists every probe on the bus, with its reading and the zone that uses it.
 Listed probes are asked again all the time, so one that's unplugged soon shows as not answering
-(it keeps its address until the next Find probes).
+(its address stays its own, over restarts too, and is never given to another probe). Addresses 1
+to 32, where the controller puts probes, are asked in turn all the time, so a probe at any of them
+shows up by itself within about 15 seconds of being plugged in or of a restart. A board that hears
+zeros while it's sending is normal: they aren't counted as a garbled reply.
 **Find probes** asks every address from 1 to 247, in between the zones' own readings (which carry
 on as normal), and takes about 45 seconds. The low addresses, which the controller gives out, come
 first, are asked twice, and take about 10 seconds. Probes already in a zone are always listed.
 
 **Adding a probe:** plug it in. Every XY-MD02 comes set to address 1, and the controller checks
 address 1 every 3 seconds. When a probe answers there cleanly three times running, it's given the
-lowest address no zone and no listed probe uses (2, then 3, …), and shows on the page as **New probe**. An XY-MD02
+lowest address no zone uses and no probe has ever had (2, then 3, …), and shows on the page as **New probe**. An XY-MD02
 takes a new address at its next power-on, so unplug it and plug it back in: it then shows as that
 probe, ready for **Add as zone**. Address 1 is never a zone's, and nothing is given it, so it's
 always free for the next new probe.
