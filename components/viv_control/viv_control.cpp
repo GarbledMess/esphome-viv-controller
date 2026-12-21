@@ -205,6 +205,8 @@ void VivControl::read_inputs_(uint32_t now) {
   in.watcher_fitted = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
   in.watcher_ok = this->watcher_ok_ != nullptr && this->watcher_ok_->state;
   in.watcher_behind = this->sched_ != nullptr && this->sched_->watcher_behind();
+  in.watcher_wire_down = this->sched_ != nullptr && this->sched_->watcher_wire_warning();
+  in.watcher_lost = this->sched_ != nullptr && this->sched_->watcher_lost();
   in.mains_hz = this->mains_source_ ? this->mains_source_() : this->zc_.hz();
   in.buzzer = this->buzzer_mode_now_();
 }

@@ -16,11 +16,24 @@ const fmt = (v) => (typeof v === 'number' ? `${v.toFixed(1)} °C` : '–');
 const SYNC_TEXT = {
   in_step: ['Up to date', 'ok'],
   waiting: ['Waiting for the watcher to take them', ''],
-  unreachable: ['Nothing comes back from the watcher on pin 18. Check the wire from its pin 10 to pin 18, that it\'s powered, and that it runs this version\'s firmware (older ones never answer on the wire)', 'err'],
-  garbled: ['Something comes back on pin 18, but not a valid answer. Check that the watcher runs this version\'s firmware, and that the wire goes to its pin 10', 'err'],
+  unreachable: ['No answer from the watcher', 'err'],
   off: ['Not sent: the watcher isn\'t fitted', ''],
   none: ['Not sent: this build has no link to the watcher', ''],
 };
+
+const WIRE_FAULT = {
+  silent: 'nothing arrives on pin 18. A watcher on this version\'s firmware sends something there every few seconds even if it hears nothing, so the fault is between its pin 10 and pin 18, or it isn\'t running',
+  garbled: 'something arrives on pin 18, but nothing valid: a poor connection from its pin 10, or firmware that doesn\'t match',
+  deaf: 'pin 18 works, but nothing reaches the watcher from pin 42. The fault is between pin 42 and its pin 7',
+};
+
+/** How the controller and the watcher are talking: [text, class]. */
+function linkText(w) {
+  if (!w.fitted || !w.wire) return ['–', ''];
+  const fault = WIRE_FAULT[w.wire];
+  if (!fault) return w.wire === 'ok' ? ['Wire', 'ok'] : ['Starting', ''];
+  return w.wifi ? [`Wi-Fi, because the wire is down: ${fault}`, 'warn'] : [`Down, and no answer over Wi-Fi. The wire: ${fault}`, 'err'];
+}
 
 function heard(age) {
   if (typeof age !== 'number') return 'not heard yet';
@@ -41,7 +54,8 @@ export function watcherPanel() {
     h('div', { class: 'settings wstatus' },
       row('State', 'wstate'),
       row('Allows heating', 'wallows'),
-      row('Settings', 'wsync')),
+      row('Settings', 'wsync'),
+      row('Link', 'wlink')),
     h('div', { class: 'btns' },
       h('span', { class: 'msg', id: 'wmsg', role: 'status' }),
       h('span', { class: 'sp' }),
@@ -130,6 +144,9 @@ export function renderWatcher(open) {
   const [text, cls] = syncText(w);
   $('#wsync').textContent = text;
   $('#wsync').className = `control value ${cls}`;
+  const [link, linkClass] = linkText(w);
+  $('#wlink').textContent = link;
+  $('#wlink').className = `control value ${linkClass}`;
   $('#wreset').disabled = !w.fitted || w.sync === 'none';
   const zones = w.zones || [];
   $('#wnone').hidden = zones.length > 0;

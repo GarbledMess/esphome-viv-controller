@@ -32,6 +32,7 @@ add_library(viv_core STATIC
   ${COMPONENTS}/viv_core/job_list.cpp
   ${COMPONENTS}/viv_core/jobs.cpp
   ${COMPONENTS}/viv_core/lamp_check.cpp
+  ${COMPONENTS}/viv_core/link_health.cpp
   ${COMPONENTS}/viv_core/output_stage.cpp
   ${COMPONENTS}/viv_core/power_curve.cpp
   ${COMPONENTS}/viv_core/probe_poll.cpp
@@ -42,6 +43,7 @@ add_library(viv_core STATIC
   ${COMPONENTS}/viv_core/text.cpp
   ${COMPONENTS}/viv_core/watch_config.cpp
   ${COMPONENTS}/viv_core/watch_logic.cpp
+  ${COMPONENTS}/viv_core/watch_radio.cpp
   ${COMPONENTS}/viv_core/watch_sync.cpp
   ${COMPONENTS}/viv_core/watch_wire.cpp
   ${COMPONENTS}/viv_core/zone_guard.cpp
@@ -69,6 +71,7 @@ add_executable(unit_tests
   test_cron.cpp
   test_buzzer_policy.cpp
   test_controller.cpp
+  test_link_health.cpp
   test_job_list.cpp
   test_jobs.cpp
   test_lamp_check.cpp
@@ -83,6 +86,7 @@ add_executable(unit_tests
   test_text.cpp
   test_watch_config.cpp
   test_watch_logic.cpp
+  test_watch_radio.cpp
   test_watch_sync.cpp
   test_watch_wire.cpp
   test_zone_guard.cpp

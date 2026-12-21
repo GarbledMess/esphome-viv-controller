@@ -7,6 +7,7 @@
 | Every heater linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one heater serves the zone) |
 | Independent watcher (if fitted) cuts power | SCRAM trip here too |
 | Watcher hasn't taken the latest settings for 10 min (if fitted) | Alarm only: the watcher goes on with the settings it has |
+| The wire to the watcher fails (if fitted) | Alarm only: Wi-Fi stands in for the wire, and the alarm stays until the wire works again (see [watcher.md](watcher.md#wi-fi-when-the-wire-fails)) |
 | Any SCRAM trip or watcher cut | The aux relays lose power too: they're fed through the SCRAM relay (and the watcher's), so any aux can switch a heat source |
 | Controller box at or above "Box SCRAM at" (box sensor fitted) | SCRAM trip. Box fans run from "Box fans on at" and whenever the box sensor isn't reading ([hardware.md](hardware.md#controller-box-fans-and-sensor-optional)) |
 | A linked probe not reporting | That heater's output forced to 0 immediately |

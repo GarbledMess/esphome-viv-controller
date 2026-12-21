@@ -5,7 +5,18 @@ import gzip
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import binary_sensor, button, number, sensor, switch, text, text_sensor, time, uart
+from esphome.components import (
+    binary_sensor,
+    button,
+    number,
+    sensor,
+    switch,
+    text,
+    text_sensor,
+    time,
+    uart,
+    viv_radio,
+)
 from esphome.components.viv_core import entity, sections, web_section
 import esphome.config_validation as cv
 from esphome.const import (
@@ -48,6 +59,7 @@ CONF_FITTED = "fitted"
 CONF_MARGIN = "margin"
 CONF_BOX_CUT_OFF = "box_cut_off"
 CONF_LINK_ID = "link_id"
+CONF_RADIO_ID = "radio_id"
 
 
 CONF_CS_PIN = "cs_pin"
@@ -150,6 +162,8 @@ WATCHER_SCHEMA = cv.Schema(
         cv.Optional(CONF_BOX_CUT_OFF): cv.use_id(number.Number),
         # The UART on the wire to the watcher (pins 42 out, 18 in).
         cv.Required(CONF_UART_ID): cv.use_id(uart.UARTComponent),
+        # Wi-Fi, for while that wire is down.
+        cv.Optional(CONF_RADIO_ID): cv.use_id(viv_radio.VivRadio),
         # Turned on by the proof test to open the watcher (viv_control's watcher `test`).
         cv.Required(CONF_TEST): switch.switch_schema(WatcherTestSwitch, entity_category="diagnostic").extend(
             {cv.Optional(CONF_INTERNAL, default=True): cv.boolean}
@@ -301,6 +315,9 @@ async def _new_watcher_link(w):
     test = await switch.new_switch(w[CONF_TEST])
     cg.add(test.set_link(link))
     cg.add(link.set_uart(await cg.get_variable(w[CONF_UART_ID])))
+    if CONF_RADIO_ID in w:
+        cg.add_define("VIV_WATCHER_RADIO")
+        cg.add(link.set_radio(await cg.get_variable(w[CONF_RADIO_ID])))
     return link
 
 

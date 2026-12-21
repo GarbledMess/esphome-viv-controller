@@ -702,10 +702,8 @@ void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &item
     const bool stopped = this->weld_ == WeldPolicy::STOP && this->relay_.fault() == RelayFault::STUCK_CLOSED;
     items.push_back(std::string(relay) + (stopped ? ": heating and aux stopped until it's replaced" : ""));
   }
-  if (in.watcher_fitted && !in.watcher_ok && !this->watcher_test_)
-    items.emplace_back("Watcher not allowing heating");
-  if (in.watcher_fitted && in.watcher_behind)
-    items.emplace_back("Watcher hasn't taken the latest settings");
+  if (in.watcher_fitted)
+    this->watcher_alarms_(in, items);
   if (this->manual_relay_(in))
     items.emplace_back("Manual relay test on: heaters at 0, aux off");
   if (!in.job_faults.empty())
@@ -715,6 +713,18 @@ void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &item
   if (!this->test_schedule_.error().empty())
     items.push_back("Self-test schedule not understood (" + this->test_schedule_.error() + "), still using \"" +
                     this->test_schedule_.text() + "\"");
+}
+
+/// The fitted watcher's alarms.
+void Controller::watcher_alarms_(const Inputs &in, std::vector<std::string> &items) const {
+  if (!in.watcher_ok && !this->watcher_test_)
+    items.emplace_back("Watcher not allowing heating");
+  if (in.watcher_lost)
+    items.emplace_back("No contact with the watcher, by wire or Wi-Fi");
+  else if (in.watcher_wire_down)
+    items.emplace_back("Watcher's wire is failing: using Wi-Fi instead");
+  if (in.watcher_behind)
+    items.emplace_back("Watcher hasn't taken the latest settings");
 }
 
 /// The alarm for zone `z` ("" if none).

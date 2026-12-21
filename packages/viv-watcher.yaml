@@ -43,6 +43,9 @@ substitutions:
   # Many ESP32-C3 SuperMinis have a poorly matched chip antenna, and drop off Wi-Fi at full power;
   # 8.5 dB is the usual fix. On a board with a good antenna, raise it (up to 20dB).
   wifi_output_power: 8.5dB
+  # Only with more than one controller on the network: a word of its own for each controller and its
+  # watcher, the same on both, so their Wi-Fi messages can't be mixed up.
+  watcher_pair: viv
 
 esphome:
   min_version: 2026.11.0
@@ -86,9 +89,28 @@ uart:
   # The wire to and from the controller (viv_core/watch_wire.h): 9600 baud like the bus.
   - id: uart_link
     tx_pin: ${pin_link_tx}
-    rx_pin: ${pin_link_rx}
+    rx_pin:
+      number: ${pin_link_rx}
+      # The pull-up also makes ESPHome set the pin up as a plain input. Without a mode it stays on
+      # its start-up function, and GPIO7's is the C3's JTAG output (MTDO), on the controller's wire.
+      mode:
+        input: true
+        pullup: true
     baud_rate: 9600
     rx_buffer_size: 1024
+
+# Wi-Fi, for while the wire between the controller and the watcher is down (docs/watcher.md). Signed
+# with the web password, which both boards share.
+udp:
+  id: watcher_udp
+  port: 18512
+
+viv_radio:
+  id: watcher_radio
+  udp_id: watcher_udp
+  role: watcher
+  password: !secret web_password
+  pair: ${watcher_pair}
 
 viv_watcher:
   id: watch
@@ -96,10 +118,13 @@ viv_watcher:
   relay: watcher_relay
   ok_line: ok_line
   link_uart_id: uart_link
+  radio_id: watcher_radio
   allowing_heating:
     name: "Watcher allows heating"
   tripped:
     name: "Watcher tripped"
+  hears_controller:
+    name: "Watcher hears the controller"
   state:
     name: "Watcher state"
   reset:

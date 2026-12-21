@@ -730,21 +730,28 @@ def test_watcher_cut_off_is_set_per_zone(page, mock):
 
 def test_watcher_says_when_it_is_behind_or_away_and_relays_reset(page, mock):
     _, device = mock
-    device.watcher.update(sync="unreachable", behind=True, state="Cut: Bus quiet (press Reset watcher)", tripped=True)
+    device.watcher.update(
+        sync="unreachable", wire="silent", behind=True, state="Cut: Bus quiet (press Reset watcher)", tripped=True
+    )
     device.entities[("binary_sensor", "Watcher allows heating")]["value"] = False
     device.entities[("text_sensor", "Alarms")]["value"] = "Watcher hasn't taken the latest settings"
     open_watcher(page)
-    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('Nothing comes back')")
-    assert page.inner_text("#wsync").endswith("(older ones never answer on the wire) (for over 10 minutes)")
+    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('No answer')")
+    assert page.inner_text("#wsync").endswith("(for over 10 minutes)")
+    assert page.inner_text("#wlink").startswith("Down, and no answer over Wi-Fi. The wire: nothing arrives on pin 18")
     page.wait_for_function("document.querySelector('#test-watcher .chip').textContent === 'Found a fault'")
     page.wait_for_function("document.querySelector('#wallows').textContent === 'No'")
     page.click("#wreset")
     page.wait_for_selector("#wmsg.ok")
     assert device.posts[-1] == ("/api/watcher", {"op": "reset"})
-    device.watcher.update(sync="garbled")
-    page.wait_for_function("document.querySelector('#wsync').textContent.startsWith('Something comes back on pin 18')")
+    device.watcher.update(sync="in_step", wire="deaf", wifi=True)
+    page.wait_for_function("document.querySelector('#wlink').textContent.startsWith('Wi-Fi, because the wire is down')")
+    assert "nothing reaches the watcher from pin 42" in page.inner_text("#wlink")
+    device.watcher.update(wire="garbled")
+    page.wait_for_function("document.querySelector('#wlink').textContent.includes('nothing valid')")
     page.wait_for_function("document.querySelector('#wstate').textContent === 'Allowing heating'")
-    device.watcher.update(sync="in_step", behind=False)
+    device.watcher.update(sync="in_step", wire="ok", wifi=False, behind=False)
+    page.wait_for_function("document.querySelector('#wlink').textContent === 'Wire'")
     device.entities[("binary_sensor", "Watcher allows heating")]["value"] = True
     device.entities[("text_sensor", "Alarms")]["value"] = ""
 

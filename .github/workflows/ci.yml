@@ -173,7 +173,11 @@ jobs:
           esphome version
       - name: Build the controller for the PC, with a simulated vivarium
         run: esphome compile tests/integration/host.yaml
-      - name: Scenarios (boot, proof test, jobs and Home Assistant, lamp check, watcher, SCRAM)
+      - name: Build the controller and the watcher with the link between them
+        run: |
+          esphome compile tests/integration/link-controller.yaml
+          esphome compile tests/integration/link-watcher.yaml
+      - name: Scenarios (boot, proof test, jobs and Home Assistant, lamp check, watcher and its link, SCRAM)
         run: pytest tests/integration -v
       - uses: actions/upload-artifact@v7
         if: failure()

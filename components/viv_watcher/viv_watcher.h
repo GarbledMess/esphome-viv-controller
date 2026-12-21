@@ -5,7 +5,10 @@
 // What it watches comes from the main controller over a wire of its own (viv_core/watch_wire.h:
 // controller pin 42 -> C3 pin 7, C3 pin 10 -> controller pin 18) and is kept in flash, so it
 // applies after a restart even with the wire unplugged. Each message from the controller gets a
-// STATUS back: which settings it holds, its state and readings.
+// STATUS back: which settings it holds, its state and readings. While it hears nothing from the
+// controller it sends STATUS by itself, so the controller can tell which of the two wires is dead.
+
+#include "esphome/core/defines.h"
 
 #include <string>
 #include <vector>
@@ -16,6 +19,9 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/uart/uart.h"
+#ifdef VIV_WATCHER_RADIO
+#include "esphome/components/viv_radio/viv_radio.h"
+#endif
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/components/viv_core/modbus_sniff.h"
@@ -57,12 +63,17 @@ class VivWatcher : public Component, public uart::UARTDevice {
     this->ok_line_ = ok_line;
   }
   void set_link(ControllerLink *link) { this->link_ = link; }
+#ifdef VIV_WATCHER_RADIO
+  void set_radio(viv_radio::VivRadio *radio);
+#endif
   void set_status(binary_sensor::BinarySensor *allowing, binary_sensor::BinarySensor *tripped,
                   text_sensor::TextSensor *state) {
     this->allowing_ = allowing;
     this->tripped_ = tripped;
     this->state_ = state;
   }
+  /// On while the controller's messages arrive on pin 7 (optional).
+  void set_hears(binary_sensor::BinarySensor *hears) { this->hears_ = hears; }
   /// The controller box's own sensor, watched like a zone (optional).
   void set_box(sensor::Sensor *temperature) { this->box_sensor_ = temperature; }
   /// The probe addresses the firmware before this one watched as "Zone 1", "Zone 2"…: their
@@ -86,8 +97,14 @@ class VivWatcher : public Component, public uart::UARTDevice {
   void read_bus_(uint32_t now);
   void read_link_(uint32_t now);
   void report_link_(uint32_t now);
-  void on_message_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload, uint32_t now);
-  void answer_(uint32_t now);
+  void act_(viv_core::watch::WireType type, const std::vector<uint8_t> &payload, uint32_t now);
+  void speak_up_(uint32_t now);
+  void send_status_(uint32_t now, bool unasked);
+  viv_core::watch::WireStatus status_(uint32_t now) const;
+#ifdef VIV_WATCHER_RADIO
+  void on_radio_(const viv_core::watch::RadioMessage &m);
+  viv_radio::VivRadio *radio_{nullptr};
+#endif
   bool proof_open_(uint32_t now) const;
   void decide_(uint32_t now);
   void publish_(const WatchDecision &d);
@@ -107,9 +124,13 @@ class VivWatcher : public Component, public uart::UARTDevice {
   uint32_t link_bytes_{0};   // from the controller since the last report
   uint32_t link_messages_{0};
   uint32_t link_report_ms_{0};
+  bool link_heard_{false};  // a valid message from the controller within LINK_SILENT_MS
+  uint32_t link_heard_ms_{0};
+  uint32_t status_sent_ms_{0};
   WatchDecision last_{};
   binary_sensor::BinarySensor *allowing_{nullptr};
   binary_sensor::BinarySensor *tripped_{nullptr};
+  binary_sensor::BinarySensor *hears_{nullptr};
   text_sensor::TextSensor *state_{nullptr};
   sensor::Sensor *box_sensor_{nullptr};
   float box_temp_{NAN};

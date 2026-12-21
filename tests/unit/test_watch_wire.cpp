@@ -56,6 +56,7 @@ TEST_CASE("watcher wire: a status goes through") {
   s.allows = true;
   s.proof_open = true;
   s.has_box = true;
+  s.unasked = true;
   s.box_temp = 31.4f;
   s.box_cut_off = 65.0f;
   s.state = "Allowing heating";
@@ -68,6 +69,7 @@ TEST_CASE("watcher wire: a status goes through") {
   CHECK(got.allows);
   CHECK_FALSE(got.tripped);
   CHECK(got.proof_open);
+  CHECK(got.unasked);
   CHECK(got.box_temp == doctest::Approx(31.4f));
   CHECK(got.state == "Allowing heating");
   REQUIRE(got.probes.size() == 2);
@@ -123,4 +125,17 @@ TEST_CASE("watcher wire: a short or over-long payload isn't read as settings or 
   std::vector<uint8_t> q = status_payload(WireStatus{});
   q.push_back(0);
   CHECK_FALSE(read_status(q, s));
+}
+
+TEST_CASE("watcher wire: a status leaves out the probes that don't fit") {
+  WireStatus s;
+  s.state = "Allowing heating";
+  for (int i = 0; i < 32; i++)
+    s.probes.push_back({static_cast<uint8_t>(i + 2), "A zone with a long name", 50.0f, 30.0f, 1, false});
+  const std::vector<uint8_t> p = status_payload(s, 400);
+  CHECK(p.size() <= 400);
+  WireStatus got;
+  REQUIRE(read_status(p, got));
+  CHECK(got.probes.size() >= 10);
+  CHECK(got.probes.size() < 32);
 }

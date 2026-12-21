@@ -1,0 +1,61 @@
+# The watcher on the PC, at the other end of link-controller.yaml's wire. Its probe bus is a
+# pseudo-terminal nothing is said on, so it waits for its probes, as a real one would.
+
+esphome:
+  name: viv-link-watcher
+
+external_components:
+  - source:
+      type: local
+      path: ../../components
+
+host:
+
+logger:
+  level: INFO
+
+api:
+  port: 6060
+
+uart:
+  - id: uart_bus
+    port: /tmp/viv-link-bus
+    baud_rate: 9600
+  - id: uart_link
+    port: /tmp/viv-link-watcher
+    baud_rate: 9600
+
+udp:
+  id: watcher_udp
+  port: 18512
+  addresses: 127.255.255.255
+
+viv_radio:
+  id: watcher_radio
+  udp_id: watcher_udp
+  role: watcher
+  password: "a test password"
+  pair: test
+
+viv_watcher:
+  uart_id: uart_bus
+  relay: watcher_relay
+  ok_line: ok_line
+  link_uart_id: uart_link
+  radio_id: watcher_radio
+  hears_controller:
+    name: "Watcher hears the controller"
+  state:
+    name: "Watcher state"
+  tripped:
+    name: "Watcher tripped"
+  reset:
+    name: "Reset watcher"
+
+switch:
+  - platform: template
+    id: watcher_relay
+    optimistic: true
+  - platform: template
+    id: ok_line
+    optimistic: true

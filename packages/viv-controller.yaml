@@ -26,6 +26,11 @@
 # Assistant integration (native API and actions). The logic is in components/; this YAML and
 # the files it includes only say what's connected where.
 
+substitutions:
+  # Only with more than one controller on the network: a word of its own for each controller and its
+  # watcher, the same on both, so their Wi-Fi messages can't be mixed up.
+  watcher_pair: viv
+
 esphome:
   min_version: 2026.11.0
 
@@ -72,15 +77,29 @@ viv_schedule:
     password: !secret web_password
   # What the independent watcher watches, worked out here (the probe of every zone a heater heats,
   # with each one's cut-off) and sent to it over the wire between them (pins 42 and 18) while
-  # "Independent watcher fitted" is on.
+  # "Independent watcher fitted" is on. While that wire is down it goes over Wi-Fi, with an alarm.
   watcher:
     uart_id: uart_watcher
+    radio_id: watcher_radio
     test:
       id: watcher_test
       name: "Watcher proof test"
     fitted: watcher_fitted
     margin: scram_margin
     box_cut_off: watcher_box_cut
+
+# Wi-Fi, for while the wire between the controller and the watcher is down (docs/watcher.md). Signed
+# with the web password, which both boards share.
+udp:
+  id: watcher_udp
+  port: 18512
+
+viv_radio:
+  id: watcher_radio
+  udp_id: watcher_udp
+  role: controller
+  password: !secret web_password
+  pair: ${watcher_pair}
 
 sensor:
   - platform: wifi_signal

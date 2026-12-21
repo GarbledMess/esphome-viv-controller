@@ -45,6 +45,8 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
     this->log_state_json_();
   else if (what == "name" && this->schedule_ != nullptr)  // as the page's Heaters tab names one
     ESP_LOGI(TAG, "name: [%s]", this->schedule_->queue_name("heater", heater, flag ? "Basking lamp" : "").c_str());
+  else if (what == "watcher_reset" && this->schedule_ != nullptr)  // the page's Reset watcher button
+    ESP_LOGI(TAG, "watcher reset: [%s]", this->schedule_->watcher_reset().c_str());
   ESP_LOGW(TAG, ">>> fake %s %d = %d", what.c_str(), (int) heater, (int) flag);
 }
 

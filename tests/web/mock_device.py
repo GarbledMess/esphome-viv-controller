@@ -414,6 +414,8 @@ class Device:
         self.watcher = {
             "fitted": True,
             "sync": "in_step",
+            "wire": "ok",
+            "wifi": False,
             "behind": False,
             "state": "Allowing heating",
             "tripped": False,

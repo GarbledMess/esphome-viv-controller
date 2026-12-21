@@ -373,6 +373,9 @@ class VivSchedule : public PollingComponent
   }
   /// The watcher hasn't taken the latest settings for 10 min: an alarm (viv_control).
   bool watcher_behind();
+  /// The wire to it is down (Wi-Fi stands in), or nothing gets through at all: alarms too.
+  bool watcher_wire_warning();
+  bool watcher_lost();
   /// Thread-safe: zone `id`'s watcher cut-off (NAN: the default), set on the main loop. Returns
   /// "" or why not.
   std::string queue_watch_cut(uint16_t id, float cut);

@@ -560,6 +560,7 @@ label.raw { margin-top: 12px; }
 .watcher .wstatus .setting { grid-template-columns: auto minmax(0, 1fr); }
 .watcher .wstatus .value { justify-self: end; text-align: right; min-width: 0; }
 .watcher .value.ok { color: var(--ok); }
+.watcher .value.warn { color: var(--warn); }
 .watcher h4 { margin: 18px 0 8px; font-size: 15px; font-weight: 700; }
 .watcher .item-body .setting .control { flex-wrap: wrap; }
 

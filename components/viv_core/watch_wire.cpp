@@ -15,6 +15,7 @@ constexpr uint8_t FLAG_ALLOWS = 1;
 constexpr uint8_t FLAG_TRIPPED = 2;
 constexpr uint8_t FLAG_PROOF_OPEN = 4;
 constexpr uint8_t FLAG_BOX = 8;
+constexpr uint8_t FLAG_UNASKED = 16;
 constexpr uint8_t FLAG_HELD = 1;
 
 /// Little-endian writer.
@@ -197,18 +198,26 @@ bool read_config(const std::vector<uint8_t> &p, WatchConfig &c) {
   return from_record(r, c);
 }
 
-std::vector<uint8_t> status_payload(const WireStatus &s) {
+std::vector<uint8_t> status_payload(const WireStatus &s, size_t max) {
   Out o;
   o.u32(s.fingerprint);
   o.u8(static_cast<uint8_t>((s.allows ? FLAG_ALLOWS : 0) | (s.tripped ? FLAG_TRIPPED : 0) |
-                            (s.proof_open ? FLAG_PROOF_OPEN : 0) | (s.has_box ? FLAG_BOX : 0)));
+                            (s.proof_open ? FLAG_PROOF_OPEN : 0) | (s.has_box ? FLAG_BOX : 0) |
+                            (s.unasked ? FLAG_UNASKED : 0)));
   o.tenths(s.box_temp);
   o.tenths(s.box_cut_off);
   o.text(s.state, WIRE_STATE_MAX);
-  const size_t n = std::min(s.probes.size(), MAX_WATCHED * 2);  // watched plus held
-  o.u8(static_cast<uint8_t>(n));
-  for (size_t i = 0; i < n; i++)
-    write_probe(o, s.probes[i]);
+  const size_t count_at = o.b.size();
+  o.u8(0);
+  for (const WireProbe &p : s.probes) {
+    const size_t before = o.b.size();
+    write_probe(o, p);
+    if (o.b.size() > max || o.b[count_at] == UINT8_MAX) {
+      o.b.resize(before);
+      break;
+    }
+    o.b[count_at]++;
+  }
   return o.b;
 }
 
@@ -220,6 +229,7 @@ bool read_status(const std::vector<uint8_t> &p, WireStatus &s) {
   s.tripped = (flags & FLAG_TRIPPED) != 0;
   s.proof_open = (flags & FLAG_PROOF_OPEN) != 0;
   s.has_box = (flags & FLAG_BOX) != 0;
+  s.unasked = (flags & FLAG_UNASKED) != 0;
   s.box_temp = in.tenths();
   s.box_cut_off = in.tenths();
   s.state = in.text();
