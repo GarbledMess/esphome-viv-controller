@@ -3,8 +3,8 @@
 //
 // It cuts heater power if a watched zone reaches its cut-off, a watched probe hasn't answered
 // for a while, or the bus goes quiet (the main controller has stopped polling). The controller
-// box's own sensor, when fitted, is watched the same way as a zone. A cut latches (and survives
-// restarts) until reset.
+// box's own sensor is optional: it cuts at its cut-off, but one that isn't fitted or stops answering
+// never holds heating up or cuts it. A cut latches (and survives restarts) until reset.
 //
 // What it watches (WatchSet) comes from the controller (watch_config.h) and is stored on the
 // watcher, so it applies after a restart with the wire unplugged. A probe the controller stops listing
@@ -63,6 +63,7 @@ class WatchLogic {
   void trip_(const std::string &why, std::string &first_cut);
   std::string check_zones_(const std::vector<WatchedZone> &zones, std::string &first_cut);
   void check_zone_(const WatchedZone &z, std::string &waiting, std::string &first_cut);
+  bool box_unread_(const std::vector<WatchedZone> &zones) const;
   bool check_bus_(const std::vector<WatchedZone> &zones, uint32_t bus_age_ms, std::string &waiting,
                   std::string &first_cut);
   WatchTiming t_;

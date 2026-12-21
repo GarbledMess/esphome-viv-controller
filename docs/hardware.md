@@ -105,17 +105,17 @@ draws at 3.3 V: the listing doesn't say, and a LOLIN pin is only meant for a few
 | Box fans always on | off | Runs them regardless |
 | Box SCRAM at | 60 °C (40–70) | The box at or above this trips SCRAM, latched like any other trip |
 
-The fans fail on: no reading from the sensor for 2 minutes and they run. A silent sensor doesn't
-trip the main board's SCRAM; the watcher covers that.
+Both box sensors are optional. With none on the main board, or no reading from it for 2 minutes, the
+fans run all the time. A missing or silent sensor never stops heating, on either board.
 
 | Setting (watcher, on the controller's page: Tests, Independent watcher) | Default | What it does |
 |---|---|---|
 | Controller box cut-off ("Watcher box cut-off") | 65 °C (40–70) | The watcher cuts heater power at this box temperature |
 
-The controller sends the cut-off to the watcher with the rest of its settings. A fitted box
-sensor is always watched; to stop watching it, leave `watcher-box-sensor.yaml` out of the
-watcher's config. The watcher treats its box sensor like a watched zone: it waits for a first reading before
-allowing heating, and cuts if it hears nothing for 10 minutes. Its sensor goes on the C3
+The controller sends the cut-off to the watcher with the rest of its settings. The
+watcher acts only on a reading at the cut-off or above: with no sensor fitted, or none heard for
+10 minutes, it goes on allowing heating and its state reads "Allowing heating (no box sensor
+reading)". Its sensor goes on the C3
 SuperMini's pins 3 (SDA) and 4 (SCL), which sit next to its 3.3 and G pins, so the module's four
 wires go to four adjacent pins.
 
