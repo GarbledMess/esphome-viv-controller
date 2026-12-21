@@ -567,3 +567,28 @@ TEST_CASE("probe poll: a scan asks again where probes are usually put, so one lo
   scan_time(p, bus, now);
   CHECK(answering(p, 4));
 }
+
+TEST_CASE("probe poll: an answer is read whatever number of zeros comes before it") {
+  for (size_t zeros = 0; zeros <= 20; zeros++) {
+    CAPTURE(zeros);
+    ProbePoller p;
+    p.set_addresses({4});
+    REQUIRE_FALSE(p.next_request(0).empty());
+    ProbeAnswer a;
+    feed_all(p, std::vector<uint8_t>(zeros, 0x00), 10, a);
+    CHECK(feed_all(p, answer(4, 250, 500), 40, a));
+  }
+}
+
+TEST_CASE("probe poll: only zeros is a line held low, not probes answering together") {
+  ProbePoller p;
+  REQUIRE_FALSE(p.next_request(0).empty());
+  ProbeAnswer a;
+  feed_all(p, std::vector<uint8_t>(8, 0x00), 10, a);
+  p.timed_out(600, a);
+  CHECK(p.only_zeros());
+  CHECK(p.garbled().empty());
+  REQUIRE_FALSE(p.next_request(4000).empty());
+  p.timed_out(4600, a);  // silent now
+  CHECK_FALSE(p.only_zeros());
+}

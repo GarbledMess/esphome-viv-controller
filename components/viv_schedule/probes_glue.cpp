@@ -88,6 +88,7 @@ void VivSchedule::probes_tick_() {
   JsonArray garbled = doc["garbled"].to<JsonArray>();
   for (const uint8_t a : p.garbled())
     garbled.add(a);
+  doc["only_zeros"] = p.only_zeros();
   doc["garbled_reply"] = hex_text(p.garbled_reply());
   JsonObject re = doc["readdress"].to<JsonObject>();
   re["state"] = readdress_text(p.readdress_state());

@@ -135,6 +135,10 @@ function garbledText(addresses) {
     + 'If only one is connected there, check its wiring.';
 }
 
+const ONLY_ZEROS = 'No probe is answering, and the controller hears only zeros after each request: its receive line is being held low. '
+  + 'That isn\'t two probes at one address. If it\'s the same with every probe, look at what they share: '
+  + 'the RS485 board\'s TXD wire to pin 41, its Vin and GND, and its bus-side ground and A/B wires.';
+
 function render() {
   if (!probes) return;
   const missing = probes.available === false;
@@ -155,8 +159,11 @@ function render() {
   show($('#pre'), re !== '');
   const garbled = garbledText(probes.garbled || []);
   const reply = garbled && probes.garbled_reply ? ` Last garbled reply: ${probes.garbled_reply}` : '';
-  $('#pgarbled').textContent = garbled + reply;
-  show($('#pgarbled'), garbled !== '');
+  // Zeros don't matter while probes are being read.
+  const zeros = probes.only_zeros && !found.some((p) => p.answering) ? ONLY_ZEROS : '';
+  const warning = garbled ? garbled + reply : zeros;
+  $('#pgarbled').textContent = warning;
+  show($('#pgarbled'), warning !== '');
   syncList($('#probelist'), found.map((p) => [String(p.address), p]), makeProbe, updateProbe);
 }
 

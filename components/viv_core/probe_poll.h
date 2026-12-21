@@ -139,6 +139,9 @@ class ProbePoller {
   /// Addresses that answered garbled when last asked. They're asked again until they answer
   /// cleanly or not at all.
   const std::vector<uint8_t> &garbled() const { return this->garbled_; }
+  /// The last request that got no answer got only zeros: the receive line was low, not two probes
+  /// answering at once (their answers would both start with the address and function).
+  bool only_zeros() const { return this->only_zeros_; }
   /// The start of the last garbled answer, as it came in.
   const Frame &garbled_reply() const { return this->garbled_reply_; }
   Readdress readdress_state() const { return this->re_state_; }
@@ -192,6 +195,7 @@ class ProbePoller {
   std::vector<uint8_t> garbled_;
   std::vector<uint8_t> given_;  ///< addresses given out whose probe hasn't answered there yet
   Frame garbled_reply_;
+  bool only_zeros_{false};
   Frame heard_;  ///< bytes heard since the last request, its echo aside (up to HEARD_MAX)
   uint32_t heard_ms_{0};
   Frame sent_;         ///< the last request, to tell its echo apart

@@ -101,7 +101,8 @@ says which address it was. Changing the address there is refused, since every pr
 would take the new address: leave only one of them connected, give it a new address, then connect
 the next. The address is asked again all the time, and the warning goes once it answers cleanly or
 not at all. A warning that stays with only one probe there means a bad signal (check A, B and GND);
-the page shows the bytes of the last garbled reply. Two probes that happen to send exactly the same
+the page shows the bytes of the last garbled reply. Only zeros is a different fault, and the page
+says so: the receive line is held low, by something the probes share. Two probes that happen to send exactly the same
 reading at the same moment can't be told from one; a later reading usually shows them.
 
 `packages/probe-readdress.yaml` (a one-off firmware just for re-addressing) is no longer needed,

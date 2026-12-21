@@ -353,7 +353,10 @@ bool ProbePoller::timed_out(uint32_t now, ProbeAnswer &out) {
     return false;
   out = {this->waiting_, false, 0.0f, 0.0f};
   const Ask why = this->waiting_for_;
-  const bool garbled = this->heard_.size() >= GARBLED_MIN_BYTES;
+  const bool bytes = this->heard_.size() >= GARBLED_MIN_BYTES;
+  this->only_zeros_ =
+      bytes && std::all_of(this->heard_.begin(), this->heard_.end(), [](uint8_t b) { return b == 0x00; });
+  const bool garbled = bytes && !this->only_zeros_;
   this->set_garbled_(this->waiting_, garbled);  // silence clears it: nothing's colliding there now
   if (garbled)
     this->garbled_reply_ = this->heard_;
