@@ -15,16 +15,16 @@ void WatchLogic::trip_(const std::string &why, std::string &first_cut) {
 
 /// One watched zone: cuts if it's past its cut-off or silent too long; adds it to `waiting` if it
 /// hasn't been heard since start-up. A held probe (dropped from the settings, and likely no longer
-/// polled) counts only for its cut-off.
+/// polled) and the optional box sensor count only for their cut-off.
 void WatchLogic::check_zone_(const WatchedZone &z, std::string &waiting, std::string &first_cut) {
-  const char *what = z.probe ? "probe" : "sensor";
+  const bool must_answer = z.probe && !z.held;
   char b[112];
   const bool silent = z.age_ms != NEVER && z.age_ms > this->t_.probe_silent;
   if (z.age_ms == NEVER) {
-    if (!z.held)
-      waiting += (waiting.empty() ? "" : ", ") + z.name + " " + what;
-  } else if (silent && !z.held) {
-    snprintf(b, sizeof(b), "%s %s silent for %u minutes", z.name.c_str(), what,
+    if (must_answer)
+      waiting += (waiting.empty() ? "" : ", ") + z.name + " probe";
+  } else if (silent && must_answer) {
+    snprintf(b, sizeof(b), "%s probe silent for %u minutes", z.name.c_str(),
              static_cast<unsigned>(this->t_.probe_silent / 60000));
     this->trip_(b, first_cut);
   } else if (!silent && !std::isnan(z.temp) && z.temp >= z.cut_off) {
@@ -39,6 +39,13 @@ std::string WatchLogic::check_zones_(const std::vector<WatchedZone> &zones, std:
   for (const WatchedZone &z : zones)
     this->check_zone_(z, waiting, first_cut);
   return waiting;
+}
+
+/// The box sensor is set up but not answering: heating goes on, and the state says so.
+bool WatchLogic::box_unread_(const std::vector<WatchedZone> &zones) const {
+  return std::any_of(zones.begin(), zones.end(), [this](const WatchedZone &z) {
+    return !z.probe && z.age_ms > this->t_.probe_silent;  // NEVER is past it too
+  });
 }
 
 /// The bus: once a probe is watched it must have been heard (start-up) and keep going. With none
@@ -78,7 +85,7 @@ WatchDecision WatchLogic::update(const std::vector<WatchedZone> &zones, uint32_t
   } else if (!ready) {
     d.status = "Waiting for " + waiting;
   } else {
-    d.status = "Allowing heating";
+    d.status = this->box_unread_(zones) ? "Allowing heating (no box sensor reading)" : "Allowing heating";
   }
   return d;
 }

@@ -586,7 +586,7 @@ def test_status_shows_ok_alarms_and_a_scram_with_its_reset(page, mock):
     assert page.get_attribute("#status", "aria-expanded") == "true"
     page.click("#status")
     assert page.is_hidden("#alarms")
-    device.entities[("text_sensor", "Alarms")]["value"] = ""
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"
 
 
 def saved_says(page, card: str, text: str):
@@ -673,7 +673,7 @@ def test_tests_view_shows_what_a_check_has_found(page, mock):
     page.wait_for_function("document.querySelector('#test-clock .chip').textContent === 'Found a fault'")
     page.wait_for_function("document.querySelector('#test-lost .chip').textContent === 'Found a fault'")
     assert page.inner_text("#test-runaway .chip") == "OK"
-    device.entities[("text_sensor", "Alarms")]["value"] = ""
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"
     device.entities[("binary_sensor", "Clock battery fault")]["value"] = False
 
 
@@ -753,7 +753,7 @@ def test_watcher_says_when_it_is_behind_or_away_and_relays_reset(page, mock):
     device.watcher.update(sync="in_step", wire="ok", wifi=False, behind=False)
     page.wait_for_function("document.querySelector('#wlink').textContent === 'Wire'")
     device.entities[("binary_sensor", "Watcher allows heating")]["value"] = True
-    device.entities[("text_sensor", "Alarms")]["value"] = ""
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"
 
 
 # Checks every element against its card; kept in its own file (no JavaScript inside Python).
@@ -860,14 +860,20 @@ def test_new_probes_get_an_address_and_two_at_once_are_explained(page, mock):
     device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
     page.wait_for_selector("#probe-1")
     assert page.inner_text("#probe-1 .item-name") == "New probe"
-    assert (
-        page.inner_text("#probe-1 .item-sub") == "New probe, given address 5: unplug it and plug it back in to finish"
-    )
+    assert page.inner_text("#probe-1 .item-sub").startswith("Set to address 5, which it uses from its next power-up.")
     assert page.is_hidden("#pre")  # said once, on the probe's own line
     page.click("#probe-1 .item-toggle")
     page.wait_for_selector("#probe-1-body:not([hidden])")
-    assert page.locator("#probe-1-body button:visible").all_inner_texts() == ["Change"]  # not a zone at 1
+    assert page.locator("#probe-1-body button:visible").all_inner_texts() == []  # nothing to do by hand
+    device.probes["readdress"] = {"state": "unreadable", "from": 1, "to": 0}
+    page.wait_for_selector("#probe-1-body button:has-text('Change')", timeout=5000)
+    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
+    offered = int(page.input_value("#probe-1-to"))  # it follows the next free address until it's typed in
+    device.probes["found"].append({"address": offered, "temp": 22.0, "rh": 55.0})
+    page.wait_for_function(f"document.querySelector('#probe-1-to').value === '{offered + 1}'", timeout=5000)
     device.bus.pop(1)
+    device.probes["found"] = [p for p in device.probes["found"] if p["address"] != 1]
+    page.wait_for_function("document.querySelector('#pre').textContent.includes('set to address 5')", timeout=5000)
     device.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
     finish_scan(device)
 

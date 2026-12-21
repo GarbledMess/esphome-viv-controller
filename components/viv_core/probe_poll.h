@@ -48,8 +48,10 @@ static constexpr uint32_t NEW_PROBE_SOON_MS = 1000;
 /// Clean answers in a row at address 1 before a new probe is given an address: two probes there
 /// can happen to send the same reading, and then look like one.
 static constexpr int NEW_PROBE_ANSWERS = 3;
-/// Misses in a row after which a probe counts as unplugged, not just a lost answer.
+/// Misses in a row after which a probe counts as unplugged, not just a lost answer. At address 1
+/// it takes more: a probe may go quiet for a moment while it stores a new address.
 static constexpr uint8_t GONE_MISSES = 2;
+static constexpr uint8_t NEW_GONE_MISSES = 4;
 /// One of the probes on the list that no zone polls is asked this often, in turn.
 static constexpr uint32_t RECHECK_EVERY_MS = 1000;
 
@@ -74,11 +76,13 @@ static constexpr uint16_t GARBLED_MIN_BYTES = 4;
 
 /// Where a change of address has got to.
 enum class Readdress : uint8_t {
-  IDLE,      ///< none asked for
-  PENDING,   ///< to be sent
-  CHECKING,  ///< sent; trying the new address
-  DONE,      ///< the probe answers at its new address
-  NOT_YET,   ///< sent, but no answer at the new address: power-cycle it
+  IDLE,         ///< none asked for
+  PENDING,      ///< to be sent
+  CHECKING,     ///< sent; trying the new address
+  DONE,         ///< the probe answers at its new address
+  NOT_YET,      ///< the probe has stored it, and uses it from its next power-on
+  UNCONFIRMED,  ///< sent, but the probe neither says it's stored it nor answers there
+  UNREADABLE,   ///< a new probe won't say which address it holds, so it isn't given one by itself
 };
 
 struct ProbeAnswer {
@@ -114,18 +118,22 @@ class ProbePoller {
   /// Asks the probe at `from` to take address `to` (0x06, holding register 0x0101; XY-MD02
   /// datasheet: "01 06 01 01 00 08 D8 30" changes address 1 to 8).
   static Frame readdress_for(uint8_t from, uint8_t to);
+  /// Asks the probe at `address` which address it has stored (0x03, holding register 0x0101).
+  static Frame stored_request_for(uint8_t address);
 
   // --- New probes ---
   /// Unless a zone uses it, address 1 is asked every NEW_PROBE_EVERY_MS. A probe that answers there
-  /// on its own is a new one: it's asked to take the lowest address no zone, no probe found and no
-  /// probe still to be plugged back in uses, and is listed there once it's been unplugged and
-  /// plugged back in (XY-MD02s take a new address at power-on). If it's unplugged for good, the
-  /// next one at 1 is a new one too. Several at once collide (garbled()): nothing is changed.
+  /// on its own is asked which address it has stored. If that's 1 it's a new one: it's told to take
+  /// the lowest address no probe has had, and uses it from its next power-on. If it's another, it
+  /// has been told already and is left alone, however often it comes and goes, so a probe is only
+  /// ever given one address. Several at once collide (garbled()): nothing is changed.
   /// Nothing is given out until every likely address has been asked since start-up.
   /// The lowest such address, or 0 if there's none.
   uint8_t next_free() const;
-  /// Every address a probe has answered at or been given, plugged in now or not: never given to
-  /// another. Kept over restarts by the caller, which puts them back with add_known().
+  /// Every address a probe has answered at, or has said it stored, plugged in now or not: never
+  /// given to another, and never forgotten. An address only handed out isn't kept: if the probe
+  /// didn't confirm it, the same one is offered next time, so numbers aren't used up. Kept over restarts by the caller,
+  /// which puts them back with add_known().
   const std::vector<uint8_t> &known() const { return this->known_; }
   void add_known(uint8_t address);
 
@@ -161,7 +169,7 @@ class ProbePoller {
   };
   /// What a request is for: a miss of POLL goes to the controller; the others only to the probe
   /// list.
-  enum class Ask : uint8_t { POLL, SCAN, VERIFY, NEW, RECHECK, SWEEP };
+  enum class Ask : uint8_t { POLL, SCAN, VERIFY, NEW, STORED, RECHECK, SWEEP };
   int most_overdue_(uint32_t now) const;
   void finish_(uint32_t now, uint32_t gap);
   bool still_waiting_(uint32_t now) const;
@@ -174,7 +182,11 @@ class ProbePoller {
   std::vector<uint8_t> to_recheck_() const;
   Frame sweep_due_(uint32_t now);
   void new_probe_answered_();
-  void new_probe_missed_(bool garbled);
+  void new_probe_missed_();
+  bool stored_fed_(uint8_t b);
+  void stored_answered_(uint8_t holds, uint32_t now);
+  void stored_missed_();
+  void give_address_(uint8_t holds);
   void scan_missed_(bool garbled);
   void answered_at_(uint8_t address);
   void forget_(uint8_t address);
@@ -209,11 +221,15 @@ class ProbePoller {
   uint8_t re_from_{0};
   uint8_t re_to_{0};
   int re_tries_{0};
+  bool re_read_{false};     ///< the probe has been asked what it stored, since the change
+  bool reads_back_{false};  ///< these probes show a stored address before they use it (seen once)
   uint32_t re_next_{0};
   uint32_t new_next_{0};  ///< when address 1 is next asked for a new probe
   int new_answers_{0};    ///< clean answers in a row there
   uint8_t new_missed_{0};
-  bool new_told_{false};  ///< the probe at 1 has been given an address: it needs a power cycle
+  bool new_check_{false};  ///< the probe at 1 is next asked which address it has stored
+  Frame stored_reply_;     ///< its answer so far
+  bool new_told_{false};   ///< the probe at 1 has been given an address: it needs a power cycle
   uint32_t recheck_next_{0};
   uint8_t recheck_at_{0};  ///< the last address rechecked
   std::vector<uint8_t> known_;

@@ -16,7 +16,7 @@
 #
 # The fans fail on: with no reading from the sensor for 2 minutes they run. The box SCRAM trips
 # the controller's SCRAM (latched, like any other) on a reading at or above "Box SCRAM at"; a
-# silent sensor doesn't trip it (the watcher's box sensor covers that, if fitted).
+# missing or silent sensor doesn't trip it: the fans just stay on.
 
 substitutions:
   pin_fan1: GPIO43           # pin printed "TXD0 43"  fan 1 control wire

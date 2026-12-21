@@ -98,7 +98,7 @@ TEST_CASE("watcher: a held probe counts only for its cut-off") {
   CHECK(cut == "Old zone at 57.5 C (watcher cut-off 57.0 C)");
 }
 
-TEST_CASE("watcher: the controller box sensor is watched like a zone") {
+TEST_CASE("watcher: the controller box sensor is optional, and cuts only at its cut-off") {
   auto with_box = [](float t, uint32_t age) {
     auto z = zones(30.0f);
     WatchedZone box = probe("Controller box", t, age, 60.0f);
@@ -107,14 +107,26 @@ TEST_CASE("watcher: the controller box sensor is watched like a zone") {
     return z;
   };
   WatchLogic w;
-  CHECK(w.update(with_box(NAN, NEVER), 500, false, nullptr).status == "Waiting for Controller box sensor");
-  CHECK(w.update(with_box(35.0f, 1000), 500, false, nullptr).allow);
   std::string cut;
+  // Not fitted, or not answering yet: heating isn't held up, and the state says so.
+  WatchDecision d = w.update(with_box(NAN, NEVER), 500, false, &cut);
+  CHECK(d.allow);
+  CHECK(d.status == "Allowing heating (no box sensor reading)");
+  d = w.update(with_box(35.0f, 1000), 500, false, &cut);
+  CHECK(d.allow);
+  CHECK(d.status == "Allowing heating");
+  // It stops answering: no cut, even if its last reading was hot.
+  d = w.update(with_box(70.0f, T.probe_silent + 1), 500, false, &cut);
+  CHECK(d.allow);
+  CHECK(d.status == "Allowing heating (no box sensor reading)");
+  CHECK(cut.empty());
+  // A probe is still waited for without it.
+  WatchLogic p;
+  auto unheard = with_box(NAN, NEVER);
+  unheard[0].age_ms = NEVER;
+  CHECK(p.update(unheard, 500, false, nullptr).status == "Waiting for Hot end probe");
   w.update(with_box(60.0f, 1000), 500, false, &cut);
   CHECK(cut == "Controller box at 60.0 C (watcher cut-off 60.0 C)");
-  WatchLogic s;
-  s.update(with_box(35.0f, T.probe_silent + 1), 500, false, &cut);
-  CHECK(cut == "Controller box sensor silent for 10 minutes");
   // The box alone needs no bus.
   WatchLogic alone;
   WatchedZone box = probe("Controller box", 35.0f);

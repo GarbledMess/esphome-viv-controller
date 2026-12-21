@@ -579,6 +579,7 @@ class VivSchedule : public PollingComponent
   void probes_tick_();
   void load_known_probes_();
   void save_known_probes_();
+  void log_new_probe_();
   std::string readdress_problem_(long from, long to);
   void load_names_();
   void apply_name_(const std::string &kind, int which, const std::string &name);
@@ -642,6 +643,7 @@ class VivSchedule : public PollingComponent
   viv_core::ProbePoller *probes_{nullptr};
   size_t known_probes_saved_{0};  // how many of the poller's known() are in flash
   bool known_probes_loaded_{false};
+  uint8_t new_probe_logged_{0};
   std::mutex probes_mutex_;  // probes_json_, probes_garbled_
   std::string probes_json_;
   std::vector<uint8_t> probes_garbled_;  // a copy of the poller's, for queue_readdress
