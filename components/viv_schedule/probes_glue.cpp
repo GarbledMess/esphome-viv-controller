@@ -41,6 +41,19 @@ void set_tenths(JsonObject o, const char *key, float v) {
     o[key] = nullptr;
 }
 
+/// Bytes as they'd be written down: "01 04 04".
+std::string hex_text(const std::vector<uint8_t> &bytes) {
+  static const char *const DIGITS = "0123456789ABCDEF";
+  std::string out;
+  for (const uint8_t b : bytes) {
+    if (!out.empty())
+      out += ' ';
+    out += DIGITS[b >> 4];
+    out += DIGITS[b & 0x0F];
+  }
+  return out;
+}
+
 }  // namespace
 
 /// Every second (main loop): /api/probes' answer, from the poller and the zone list.
@@ -58,6 +71,7 @@ void VivSchedule::probes_tick_() {
   for (const viv_core::ProbeAnswer &a : p.found()) {
     JsonObject o = found.add<JsonObject>();
     o["address"] = a.address;
+    o["answering"] = a.ok;
     const std::string name = this->probe_name(a.address);
     if (name.empty())
       o["name"] = nullptr;
@@ -74,6 +88,7 @@ void VivSchedule::probes_tick_() {
   JsonArray garbled = doc["garbled"].to<JsonArray>();
   for (const uint8_t a : p.garbled())
     garbled.add(a);
+  doc["garbled_reply"] = hex_text(p.garbled_reply());
   JsonObject re = doc["readdress"].to<JsonObject>();
   re["state"] = readdress_text(p.readdress_state());
   re["from"] = p.readdress_from();
@@ -125,8 +140,9 @@ std::string VivSchedule::readdress_problem_(long from, long to) {
   std::lock_guard<std::mutex> lock(this->probes_mutex_);
   const auto &g = this->probes_garbled_;
   if (std::find(g.begin(), g.end(), static_cast<uint8_t>(from)) != g.end())
-    return "more than one probe answers at address " + std::to_string(from) +
-           ": changing it would change them all. Leave only one connected at that address";
+    return "the replies at address " + std::to_string(from) +
+           " are garbled: if several probes share it, changing it would change them all. "
+           "Leave only one connected at that address";
   return "";
 }
 

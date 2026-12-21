@@ -818,6 +818,10 @@ def test_probes_are_found_and_shown_with_their_zone(page, mock):
     assert subs[0] == "30.1 °C · 60.0 % RH · used by Hot end"
     assert subs[3] == "24.5 °C · 71.0 % RH · not in a zone"
     assert page.is_hidden("#pprogress")
+    assert page.inner_text("#pcount") == "4 probes answering"
+    device.probes["found"][3]["answering"] = False  # unplugged: no scan needed for the page to say so
+    page.wait_for_function("document.querySelector('#pcount').textContent === '3 probes answering'", timeout=5000)
+    assert page.locator("#probelist .item-sub").all_inner_texts()[3] == "not answering (unplugged?) · not in a zone"
 
 
 def test_probes_answering_together_are_flagged(page, mock):
@@ -827,11 +831,10 @@ def test_probes_answering_together_are_flagged(page, mock):
     go(page, "probes")
     page.wait_for_selector("#pgarbled:not([hidden])")
     assert "answering at address 12" in page.inner_text("#pgarbled")
+    assert page.inner_text("#pgarbled").endswith("Last garbled reply: 01 04 04 00 D0 01 94 FA 45")
     device.collide = set()
     finish_scan(device)
-    page.click("#pfind")
-    finish_scan(device)
-    page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)
+    page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)  # by itself: no Find probes needed
 
 
 def test_new_probes_get_an_address_and_two_at_once_are_explained(page, mock):
@@ -840,7 +843,7 @@ def test_new_probes_get_an_address_and_two_at_once_are_explained(page, mock):
     finish_scan(device)
     go(page, "probes")
     page.wait_for_selector("#pgarbled:not([hidden])")
-    assert page.inner_text("#pgarbled").startswith("Two or more new probes are plugged in at once")
+    assert page.inner_text("#pgarbled").startswith("The replies at address 1, where new probes arrive")
     device.collide = set()  # one unplugged: the other is given the next free address
     device.bus[1] = (22.0, 55.0)
     finish_scan(device)

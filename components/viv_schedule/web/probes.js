@@ -11,7 +11,7 @@ import { app } from './state.js';
 import { addZoneFor } from './zoneedit.js';
 
 const SCANNING_EVERY = 1000;
-const IDLE_EVERY = 10000;
+const IDLE_EVERY = 3000;
 const ADDRESS_MAX = 247;
 const NEW_ADDRESS = 1;  // every new XY-MD02's address: never a zone's
 
@@ -26,16 +26,8 @@ const fmt = (v, unit) => (typeof v === 'number' ? `${v.toFixed(1)} ${unit}` : '�
 function summary(p) {
   const use = p.zone ? `used by ${p.zone}` : 'not in a zone';
   const where = p.name ? [`address ${p.address}`] : [];  // unnamed, its name is its address
-  return [...where, fmt(p.temp, '°C'), fmt(p.rh, '% RH'), use].join(' · ');
-}
-
-const zoneAddresses = () => (app.state?.zones || []).map((z) => z.address);
-
-/** The lowest address above the one new probes come with that no zone and no probe uses. */
-function nextFree() {
-  const used = new Set([...zoneAddresses(), ...(probes?.found || []).map((p) => p.address)]);
-  for (let a = NEW_ADDRESS + 1; a <= ADDRESS_MAX; a++) if (!used.has(a)) return a;
-  return 0;
+  const reading = p.answering ? [fmt(p.temp, '°C'), fmt(p.rh, '% RH')] : ['not answering (unplugged?)'];
+  return [...where, ...reading, use].join(' · ');
 }
 
 function setMsg(el, text, ok) {
@@ -102,7 +94,7 @@ function updateProbe(item, [key, p]) {
   showName(item.nameRow, p.name || '', `Probe ${key}`);
   show(item.add, !p.zone && !isNew);
   item.zone = p.zone;
-  if (!item.to.value) item.to.value = nextFree() || '';
+  if (!item.to.value) item.to.value = probes.next || '';
   item.setOpen(open === key);
 }
 
@@ -133,8 +125,9 @@ function garbledText(addresses) {
       + `Unplug ${zoned.name}'s probe, give the new one an address of its own here, then plug ${zoned.name}'s back in.`;
   }
   if (addresses.length === 1 && addresses[0] === NEW_ADDRESS) {
-    return 'Two or more new probes are plugged in at once, so none can be read and none can be given an address. '
-      + 'Unplug all but one: each one is given its own address as it\'s plugged in on its own.';
+    return 'The replies at address 1, where new probes arrive, are garbled, so nothing there can be read or given an address. '
+      + 'Usually that\'s two or more new probes plugged in at once: unplug all but one. '
+      + 'If only one is plugged in, its signal is bad: check its A, B and GND wires.';
   }
   const where = addresses.length === 1 ? `address ${addresses[0]}` : `addresses ${addresses.join(', ')}`;
   return `More than one probe seems to be answering at ${where}: their replies collide, so none can be read. `
@@ -155,12 +148,14 @@ function render() {
   }
   const found = probes.found || [];
   show($('#pnone'), !missing && !probes.scanning && found.length === 0);
-  $('#pcount').textContent = found.length === 1 ? '1 probe' : `${found.length} probes`;
+  const there = found.filter((p) => p.answering).length;
+  $('#pcount').textContent = there === 1 ? '1 probe answering' : `${there} probes answering`;
   const re = readdressText(probes.readdress || {});
   $('#pre').textContent = re;
   show($('#pre'), re !== '');
   const garbled = garbledText(probes.garbled || []);
-  $('#pgarbled').textContent = garbled;
+  const reply = garbled && probes.garbled_reply ? ` Last garbled reply: ${probes.garbled_reply}` : '';
+  $('#pgarbled').textContent = garbled + reply;
   show($('#pgarbled'), garbled !== '');
   syncList($('#probelist'), found.map((p) => [String(p.address), p]), makeProbe, updateProbe);
 }
