@@ -106,22 +106,3 @@ esphome run viv-controller.yaml           # first time over USB
    install once more so Home Assistant gets an entity set per zone and job (see
    [interface.md](interface.md#home-assistant)).
 7. **Watcher (if fitted).** Flash the watcher to the C3 (table at the top), wire it as in [watcher.md](watcher.md) (including the serial pair to LOLIN pins 42 and 18), and give it the same `web_username` and `web_password` secrets as the controller for its own page. Turn on **Fitted** on the controller's page (Tests, Independent watcher): the controller sends it the probes to watch (those of zones a dimmer heats) and their cut-offs, and the card should say "Up to date". Its state should read "Allowing heating" once the probes have answered. Then press **Run self-test**: the log should end with "watcher back, passed". Test it once for real: set a zone's watcher cut-off (on that card) just above its max but below its current temperature, or briefly lower the zone's max; the watcher should cut, the main controller should trip SCRAM, and both resets bring it back.
-
-## Updating from fixed zones and jobs
-
-Firmware before zones and jobs moved onto the page had three zones and eight job slots in YAML,
-each with its own entities. On its first start the new firmware builds its lists from what that
-firmware stored, once:
-
-- **Zones:** none. The old firmware's three zones came from YAML, not from you: add the zones you
-  want on the page (Probes lists every probe on the bus; Add as zone).
-- **Jobs:** every "Job N" slot that held text becomes a job with id N, on or off as "Job N enabled"
-  was; empty slots are dropped. "job3" in another job still means the same job.
-- Dimmer tuning records, settings and SCRAM's latch are unchanged; no dimmer retunes because of the
-  update.
-
-The event log says "No zones yet: add them on the page" and "Jobs carried over from the previous
-firmware: N". The old zone and job entities disappear from Home Assistant; build and
-install once more (the first build can't read the lists from the old firmware) to get the new
-per-zone and per-job entities. A carried-over job that reads a zone ("z1t") shows an error until
-you add a zone and change the job to use it.

@@ -135,31 +135,20 @@ void VivSchedule::load_jobs_() {
   this->jobs_limits_changed_();
 }
 
-/// No list stored: the first boot with this firmware. The old "Job N" slots' stored text and
-/// "Job N enabled" states become the list, each job keeping its number as its id (so "job3" in
-/// another job still means it); slots never stored take the YAML's starting jobs, off, as the
-/// old slots started.
+/// No list stored: the first boot. The jobs are the YAML's starting ones (first_boot: jobs), off, if any.
 void VivSchedule::first_boot_jobs_() {
-  const int slots = std::max(this->old_job_slots_, static_cast<int>(this->starting_jobs_.size()));
-  std::vector<viv_core::JobSlot> old(static_cast<size_t>(slots));
-  int carried = 0;
-  for (int n = 0; n < slots; n++) {
-    const std::string label = "Job " + std::to_string(n + 1);
-    if (n < this->old_job_slots_ && old_text(label, old[n].text))
-      carried++;
-    else if (n < static_cast<int>(this->starting_jobs_.size()))
-      old[n].text = this->starting_jobs_[n];
-    if (n < this->old_job_slots_ && old_switch(label + " enabled", old[n].enabled))
-      carried++;
+  for (const std::string &text : this->starting_jobs_) {
+    JobDef j;
+    j.id = this->jobs_list_.next_id();
+    j.text = text;
+    const std::string err = this->jobs_list_.add(j);
+    if (!err.empty())
+      ESP_LOGE(TAG, "Starting job not added: %s", err.c_str());
   }
-  const int added = viv_core::import_job_slots(this->jobs_list_, old);
   for (const JobDef &j : this->jobs_list_.jobs())
     this->save_job_(j.id);
   this->save_job_index_();
-  if (carried > 0)
-    this->log_event("Jobs carried over from the previous firmware: " + std::to_string(added));
-  else
-    this->log_event(added > 0 ? "Starting jobs set up" : "No jobs yet: add them on the page");
+  this->log_event(this->jobs_list_.size() > 0 ? "Starting jobs set up" : "No jobs yet: add them on the page");
 }
 
 void VivSchedule::save_job_(uint16_t id) {

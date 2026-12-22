@@ -50,7 +50,6 @@ CONF_SWITCH = "switch"
 CONF_SD_CARD = "sd_card"
 CONF_JOBS = "jobs"
 CONF_FIRST_BOOT = "first_boot"
-CONF_OLD_JOB_SLOTS = "old_job_slots"
 CONF_HA_ACTION_STATUS = "ha_action_status"
 CONF_TEST_SCHEDULE = "test_schedule"
 CONF_WATCHER = "watcher"
@@ -116,9 +115,6 @@ FIRST_BOOT_SCHEMA = cv.Schema(
             cv.ensure_list(STARTING_ZONE_SCHEMA), cv.Length(max=MAX_ZONES), _distinct_zones
         ),
         cv.Optional(CONF_JOBS, default=[]): cv.All(cv.ensure_list(cv.string), cv.Length(max=MAX_JOBS)),
-        # The "Job N" slots the firmware before had (packages/controller/job.yaml): their stored
-        # text and on/off are imported once. 0 for a device that never had them.
-        cv.Optional(CONF_OLD_JOB_SLOTS, default=0): cv.int_range(min=0, max=MAX_JOBS),
     }
 )
 
@@ -245,7 +241,6 @@ def _add_first_boot(var, config):
         )
     for job in first[CONF_JOBS]:
         cg.add(var.add_starting_job(job))
-    cg.add(var.set_old_job_slots(first[CONF_OLD_JOB_SLOTS]))
     # Ask Home Assistant to confirm each job's action, so a mistyped action or entity is reported.
     if config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
         cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")

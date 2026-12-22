@@ -135,22 +135,4 @@ uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vec
   return named.empty() ? h : mix_items(h, named);
 }
 
-int import_job_slots(JobList &list, const std::vector<JobSlot> &slots) {
-  int added = 0;
-  for (size_t n = 0; n < slots.size(); n++) {
-    if (slots[n].text.find_first_not_of(' ') == std::string::npos)
-      continue;
-    JobDef j;
-    j.id = static_cast<uint16_t>(n + 1);
-    j.text = slots[n].text;
-    j.enabled = slots[n].enabled;
-    if (list.add(j).empty())
-      added++;
-  }
-  // Ids carry on after the last slot, so a job added later never takes a slot number a job
-  // text might still name.
-  list.set_next_id(std::max<uint16_t>(list.next_id(), static_cast<uint16_t>(slots.size() + 1)));
-  return added;
-}
-
 }  // namespace esphome::viv_core

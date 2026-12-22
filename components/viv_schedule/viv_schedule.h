@@ -127,11 +127,6 @@ struct HeaterConfig {
 class VivSchedule;
 struct ZoneRecord;  // a zone as kept in flash (zones_glue.cpp)
 
-/// What the firmware before this one stored for an entity it no longer has: a template switch's
-/// state, or a template text's value (as job.yaml's "Job N" had it). False if nothing's stored.
-bool old_switch(const std::string &name, bool &out);
-bool old_text(const std::string &name, std::string &out);
-
 #ifdef VIV_SCHEDULE_WEB
 class ScheduleWebHandler : public AsyncWebHandler {
  public:
@@ -274,8 +269,6 @@ class VivSchedule : public PollingComponent
   // --- First boot: what to start with when nothing is stored, and the old entities to read ---
   void add_starting_zone(const StartingZone &z) { this->starting_zones_.push_back(z); }
   void add_starting_job(const std::string &text) { this->starting_jobs_.push_back(text); }
-  /// How many "Job N" slots the firmware before this one had (their stored text is imported).
-  void set_old_job_slots(int n) { this->old_job_slots_ = n; }
   /// The fixed hardware: how many heaters and aux relays (set by viv_control at its setup).
   void set_hardware(int heaters, int aux);
 
@@ -494,16 +487,11 @@ class VivSchedule : public PollingComponent
   bool read_zone_list_();
   void read_zone_(uint16_t id);
   bool load_zone_record_(uint16_t id, ZoneRecord &rec);
-  bool load_older_zone_record_(uint16_t id, ZoneRecord &rec);
   void read_links_(int h);
   /// Zone `id`'s runtime entry, or nullptr; fresh_zone_: only if its probe is reporting.
   const ZoneRuntime *zone_rt_(uint16_t id) const;
   const ZoneRuntime *fresh_zone_(uint16_t id) const;
   void first_boot_zones_();
-  bool add_starting_zone_(size_t k);
-  void remove_old_starters_();
-  bool remove_old_zone_(uint16_t id);
-  int starting_links_(size_t k, std::vector<std::vector<uint16_t>> &links);
   ZoneRuntime make_runtime_(uint16_t id, const std::string &schedule);
   void save_zone_(uint16_t id);
   void save_zone_index_();
@@ -548,7 +536,6 @@ class VivSchedule : public PollingComponent
   std::deque<HaSubscription> subs_;  // every one made since start-up (a deque: they never move)
   viv_core::jobs::Engine engine_;
   std::vector<std::string> starting_jobs_;
-  int old_job_slots_{0};
   int heater_count_{0};
   int aux_count_{0};
   std::vector<HaZoneEntities> ha_zones_;

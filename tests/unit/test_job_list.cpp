@@ -65,25 +65,6 @@ TEST_CASE("job list: a job another job reads can't be removed until that one cha
   CHECK(l.check_remove(fog, lim).empty());
 }
 
-TEST_CASE("job list: the old job slots are imported once, each keeping its number as its id") {
-  JobList l;
-  const std::vector<JobSlot> slots{
-      {"name=Lights;run=window;from=08:00;to=20:00;do=aux1", true},
-      {"", false},
-      {"name=Fog;run=when;if=job1;do=aux2", false},
-      {"   ", true},
-  };
-  CHECK(import_job_slots(l, slots) == 2);
-  CHECK(l.ids() == std::vector<uint16_t>{1, 3});
-  CHECK(l.find(1)->enabled);
-  CHECK_FALSE(l.find(3)->enabled);
-  CHECK(l.next_id() == 5);  // past every old slot number
-  Limits lim;
-  lim.jobs = l.named();
-  CHECK(jobs::parse_job(l.find(3)->text, lim).valid);  // "job1" still means Lights
-  CHECK(lim.jobs[0].name == "Lights");
-}
-
 TEST_CASE("jobs engine: follows the list by id, keeping each job's state") {
   jobs::Engine e;
   e.set_ids({1, 2});

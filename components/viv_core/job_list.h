@@ -68,13 +68,4 @@ class JobList {
 uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vector<jobs::Named> &jobs,
                            const std::vector<jobs::Named> &named = {});
 
-/// The old fixed job slots, as they were stored: slot n's text and whether it was on.
-struct JobSlot {
-  std::string text;
-  bool enabled{false};
-};
-/// Puts the slots that held a job into `list`, each keeping its slot number as its id (so "job3"
-/// in another job still means the same job). Empty slots are left out. Returns how many it added.
-int import_job_slots(JobList &list, const std::vector<JobSlot> &slots);
-
 }  // namespace esphome::viv_core
