@@ -380,7 +380,7 @@ void VivControl::publish_zones_heaters_(uint32_t now) {
   const int n = std::min(c.zones(), this->sched_->zone_count());
   for (int z = 0; z < n; z++) {
     const bool fresh = c.zone_fresh(z);
-    this->sched_->set_zone_state(z, c.zone_probes(z), c.zone_target(z));
+    this->sched_->set_zone_state(z, c.zone_probes(z), c.zone_target(z), c.zone_in_use(z));
     this->gaps_.follow(c.zone_id(z), *c.zone_probes_by_id(c.zone_id(z)), now);
     const auto was = this->zone_fault_.find(c.zone_id(z));
     if (was != this->zone_fault_.end() && was->second != !fresh)

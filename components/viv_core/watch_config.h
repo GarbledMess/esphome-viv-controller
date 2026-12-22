@@ -36,6 +36,7 @@ struct WatchProbe {
   uint8_t address{0};  ///< the probe's Modbus address
   std::string zone;    ///< its zone's name, for messages
   float cut_off{CUT_OFF_MAX};
+  bool may_be_silent{false};  ///< watched for its cut-off, but its silence cuts nothing
 };
 
 struct WatchConfig {
@@ -45,7 +46,7 @@ struct WatchConfig {
 
 /// The settings as the watcher stores them in flash: a fixed size, cut-offs in tenths of a degree.
 struct __attribute__((packed)) WatchRecord {
-  static constexpr uint32_t MAGIC = 0x57435631;  // "WCV1"
+  static constexpr uint32_t MAGIC = 0x57435632;  // "WCV2"
   struct __attribute__((packed)) Probe {
     uint8_t address;
     int16_t cut_off10;
@@ -54,6 +55,7 @@ struct __attribute__((packed)) WatchRecord {
   uint32_t magic;
   uint8_t count;
   int16_t box_cut_off10;
+  uint16_t may_be_silent;  ///< bit i: probes[i]
   Probe probes[MAX_WATCHED];
 };
 WatchRecord to_record(const WatchConfig &c);
@@ -75,12 +77,11 @@ WatchConfig sanitised(const WatchConfig &c);
 /// shows which settings it has. Cut-offs count to 0.1 °C.
 uint32_t fingerprint(const WatchConfig &c);
 
-/// What the watcher should watch: the probes of every zone at least one heater heats, except the ones
-/// in `stood_in`. Those are lost with another of their zone's probes standing in for them, and the
-/// watcher cuts for a listed probe that's silent. It goes on watching one that's dropped for its
-/// cut-off, not its silence, for the hold-off; and the probe standing in stays listed.
+/// What the watcher should watch: the probes of every zone at least one heater is linked to. The ones in
+/// `may_be_silent` count only for their cut-off: lost ones that others stand in for, and those of zones
+/// whose heaters are all Off (an unplugged vivarium).
 WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
-                              const std::vector<uint8_t> &stood_in = {});
+                              const std::vector<uint8_t> &may_be_silent = {});
 /// What the watcher calls probe `address` of zone `z`: the zone's name, with "#3" if it has several.
 std::string watch_name(const ZoneDef &z, uint8_t address);
 

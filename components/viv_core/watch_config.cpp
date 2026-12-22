@@ -70,7 +70,7 @@ WatchConfig sanitised(const WatchConfig &c) {
         std::any_of(out.probes.begin(), out.probes.end(), [&p](const WatchProbe &q) { return q.address == p.address; });
     if (p.address < PROBE_ADDRESS_MIN || p.address > PROBE_ADDRESS_MAX || repeated || out.probes.size() >= MAX_WATCHED)
       continue;
-    out.probes.push_back({p.address, clean_name(p.zone, p.address), clamp_cut_off(p.cut_off)});
+    out.probes.push_back({p.address, clean_name(p.zone, p.address), clamp_cut_off(p.cut_off), p.may_be_silent});
   }
   std::sort(out.probes.begin(), out.probes.end(),
             [](const WatchProbe &a, const WatchProbe &b) { return a.address < b.address; });
@@ -83,6 +83,7 @@ uint32_t fingerprint(const WatchConfig &c) {
     h = mix(h, p.address);
     h = mix(h, p.zone);
     h = mix(h, tenths(p.cut_off));
+    h = mix(h, p.may_be_silent ? 1U : 0U);
   }
   return mix(h, tenths(c.box_cut_off));
 }
@@ -97,6 +98,7 @@ WatchRecord to_record(const WatchConfig &c) {
     WatchRecord::Probe &p = r.probes[i];
     p.address = safe.probes[i].address;
     p.cut_off10 = static_cast<int16_t>(std::lround(safe.probes[i].cut_off * 10.0f));
+    r.may_be_silent |= static_cast<uint16_t>((safe.probes[i].may_be_silent ? 1U : 0U) << i);
     safe.probes[i].zone.copy(p.zone, WATCH_NAME_MAX);
   }
   return r;
@@ -109,8 +111,8 @@ bool from_record(const WatchRecord &r, WatchConfig &c) {
   out.box_cut_off = static_cast<float>(r.box_cut_off10) / 10.0f;
   for (int i = 0; i < r.count; i++) {
     const WatchRecord::Probe &p = r.probes[i];
-    out.probes.push_back(
-        {p.address, std::string(p.zone, strnlen(p.zone, WATCH_NAME_MAX)), static_cast<float>(p.cut_off10) / 10.0f});
+    out.probes.push_back({p.address, std::string(p.zone, strnlen(p.zone, WATCH_NAME_MAX)),
+                          static_cast<float>(p.cut_off10) / 10.0f, ((r.may_be_silent >> i) & 1U) != 0});
   }
   c = sanitised(out);
   return true;
@@ -124,15 +126,15 @@ std::string watch_name(const ZoneDef &z, uint8_t address) {
 }
 
 WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
-                              const std::vector<uint8_t> &stood_in) {
+                              const std::vector<uint8_t> &may_be_silent) {
   WatchConfig c;
   c.box_cut_off = clamp_box_cut_off(box_cut_off);
   for (const ZoneDef &z : zones.zones()) {
     if (!zones.heated(z.id))
       continue;
     for (const uint8_t a : z.probes)
-      if (std::find(stood_in.begin(), stood_in.end(), a) == stood_in.end())
-        c.probes.push_back({a, watch_name(z, a), zone_cut_off(z, scram_margin)});
+      c.probes.push_back({a, watch_name(z, a), zone_cut_off(z, scram_margin),
+                          std::find(may_be_silent.begin(), may_be_silent.end(), a) != may_be_silent.end()});
   }
   return sanitised(c);
 }

@@ -29,6 +29,7 @@ using viv_core::JobDef;
 using viv_core::MAX_JOBS;
 
 static constexpr uint32_t FEEDBACK_WAIT_MS = 20000;      // an on/off action has this long to show in HA
+static constexpr uint32_t OFF_AGAIN_MS = 5 * 60 * 1000;  // one that didn't switch off is told again this often
 static constexpr uint32_t RESUBSCRIBE_GAP_MS = 10000;    // at most one HA reconnect for new inputs this often
 static constexpr uint32_t STATUS_EVERY_MS = 5000;        // job status text and the page's list
 static constexpr uint32_t HA_GONE_MS = 5 * 60 * 1000;    // HA away this long: its last readings don't count
@@ -452,9 +453,17 @@ void VivSchedule::check_feedback_(int i, uint32_t now) {
     this->ha_send_(i, on);
   } else {
     const std::string seen = fb.have ? st : std::string("no state from Home Assistant");
-    s.fault = fb.entity + (on ? " didn't turn on (" : " didn't turn off (") + seen + ")";
-    this->log_event(this->job_label_(i) + ": " + s.fault);
-    s.expect = Expect::NONE;
+    const std::string fault = fb.entity + (on ? " didn't turn on (" : " didn't turn off (") + seen + ")";
+    if (fault != s.fault)
+      this->log_event(this->job_label_(i) + ": " + fault);
+    s.fault = fault;
+    if (on) {
+      s.expect = Expect::NONE;
+      return;
+    }
+    // Something left on is worse than something left off: keep asking.
+    s.expect_by = now + OFF_AGAIN_MS;
+    this->ha_send_(i, false);
   }
 }
 

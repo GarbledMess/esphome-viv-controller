@@ -44,13 +44,26 @@ TEST_CASE("watcher: with no probe to watch it allows heating without the bus") {
   CHECK(w.update({}, T.bus_quiet + 1, false, nullptr).allow);
 }
 
-TEST_CASE("watcher: once a probe has been watched, a quiet bus still cuts with none left") {
-  WatchLogic w;
-  CHECK(w.update(zones(30.0f), 500, false, nullptr).allow);
-  CHECK(w.update({}, 500, false, nullptr).allow);
-  std::string cut;
-  CHECK_FALSE(w.update({}, T.bus_quiet + 1, false, &cut).allow);
-  CHECK(cut.find("Bus quiet") == 0);
+TEST_CASE("watched set: a vivarium unplugged with its dimmers Off cuts nothing, and gets 10 min when they're back") {
+  WatchSet set;
+  WatchLogic logic;
+  WatchConfig on;
+  on.probes = {{1, "Hot end", 57.0f}};
+  WatchConfig off = on;
+  off.probes[0].may_be_silent = true;
+  set.load(on);
+  set.heard(1, 30.0f, 50.0f, 1000);
+  REQUIRE(logic.update(set.zones(1500), 500, false, nullptr).allow);
+  set.apply(off, 2000, true);
+  set.heard(1, 57.5f, 50.0f, 2500);  // still held to its cut-off
+  CHECK_FALSE(logic.update(set.zones(2600), 100, false, nullptr).allow);
+  logic.reset();
+  set.heard(1, 30.0f, 50.0f, 3000);
+  const uint32_t later = 3000 + 3 * T.probe_silent;
+  CHECK(logic.update(set.zones(later), 3 * T.probe_silent, false, nullptr).allow);
+  set.apply(on, later, true);
+  CHECK(logic.update(set.zones(later + 1000), 500, false, nullptr).allow);
+  CHECK_FALSE(logic.update(set.zones(later + T.probe_silent + 1), 500, false, nullptr).allow);
 }
 
 TEST_CASE("watcher: a zone at its cut-off cuts and latches") {

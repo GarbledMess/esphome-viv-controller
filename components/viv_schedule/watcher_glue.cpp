@@ -38,10 +38,15 @@ void VivSchedule::watcher_tick_(uint32_t now) {
   this->watcher_tick_ms_ = now;
   const float box = this->watcher_box_cut_ != nullptr ? this->watcher_box_cut_->state : NAN;
   const bool fitted = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
-  std::vector<uint8_t> stood_in;
-  for (const ZoneRuntime &rt : this->zrt_)
-    stood_in.insert(stood_in.end(), rt.stood_in.begin(), rt.stood_in.end());
-  this->watcher_->update(fitted, watch::config_from_zones(this->zones_, this->scram_margin_now_(), box, stood_in), now);
+  std::vector<uint8_t> may_be_silent;
+  for (const ZoneRuntime &rt : this->zrt_) {
+    may_be_silent.insert(may_be_silent.end(), rt.stood_in.begin(), rt.stood_in.end());
+    for (const ZoneRuntime::Probe &p : rt.probes)
+      if (!rt.in_use)
+        may_be_silent.push_back(p.address);
+  }
+  this->watcher_->update(fitted, watch::config_from_zones(this->zones_, this->scram_margin_now_(), box, may_be_silent),
+                         now);
 }
 
 bool VivSchedule::watcher_behind() { return this->watcher_ != nullptr && this->watcher_->behind(millis()); }

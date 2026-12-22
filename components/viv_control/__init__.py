@@ -119,6 +119,7 @@ TIMING_FIELDS = [
     "relay_judge",
     "relay_boot_judge",
     "watcher_grace",
+    "watcher_back",
     "proof_outputs_off",
     "proof_relay_open",
     "proof_relay_closed",

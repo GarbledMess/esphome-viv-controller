@@ -266,9 +266,28 @@ TEST_CASE("the watcher cutting power on its own trips SCRAM") {
   REQUIRE(v.ctl->scram_closed());
   v.watcher_cut = true;
   v.run(3);
+  CHECK_FALSE(v.ctl->scram_closed());  // off at once, and latched once it isn't just a restart
+  v.run(62);
   CHECK(v.ctl->scram_latched());
   CHECK(v.reason == "Independent watcher cut the power");
   CHECK(v.ctl->alarms().find("Watcher not allowing heating") != std::string::npos);
+}
+
+TEST_CASE("the watcher restarting isn't a trip: heating resumes, unless it does it again within the hour") {
+  Vivarium v;
+  v.watcher_fitted_hw = v.in.watcher_fitted = true;
+  v.run(60);
+  REQUIRE(v.ctl->scram_closed());
+  v.watcher_cut = true;
+  v.run(20);
+  CHECK_FALSE(v.ctl->scram_closed());
+  v.watcher_cut = false;
+  v.run(20);
+  CHECK(v.ctl->scram_closed());
+  CHECK_FALSE(v.ctl->scram_latched());
+  v.watcher_cut = true;
+  v.run(3);
+  CHECK(v.ctl->scram_latched());
 }
 
 TEST_CASE("an alarm when the watcher hasn't taken the latest settings, only while it's fitted") {

@@ -101,6 +101,7 @@ struct ZoneRuntime {
   bool standing_in{false};  ///< the second of those
   std::vector<Probe> probes;
   std::vector<uint8_t> stood_in;  ///< the lost probes others stand in for
+  bool in_use{true};              ///< a heater that isn't Off heats it
   ZoneScheduleStore sched{};
   int slot{-1};  ///< its pair of columns in the history ring
 };
@@ -294,7 +295,7 @@ class VivSchedule : public PollingComponent
   const viv_core::ZoneList &zone_list() const { return this->zones_; }
   const ZoneRuntime &zone_runtime(int index) const { return this->zrt_[index]; }
   /// Zone at `index` as the controller sees it now: its probes, and its target.
-  void set_zone_state(int index, const viv_core::ZoneProbes &probes, float target);
+  void set_zone_state(int index, const viv_core::ZoneProbes &probes, float target, bool in_use);
   /// Called just before a zone is removed (viv_control sets its heaters to 0).
   void set_zone_removing_handler(std::function<void(uint16_t)> &&f) { this->zone_removing_ = std::move(f); }
 

@@ -176,6 +176,7 @@ class Controller {
   ZoneProbes *zone_probes_by_id(uint16_t id);
   bool zone_below_min(int zone) const;
   bool zone_at_max(int zone) const;
+  bool zone_in_use(int zone) const { return this->zs_[zone].in_use; }
   float zone_target(int zone) const { return this->zs_[zone].target; }
   float applied(int heater) const { return this->hs_[heater].out.applied(); }
   bool tuning(int heater) const { return this->hs_[heater].tuning; }
@@ -210,6 +211,7 @@ class Controller {
     ZoneGuard guard;
     float target{NAN};
     ZoneInput last_in;
+    bool in_use{true};  ///< a heater that isn't Off heats it
   };
   /// One heater's state.
   struct Heater {
@@ -262,6 +264,8 @@ class Controller {
   void record_tune_(const Inputs &in, int h);
   void end_tune_(int h);
   void stop_tune_if_overtaken_(const Inputs &in, int h);
+  void cut_power_();
+  void follow_watcher_(const Inputs &in, bool manual);
   void set_relay_(bool on);
   void set_aux_(int a, bool on);
   bool any_aux_closed_() const;
@@ -318,6 +322,9 @@ class Controller {
   bool scram_closed_{false};
   bool relay_on_{false};
   bool watcher_test_{false};
+  bool watcher_opened_{false};   ///< power is off because the watcher opened: it may only be restarting
+  bool watcher_opens_{false};    ///< watcher_open_ms_ is set
+  uint32_t watcher_open_ms_{0};  ///< when it last did
   uint32_t scram_close_ms_{0};
   uint32_t relay_test_since_{0};  ///< when the manual relay test started; 0 when not running
   bool relay_test_timed_out_{false};

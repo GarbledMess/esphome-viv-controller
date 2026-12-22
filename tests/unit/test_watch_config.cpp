@@ -118,7 +118,7 @@ TEST_CASE("zone list: a watcher cut-off of its own must fit the zone") {
   CHECK(std::isnan(l.find(cool)->watch_cut));
 }
 
-TEST_CASE("watch config: every probe of a zone is watched, but not one that others stand in for") {
+TEST_CASE("watch config: every probe of a zone is watched, one that others stand in for only for its cut-off") {
   ZoneList l(1);
   uint16_t id = 0;
   ZoneDef z = zone("A name of twenty-four chr", 2, 40.0f);
@@ -131,6 +131,10 @@ TEST_CASE("watch config: every probe of a zone is watched, but not one that othe
   CHECK(c.probes[0].zone == "Basking end of the vi #2");
   CHECK(c.probes[1].cut_off == c.probes[0].cut_off);
   c = config_from_zones(l, 10.0f, 65.0f, {5});
-  REQUIRE(c.probes.size() == 1);
-  CHECK(c.probes[0].address == 2);  // the one standing in is still watched
+  REQUIRE(c.probes.size() == 2);
+  CHECK_FALSE(c.probes[0].may_be_silent);
+  CHECK(c.probes[1].may_be_silent);
+  WatchConfig back;
+  REQUIRE(from_record(to_record(c), back));
+  CHECK(back.probes[1].may_be_silent);
 }

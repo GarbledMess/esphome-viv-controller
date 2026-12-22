@@ -421,11 +421,7 @@ void Controller::step_supervisor(const Inputs &in) {
     this->io_.set_watcher_test(false);
   }
 
-  // The watcher cut power on its own (not in the proof test): something it watches went badly
-  // wrong, or the bus went quiet. Latch SCRAM here too.
-  if (!manual && in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ &&
-      !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace))
-    this->trip("Independent watcher cut the power");
+  this->follow_watcher_(in, manual);
 
   this->update_alarms_(in);
   const std::string tune =
@@ -476,7 +472,9 @@ ZoneState Controller::zone_state_(const Inputs &in, int z) const {
 /// Over-temperature, lost probe and runaway, per zone.
 void Controller::guard_zones_(const Inputs &in) {
   for (int z = 0; z < this->zones(); z++) {
-    const Trip trip = this->zs_[z].guard.update(this->zone_state_(in, z), in.now, this->t_);
+    const ZoneState state = this->zone_state_(in, z);
+    this->zs_[z].in_use = state.linked_active;
+    const Trip trip = this->zs_[z].guard.update(state, in.now, this->t_);
     if (!trip.notice.empty())
       this->log_(trip.notice);
     if (!trip.trip)
@@ -572,6 +570,29 @@ bool Controller::links_reporting_(const Inputs &in, int h) const {
     if (linked_to(in.heaters[h].links, z) && !this->zone_fresh(z))
       return false;
   return true;
+}
+
+/// The watcher opened its relay on its own (not in the proof test): power goes off here too, at once.
+/// If it was only restarting, it's back within a minute and heating resumes. Otherwise it has cut, or
+/// it has done this twice in an hour: SCRAM latches.
+void Controller::follow_watcher_(const Inputs &in, bool manual) {
+  const bool open = in.watcher_fitted && !in.watcher_ok && !manual && !this->watcher_test_ && !this->proof_.running();
+  if (!open || this->persist_.scram_latched) {
+    this->watcher_opened_ = false;
+    return;
+  }
+  const uint32_t since = in.now - this->watcher_open_ms_;
+  if (this->scram_closed_ && elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace)) {
+    const bool again = this->watcher_opens_ && since < HOUR_MS;
+    this->watcher_opens_ = this->watcher_opened_ = true;
+    this->watcher_open_ms_ = in.now;
+    this->cut_power_();
+    this->log_("The watcher opened its relay: power off");
+    if (again)
+      this->trip("Independent watcher cut the power");
+  } else if (this->watcher_opened_ && since >= this->t_.watcher_back) {
+    this->trip("Independent watcher cut the power");
+  }
 }
 
 void Controller::close_scram_if_safe_(const Inputs &in) {
@@ -974,8 +995,8 @@ void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, con
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
-void Controller::trip(const std::string &reason) {
-  // Outputs and aux relays off first, then open the relay.
+/// Outputs and aux relays off first, then open the relay.
+void Controller::cut_power_() {
   for (int h = 0; h < this->nh_; h++) {
     this->hs_[h].out.cut();
     this->io_.set_dimmer(h, 0.0f);
@@ -983,8 +1004,12 @@ void Controller::trip(const std::string &reason) {
   for (int a = 0; a < this->naux_; a++)
     this->set_aux_(a, false);
   this->set_relay_(false);
-  const bool first = !this->persist_.scram_latched;
   this->scram_closed_ = false;
+}
+
+void Controller::trip(const std::string &reason) {
+  this->cut_power_();
+  const bool first = !this->persist_.scram_latched;
   this->persist_.scram_latched = true;
   if (first) {
     this->io_.save();

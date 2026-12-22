@@ -330,7 +330,7 @@ const ZoneRuntime *VivSchedule::fresh_zone_(uint16_t id) const {
   return rt != nullptr && rt->fresh ? rt : nullptr;
 }
 
-void VivSchedule::set_zone_state(int index, const viv_core::ZoneProbes &probes, float target) {
+void VivSchedule::set_zone_state(int index, const viv_core::ZoneProbes &probes, float target, bool in_use) {
   if (index < 0 || index >= static_cast<int>(this->zrt_.size()))
     return;
   std::lock_guard<std::mutex> lock(this->lists_mutex_);  // the web server's task reads them
@@ -340,6 +340,7 @@ void VivSchedule::set_zone_state(int index, const viv_core::ZoneProbes &probes, 
   rt.fresh = probes.now().fresh;
   rt.standing_in = probes.now().standing_in;
   rt.stood_in = probes.stood_in();
+  rt.in_use = in_use;
   rt.target = target;
   rt.probes.clear();
   for (size_t i = 0; i < probes.size(); i++)

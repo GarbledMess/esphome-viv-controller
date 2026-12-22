@@ -32,7 +32,7 @@ struct WatchTiming {
 struct WatchedZone {
   std::string name;        ///< the zone's name, or "Controller box"
   bool probe{true};        ///< an RS485 probe (false: the watcher's own box sensor)
-  bool held{false};        ///< dropped from the settings, watched for its cut-off until its hold-off ends
+  bool held{false};        ///< watched for its cut-off only: its silence cuts nothing
   uint32_t age_ms{NEVER};  ///< since it last answered, NEVER if it hasn't yet
   float temp{NAN};         ///< NAN if unknown
   float cut_off{CUT_OFF_MAX};
@@ -69,7 +69,6 @@ class WatchLogic {
   WatchTiming t_;
   bool tripped_{false};
   bool running_{false};
-  bool had_probe_{false};  ///< a probe has been watched since start-up: the bus must keep going
   std::string reason_;
 };
 
@@ -109,6 +108,7 @@ class WatchSet {
  protected:
   WatchEntry *find_(uint8_t address);
   bool recently_heard_(const WatchEntry &e, uint32_t now) const;
+  bool silent_unminded_(const WatchEntry &e, uint32_t now) const;
   WatchTiming t_;
   WatchConfig config_;
   std::vector<WatchEntry> entries_;

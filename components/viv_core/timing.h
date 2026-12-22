@@ -23,7 +23,8 @@ struct Timing {
   uint32_t relay_settle = 2 * SECOND_MS;       ///< contact settle time before any output
   uint32_t relay_judge = 4 * SECOND_MS;        ///< mains check waits this long after a change
   uint32_t relay_boot_judge = 6 * SECOND_MS;   ///< and this long after boot
-  uint32_t watcher_grace = 3 * SECOND_MS;      ///< after closing, before a watcher trip counts
+  uint32_t watcher_grace = 3 * SECOND_MS;      ///< after closing, before the watcher opening counts
+  uint32_t watcher_back = MINUTE_MS;           ///< a restarting watcher has this long; then it has cut
 
   // Proof test of the relays (run on the Self-test schedule)
   uint32_t proof_outputs_off = 1500;
