@@ -58,9 +58,9 @@ jobs:
       - name: Build (coverage, address and undefined-behaviour sanitisers)
         run: |
           cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DVIV_SANITIZE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-          cmake --build build/unit -j
+          cmake --build build/unit -j "$(nproc)"
       - name: Run
-        run: build/unit/unit_tests --reporters=junit --out=build/unit/junit.xml && build/unit/unit_tests
+        run: build/unit/unit_tests --reporters=junit --out=build/unit/junit.xml || { build/unit/unit_tests; exit 1; }
       - name: Coverage (fails under 85 % of lines)
         run: |
           pip install gcovr
@@ -72,8 +72,7 @@ jobs:
       - name: clang-tidy
         run: |
           sudo apt-get install -y --no-install-recommends clang-tidy
-          clang-tidy -p build/unit \
-            components/viv_core/*.cpp
+          printf '%s\0' components/viv_core/*.cpp | xargs -0 -n 1 -P "$(nproc)" clang-tidy -p build/unit
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -94,10 +93,10 @@ jobs:
           cache: pip
       - name: Install
         run: |
-          pip install pytest pytest-cov playwright
+          pip install pytest pytest-cov pytest-xdist playwright
           playwright install --with-deps chromium
       - name: rlog2csv and the /schedule page (Chromium, against a mock device)
-        run: pytest tests/python tests/web --cov=tools --cov-report=xml:build/coverage-python.xml
+        run: pytest tests/python tests/web -n auto -rs --cov=tools --cov-report=xml:build/coverage-python.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -121,24 +120,36 @@ jobs:
           - packages/standalone/probe-readdress.yaml
           - tests/ci/viv-controller-options.yaml
           - tests/ci/viv-watcher-options.yaml
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 200M
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
+      - name: Install ESPHome ${{ matrix.esphome }} and ccache (which ESPHome uses if it's there)
+        id: esphome
+        run: |
+          if [ "${{ matrix.esphome }}" = latest ]; then pip install --upgrade esphome; else pip install "esphome==${{ matrix.esphome }}"; fi
+          sudo apt-get install -y --no-install-recommends ccache
+          echo "version=$(python -c 'from esphome.const import __version__; print(__version__)')" >> "$GITHUB_OUTPUT"
+      # The ESP-IDF and its compilers: the same for every build of one chip on one ESPHome.
       - uses: actions/cache@v6
         with:
           path: |
             ~/.platformio
             ~/.esphome
             ~/.cache/esphome
-          key: esphome-${{ matrix.esphome }}-${{ matrix.config }}-${{ hashFiles('requirements-dev.txt') }}
-          restore-keys: esphome-${{ matrix.esphome }}-${{ matrix.config }}-
-      - name: Install ESPHome ${{ matrix.esphome }}
-        run: |
-          if [ "${{ matrix.esphome }}" = latest ]; then pip install --upgrade esphome; else pip install "esphome==${{ matrix.esphome }}"; fi
-          esphome version
+          key: toolchain-${{ steps.esphome.outputs.version }}-${{ contains(matrix.config, 'watcher') && 'c3' || 's3' }}
+      # Compiled files, reused only where the source and flags are identical. Kept from main's
+      # runs, for main and every pull request.
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.esphome }}-${{ matrix.config }}-${{ github.run_id }}
+          restore-keys: ccache-${{ matrix.esphome }}-${{ matrix.config }}-
       - name: Dummy secrets
         run: |
           cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml
@@ -146,41 +157,47 @@ jobs:
       - name: Validate
         run: esphome config ${{ matrix.config }} > /dev/null
       - name: Compile
-        run: esphome compile ${{ matrix.config }}
+        run: esphome compile ${{ matrix.config }} && ccache --show-stats
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ matrix.esphome }}-${{ matrix.config }}-${{ github.run_id }}
 
+  # The scenarios wait in real time, so they're split into parts that run at once. Every test is
+  # in at least one part: "controller" is everything that isn't in "lamp-check", and "link-wi-fi"
+  # everything that isn't in "link-mended". A part repeats the tests it needs first.
   integration:
-    name: End-to-end (host platform, ESPHome ${{ matrix.esphome }})
+    name: End-to-end (${{ matrix.part.name }}, ESPHome ${{ matrix.esphome }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         esphome: ["2026.11.0", latest]
+        part:
+          - {name: controller, builds: host, file: test_host.py, tests: not blown_lamp}
+          - {name: lamp-check, builds: host, file: test_host.py, tests: boots_and_heats or blown_lamp}
+          - {name: link-wi-fi, builds: link-controller link-watcher, file: test_watcher_link.py, tests: not both and not mended}
+          - {name: link-mended, builds: link-controller link-watcher, file: test_watcher_link.py, tests: by_wire or both or mended}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.platformio
-            ~/.esphome
-          key: esphome-host-${{ matrix.esphome }}-${{ hashFiles('requirements-dev.txt') }}
       - name: Install ESPHome ${{ matrix.esphome }}
         run: |
           if [ "${{ matrix.esphome }}" = latest ]; then pip install --upgrade esphome pytest; else pip install "esphome==${{ matrix.esphome }}" pytest; fi
           esphome version
-      - name: Build the controller for the PC, with a simulated vivarium
-        run: esphome compile tests/integration/host.yaml
-      - name: Build the controller and the watcher with the link between them
+      - name: Build for the PC, with a simulated vivarium
         run: |
-          esphome compile tests/integration/link-controller.yaml
-          esphome compile tests/integration/link-watcher.yaml
-      - name: Scenarios (boot, proof test, jobs and Home Assistant, lamp check, watcher and its link, SCRAM)
-        run: pytest tests/integration -v
+          for build in ${{ matrix.part.builds }}; do
+            esphome compile "tests/integration/$build.yaml"
+          done
+      - name: Scenarios
+        run: pytest "tests/integration/${{ matrix.part.file }}" -v --durations=5 -k "${{ matrix.part.tests }}"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
-          name: host-device-log-${{ matrix.esphome }}
+          name: host-device-log-${{ matrix.part.name }}-${{ matrix.esphome }}
           path: /tmp/pytest-of-*/**/device.log

@@ -66,7 +66,7 @@ Everything below runs in CI on every push and pull request (`.github/workflows/c
 | Unit tests, with coverage and sanitisers | `cmake -S tests/unit -B build/unit -DVIV_COVERAGE=ON -DVIV_SANITIZE=ON && cmake --build build/unit && build/unit/unit_tests` |
 | Config validation and firmware builds | `cp tests/ci/ci-secrets.yaml packages/standalone/secrets.yaml` (dummy values), then `esphome compile packages/standalone/viv-controller.yaml` (and `viv-watcher.yaml`, `probe-readdress.yaml`) |
 | End-to-end on the host platform | `esphome compile tests/integration/host.yaml && pytest tests/integration` |
-| Page in a browser | `pip install playwright pytest && playwright install chromium && pytest tests/web` (`python tests/web/mock_device.py` serves the page against a fake device while you work on it) |
+| Page in a browser | `pip install playwright pytest pytest-xdist && playwright install chromium && pytest tests/web -n auto` (`python tests/web/mock_device.py` serves the page against a fake device while you work on it) |
 | Log tool | `pytest tests/python` |
 
 Cognitive complexity is held to 15 per function in every language: C++ (clang-tidy), Python
