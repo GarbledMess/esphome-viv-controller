@@ -70,25 +70,3 @@ TEST_CASE("flat schedule") {
   CHECK_FALSE(schedule_flat(IndexSet::of({1}), 2, 500.0f, ramp));
   CHECK(schedule_flat(IndexSet::of({1}), 2, 700.0f, ramp));
 }
-
-TEST_CASE("self-tune: records from the previous firmware carry over") {
-  TuneRecordV1 never;
-  CHECK_FALSE(upgrade(never).tuned);
-
-  TuneRecordV1 old;
-  old.links = 0b101;  // zones 1 and 3
-  old.peers = 0b10;   // heater 2
-  old.hold = 0.4f;
-  old.target = 31.0f;
-  old.day = 20000;
-  const TuneRecord r = upgrade(old);
-  CHECK(r.tuned);
-  CHECK(r.links == IndexSet::of({0, 2}).fingerprint());
-  CHECK(r.peers == IndexSet::of({1}).fingerprint());
-  CHECK(r.hold == doctest::Approx(0.4f));
-  CHECK(r.target == doctest::Approx(31.0f));
-  CHECK(r.day == 20000);
-  // Same links and peers as before the update: no retune for "links changed".
-  const TuneSituation now{IndexSet::of({0, 2}).fingerprint(), IndexSet::of({1}).fingerprint(), 0.4f, 31.0f, 20001};
-  CHECK(tune_reason(r, now, 60) == nullptr);
-}

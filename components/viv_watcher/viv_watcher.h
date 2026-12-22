@@ -76,9 +76,6 @@ class VivWatcher : public Component, public uart::UARTDevice {
   void set_hears(binary_sensor::BinarySensor *hears) { this->hears_ = hears; }
   /// The controller box's own sensor, watched like a zone (optional).
   void set_box(sensor::Sensor *temperature) { this->box_sensor_ = temperature; }
-  /// The probe addresses the firmware before this one watched as "Zone 1", "Zone 2"…: their
-  /// stored cut-offs are the settings until the controller sends some.
-  void set_old_addresses(const std::vector<uint8_t> &a) { this->old_addresses_ = a; }
   void set_timing(const WatchTiming &t) {
     this->logic_ = WatchLogic(t);
     this->set_.set_timing(t);
@@ -91,7 +88,6 @@ class VivWatcher : public Component, public uart::UARTDevice {
 
  protected:
   void load_settings_();
-  bool import_old_settings_(WatchConfig &c) const;
   void apply_settings_(const WatchConfig &c);
   void save_tripped_(bool tripped);
   void read_bus_(uint32_t now);
@@ -115,7 +111,6 @@ class VivWatcher : public Component, public uart::UARTDevice {
   WatchSet set_;
   ESPPreferenceObject pref_;
   ESPPreferenceObject settings_pref_;
-  std::vector<uint8_t> old_addresses_;
   switch_::Switch *relay_{nullptr};
   switch_::Switch *ok_line_{nullptr};
   ControllerLink *link_{nullptr};

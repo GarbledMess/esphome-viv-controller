@@ -92,13 +92,3 @@ Set **Fitted** off on the controller's page (it's off until you fit one) and put
 ## Its own page and Home Assistant
 
 It's an ESPHome device of its own: adopt it in HA for its state ("Allowing heating", "Waiting for…", "Cut: …"), "Watcher allows heating", "Watcher tripped" and the "Reset watcher" button; its own web page has the same, as a fall-back. Built from the command line it needs a `watcher_api_encryption_key` in `packages/standalone/secrets.yaml`; from an ESPHome instance it gets its own key there. Its page uses the same `web_username` and `web_password` secrets as the controller's. None of this is needed for it to work: it's all on the controller's page, over the wire.
-
-## Updating from the firmware with a fixed probe list
-
-The watcher used to have its own list of three probes in YAML, each with "Zone N watched" and "Zone N watcher cut-off" entities on its own page. They're gone:
-
-1. **Add one wire:** C3 pin 10 → LOLIN pin 18 (power off first). The existing LOLIN 42 → C3 7 wire stays, but now carries serial instead of an on/off level. If you had a third box fan on pin 18, it comes off: two box fans are the most now.
-2. Update the **controller** first, then the **watcher**. (Until both are updated the page shows "No reply from the watcher", and the alarm comes after 10 minutes. The scheduled proof test can't open an old watcher, so it reports the watcher step as failed until then.)
-3. On its first boot with this firmware, the watcher carries on with what it had: the probes at addresses 1, 2 and 3 whose "Zone N watched" was on, with their stored cut-offs (and the stored box cut-off). That's only until the controller sends its settings, which it does within seconds; from then on the watcher watches exactly the probes of heated zones. If the old YAML gave the probes other addresses, set `old_addresses: [..]` under `viv_watcher:` for that first boot.
-4. The controller doesn't import the old cut-offs: every zone starts with the default (max + SCRAM margin + 2 °C), which is what the old defaults were. If you'd changed a cut-off on the watcher, set it again on the controller's page.
-5. Home Assistant drops the old "Zone N watched", "Zone N watcher cut-off", "Controller box watched", "Controller box watcher cut-off" and "Zone N temperature (watcher)" entities from the watcher; delete them in HA if it keeps them as unavailable. The controller gains "Watcher box cut-off".

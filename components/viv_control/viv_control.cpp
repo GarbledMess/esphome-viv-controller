@@ -2,7 +2,6 @@
 #include "esphome/core/defines.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 #include "esphome/core/hal.h"
@@ -15,21 +14,9 @@ namespace viv_control {
 
 static const char *const TAG = "viv_control";
 // Saved state: the flags under one key, and one tune record per heater under its own key, so it
-// fits any number of heaters. "v2": the flags and records were one block (8 heaters at most).
+// fits any number of heaters.
 static const char *const FLAGS_KEY = "viv_flags_v2";
 static const char *const TUNE_KEY = "viv_tune_v2_h";  // + heater number
-
-/// What firmware before unlimited zones saved, all in one record: read once on the first boot
-/// after updating, so a latched SCRAM stays latched and tuned heaters don't retune.
-static constexpr uint32_t V1_KEY = 0x56495631;  // "VIV1"
-static constexpr int V1_HEATERS = 8;
-struct StoredV1 {
-  bool scram_latched;
-  bool rtc_ever_set;
-  std::array<TuneRecordV1, V1_HEATERS> tuned;
-};
-// The old record's exact size: ESPHome only loads a record whose size matches.
-static_assert(sizeof(StoredV1) == 132, "must match the previous firmware's saved record");
 
 struct StoredFlags {
   bool scram_latched;
@@ -128,8 +115,6 @@ void VivControl::setup() {
 
   const Persistent stored = this->load_();
   this->ctl_->begin(millis(), stored);
-  if (this->migrated_)
-    this->save();  // in the new format, so the old record is never needed again
   if (this->ts_scram_reason_ != nullptr)
     this->ts_scram_reason_->publish_state(stored.scram_latched ? this->ctl_->scram_reason() : "Normal");
 
@@ -535,34 +520,16 @@ Persistent VivControl::load_() {
   p.tuned.resize(this->heaters_.size());
   StoredFlags flags{false, false};
   this->pref_ = global_preferences->make_preference<StoredFlags>(fnv1_hash(FLAGS_KEY));
-  for (size_t h = 0; h < this->heaters_.size(); h++)
-    this->tune_prefs_.push_back(
-        global_preferences->make_preference<TuneRecord>(fnv1_hash(TUNE_KEY + std::to_string(h + 1))));
-  if (!this->pref_.load(&flags)) {
-    this->migrate_v1_(p);
-    return p;
-  }
+  this->pref_.load(&flags);
   p.scram_latched = flags.scram_latched;
   p.rtc_ever_set = flags.rtc_ever_set;
-  for (size_t h = 0; h < this->heaters_.size(); h++)
+  for (size_t h = 0; h < this->heaters_.size(); h++) {
+    this->tune_prefs_.push_back(
+        global_preferences->make_preference<TuneRecord>(fnv1_hash(TUNE_KEY + std::to_string(h + 1))));
     if (!this->tune_prefs_[h].load(&p.tuned[h]))
       p.tuned[h] = TuneRecord();
+  }
   return p;
-}
-
-/// No saved state in this firmware's format yet: take it from the old single record, if there is
-/// one, and save it in the new format at once.
-void VivControl::migrate_v1_(Persistent &p) {
-  StoredV1 old{};
-  auto pref = global_preferences->make_preference<StoredV1>(V1_KEY);
-  if (!pref.load(&old))
-    return;
-  p.scram_latched = old.scram_latched;
-  p.rtc_ever_set = old.rtc_ever_set;
-  for (size_t h = 0; h < p.tuned.size() && h < V1_HEATERS; h++)
-    p.tuned[h] = upgrade(old.tuned[h]);
-  this->migrated_ = true;
-  ESP_LOGI(TAG, "Saved state carried over from the previous firmware%s", p.scram_latched ? " (SCRAM latched)" : "");
 }
 
 void VivControl::save() {

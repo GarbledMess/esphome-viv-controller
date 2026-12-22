@@ -575,7 +575,7 @@ std::string VivSchedule::logs_json() {
         if (e->d_type == DT_DIR)
           continue;
         const std::string path = std::string(SD_LOG_DIR) + "/" + e->d_name;
-        struct stat st{};
+        struct stat st {};
         JsonObject f = files.add<JsonObject>();
         f["name"] = e->d_name;
         f["size"] = (stat(path.c_str(), &st) == 0) ? static_cast<long>(st.st_size) : -1L;
@@ -1105,7 +1105,7 @@ std::string csv_line(const rlog::Info &info, const uint8_t *r) {
     snprintf(tb, sizeof(tb), ",+%us since boot", static_cast<unsigned>(t & ~rlog::UPTIME_FLAG));
   } else {
     const time_t tt = t;
-    struct tm lt{};
+    struct tm lt {};
     localtime_r(&tt, &lt);
     snprintf(tb, sizeof(tb), "%u,%04d-%02d-%02d %02d:%02d:%02d", static_cast<unsigned>(t), lt.tm_year + 1900,
              lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);

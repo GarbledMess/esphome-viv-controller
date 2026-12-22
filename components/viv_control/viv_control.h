@@ -5,7 +5,6 @@
 
 #include "esphome/core/defines.h"
 
-#include <array>
 #include <functional>
 #include <map>
 #include <string>
@@ -255,8 +254,6 @@ class VivControl : public Component,
   Inputs in_;
   Timing timing_;
   Persistent load_();
-  void migrate_v1_(Persistent &p);
-  bool migrated_{false};
   ESPPreferenceObject pref_;                     // StoredFlags
   std::vector<ESPPreferenceObject> tune_prefs_;  // one TuneRecord per heater
 
