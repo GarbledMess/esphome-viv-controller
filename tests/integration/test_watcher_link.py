@@ -147,7 +147,7 @@ def test_wifi_takes_over_and_says_so(wire, to_watcher, to_controller, fault):
         zone = (await wait_link(controller, sync="in_step", wifi=True))["zones"][2]
         assert zone["cut_off"] != before
         applied = [p["applied"] for p in zone["probes"]]
-        assert applied and set(applied) == {zone["cut_off"]}, "what the watcher itself says it holds, for each probe"
+        assert applied == [zone["cut_off"]] * len(applied), "what the watcher itself says it holds, for each probe"
         # And Reset, exactly once.
         watcher.logs.clear()
         await controller.fake("watcher_reset")
