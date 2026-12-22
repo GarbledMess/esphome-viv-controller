@@ -427,9 +427,8 @@ class Device:
         self.bus = {2: (30.1, 60.0), 3: (30.1, 60.0), 4: (30.1, 60.0), 7: (24.5, 71.0)}
         self.probes = {"available": True, "scanning": False, "at": 0, "max": PROBE_ADDRESS_MAX, "found": []}
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
-        self.probes["garbled"] = []
-        self.probes["garbled_reply"] = ""
-        self.collide: set[int] = set()  # addresses where several probes answer at once
+        # Addresses kept for probes that aren't plugged in ("had": a probe has answered there).
+        self.probes["kept"] = []
         self.probe_names: dict[int, str] = {}  # names given to probes, by address
 
 
@@ -487,7 +486,7 @@ def probes_json(device: Device) -> dict:
         {"answering": True, **p, "zone": zones.get(p["address"]), "name": device.probe_names.get(p["address"])}
         for p in device.probes["found"]
     ]
-    used = set(zones) | {p["address"] for p in found}
+    used = set(zones) | {p["address"] for p in found} | {k["address"] for k in device.probes["kept"]}
     nxt = next((a for a in range(2, PROBE_ADDRESS_MAX + 1) if a not in used), 0)
     return {**device.probes, "found": found, "next": nxt}
 
@@ -496,11 +495,7 @@ def finish_scan(device: Device) -> None:
     """What a finished scan finds (the mock doesn't take 45 seconds)."""
     device.probes["scanning"] = False
     device.probes["at"] = PROBE_ADDRESS_MAX
-    device.probes["found"] = [
-        {"address": a, "temp": t, "rh": rh} for a, (t, rh) in sorted(device.bus.items()) if a not in device.collide
-    ]
-    device.probes["garbled"] = sorted(device.collide)
-    device.probes["garbled_reply"] = "01 04 04 00 D0 01 94 FA 45" if device.collide else ""
+    device.probes["found"] = [{"address": a, "temp": t, "rh": rh} for a, (t, rh) in sorted(device.bus.items())]
 
 
 def readdress_problem(device: Device, q: dict) -> str:
@@ -510,7 +505,10 @@ def readdress_problem(device: Device, q: dict) -> str:
     problems = [
         (not 1 <= dst <= PROBE_ADDRESS_MAX or src == dst, "addresses are 1 to 247"),
         (dst == 1, "address 1 is where new probes arrive"),
-        (src in device.probes["garbled"], f"more than one probe answers at address {src}"),
+        (
+            dst in {k["address"] for k in device.probes["kept"]},
+            f"address {dst} is kept for another probe. If that probe is gone for good, free the address first",
+        ),
         (dst in zones, f"a zone already uses probe {dst}"),
         (q["op"] == "move" and src not in zones, f"no zone uses probe {src}"),
     ]
@@ -519,12 +517,19 @@ def readdress_problem(device: Device, q: dict) -> str:
 
 def post_probes(device: Device, q: dict) -> tuple[dict, int]:
     """POST /api/probes: op=scan; op=readdress (from, to): the probe takes the address at once here
-    (a real XY-MD02 needs a power cycle); op=move: the same, and the zone using it follows."""
+    (a real XY-MD02 needs a power cycle); op=move: the same, and the zone using it follows; op=free
+    (from): an address kept for a probe that isn't plugged in is free again."""
     if q.get("op") == "scan":
-        device.probes.update(scanning=True, at=0, found=[], garbled=[])
+        device.probes.update(scanning=True, at=0, found=[])
+        return {"ok": True}, 200
+    if q.get("op") == "free":
+        address = int(q.get("from", 0))
+        if address in {z["address"] for z in device.state["zones"]}:
+            return {"error": f"a zone uses probe {address}"}, 400
+        device.probes["kept"] = [k for k in device.probes["kept"] if k["address"] != address]
         return {"ok": True}, 200
     if q.get("op") not in ("readdress", "move"):
-        return {"error": "op must be scan, readdress or move"}, 400
+        return {"error": "op must be scan, readdress, move or free"}, 400
     if problem := readdress_problem(device, q):
         return {"error": problem}, 400
     src, dst = int(q["from"]), int(q["to"])

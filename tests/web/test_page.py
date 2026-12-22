@@ -831,48 +831,49 @@ def test_probes_are_found_and_shown_with_their_zone(page, mock):
     assert page.locator("#probelist .item-sub").all_inner_texts()[3] == "not answering (unplugged?) · not in a zone"
 
 
-def test_probes_answering_together_are_flagged(page, mock):
+def test_addresses_kept_for_unplugged_probes_can_be_freed(page, mock):
     _, device = mock
-    device.collide = {12}
+    device.probes["kept"] = [{"address": 9, "had": True}, {"address": 32, "had": False}]
     finish_scan(device)
     go(page, "probes")
-    page.wait_for_selector("#pgarbled:not([hidden])")
-    assert "answering at address 12" in page.inner_text("#pgarbled")
-    assert page.inner_text("#pgarbled").endswith("Last garbled reply: 01 04 04 00 D0 01 94 FA 45")
-    device.collide = set()
-    finish_scan(device)
-    page.wait_for_selector("#pgarbled", state="hidden", timeout=5000)  # by itself: no Find probes needed
+    page.wait_for_selector("#pkept:not([hidden])")
+    assert page.locator("#pkeptlist .kept-text").all_inner_texts() == [
+        "9: a probe that isn't answering now",
+        "32: given to a probe, never answered there",
+    ]
+    page.click("#kept-32 button")
+    page.wait_for_selector("#kept-32", state="detached", timeout=5000)
+    assert ("/api/probes", {"op": "free", "from": "32"}) in device.posts
+    assert page.inner_text("#pkeptmsg") == "Address 32 is free for another probe."
+    page.click("#kept-9 button")
+    page.wait_for_selector("#pkept", state="hidden", timeout=5000)  # none left
 
 
-def test_new_probes_get_an_address_and_two_at_once_are_explained(page, mock):
+def test_a_new_probe_is_given_an_address(page, mock):
     _, device = mock
-    device.collide = {1}  # two new probes plugged in at once
-    finish_scan(device)
-    go(page, "probes")
-    page.wait_for_selector("#pgarbled:not([hidden])")
-    assert page.inner_text("#pgarbled").startswith("The replies at address 1, where new probes arrive")
-    device.collide = set()  # one unplugged: the other is given the next free address
     device.bus[1] = (22.0, 55.0)
     finish_scan(device)
-    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
-    page.click("#pfind")
-    finish_scan(device)
-    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
+    go(page, "probes")
     page.wait_for_selector("#probe-1")
     assert page.inner_text("#probe-1 .item-name") == "New probe"
-    assert page.inner_text("#probe-1 .item-sub").startswith("Set to address 5, which it uses from its next power-up.")
+    assert page.inner_text("#probe-1 .item-sub").startswith("Found: giving it an address of its own")
+    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
+    page.wait_for_function(
+        "document.querySelector('#probe-1 .item-sub').textContent.startsWith("
+        "'Set to address 5, which it uses from its next power-up.')",
+        timeout=5000,
+    )
     assert page.is_hidden("#pre")  # said once, on the probe's own line
     page.click("#probe-1 .item-toggle")
     page.wait_for_selector("#probe-1-body:not([hidden])")
     assert page.locator("#probe-1-body button:visible").all_inner_texts() == []  # nothing to do by hand
-    device.probes["readdress"] = {"state": "unreadable", "from": 1, "to": 0}
-    page.wait_for_selector("#probe-1-body button:has-text('Change')", timeout=5000)
-    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
-    offered = int(page.input_value("#probe-1-to"))  # it follows the next free address until it's typed in
-    device.probes["found"].append({"address": offered, "temp": 22.0, "rh": 55.0})
-    page.wait_for_function(f"document.querySelector('#probe-1-to').value === '{offered + 1}'", timeout=5000)
+    device.probes["readdress"] = {"state": "unconfirmed", "from": 1, "to": 5}
+    page.wait_for_function(
+        "document.querySelector('#probe-1 .item-sub').textContent.includes(\"didn't confirm it\")", timeout=5000
+    )
     device.bus.pop(1)
-    device.probes["found"] = [p for p in device.probes["found"] if p["address"] != 1]
+    device.probes["readdress"] = {"state": "power_cycle", "from": 1, "to": 5}
+    finish_scan(device)
     page.wait_for_function("document.querySelector('#pre').textContent.includes('set to address 5')", timeout=5000)
     device.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
     finish_scan(device)

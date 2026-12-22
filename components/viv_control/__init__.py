@@ -6,12 +6,12 @@ uses); this component wires the YAML entities to it and creates the entities it 
 zones, and which zones each heater heats, are the user's list, kept by viv_schedule.
 """
 
-from esphome import pins
 import esphome.codegen as cg
 from esphome.components import (
     binary_sensor,
     button,
     climate,
+    modbus,
     number,
     output,
     rtttl,
@@ -21,11 +21,10 @@ from esphome.components import (
     text,
     text_sensor,
     time,
-    uart,
 )
 from esphome.components.viv_core import entity, ref, web_section
 import esphome.config_validation as cv
-from esphome.const import CONF_FLOW_CONTROL_PIN, CONF_ID, CONF_MODE, CONF_OUTPUT, CONF_TIME_ID
+from esphome.const import CONF_ID, CONF_MODE, CONF_OUTPUT, CONF_TIME_ID
 from esphome.core import CORE
 
 CODEOWNERS = ["@GarbledMess"]
@@ -35,7 +34,7 @@ AUTO_LOAD = ["viv_core", "binary_sensor", "button", "sensor", "text_sensor", "ou
 viv_ns = cg.esphome_ns.namespace("viv_control")
 VivControl = viv_ns.class_("VivControl", cg.Component)
 DemandOutput = viv_ns.class_("DemandOutput", output.FloatOutput)
-ProbeBus = viv_ns.class_("ProbeBus", cg.Component, uart.UARTDevice)
+ProbeBus = viv_ns.class_("ProbeBus", cg.Component, modbus.ModbusClientDevice)
 VivButton = viv_ns.class_("VivButton", button.Button)
 ButtonKind = VivButton.enum("Kind")
 HeaterEntities = viv_ns.struct("HeaterEntities")
@@ -154,15 +153,14 @@ def _button(icon, category=None):
     return button.button_schema(VivButton, icon=icon, entity_category=category)
 
 
-# The RS485 bus the zones' XY-MD0x probes are on: the controller polls whatever addresses the
-# zones on the page have (viv_core/probe_poll.h).
+# The RS485 bus the zones' XY-MD0x probes are on, through an ESPHome modbus: hub (which does all
+# the work on the bus, and has the flow_control_pin if a board needs one). viv_core/probe_poll.h
+# decides which addresses to ask: the zones on the page, and new probes.
 PROBE_BUS_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(ProbeBus),
-        # Only for an RS485 board with DE/RE pins (auto-direction boards don't have them)
-        cv.Optional(CONF_FLOW_CONTROL_PIN): pins.gpio_output_pin_schema,
     }
-).extend(uart.UART_DEVICE_SCHEMA)
+).extend(modbus.modbus_device_schema(1, role="client"))
 
 HEATER_SCHEMA = cv.Schema(
     {
@@ -291,11 +289,9 @@ async def _new_button(parent, conf, kind, section, index=0):
 async def _add_probe_bus(var, conf):
     bus = cg.new_Pvariable(conf[CONF_ID])
     await cg.register_component(bus, conf)
-    await uart.register_uart_device(bus, conf)
+    await modbus.register_modbus_client_device(bus, conf)
     cg.add_define("VIV_PROBE_BUS")
-    cg.add(bus.set_parent(var))
-    if CONF_FLOW_CONTROL_PIN in conf:
-        cg.add(bus.set_flow_control_pin(await cg.gpio_pin_expression(conf[CONF_FLOW_CONTROL_PIN])))
+    cg.add(bus.set_controller(var))
     cg.add(var.set_probe_bus(bus))
 
 
