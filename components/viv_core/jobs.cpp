@@ -1069,13 +1069,14 @@ void Engine::advance_(int i, uint32_t now, const Want &w) {
   State &s = this->st_[i];
   if (!w.level)
     s.max_latched = false;
-  if (s.running)
+  if (s.running) {
     this->stop_if_done_(i, now, w);
-  else if (w.event && s.resting) {
+  } else if (w.event && s.resting) {
     s.note = w.reason + " skipped: resting";
     s.last_event = -1;  // it may still run within this minute
-  } else if (w.event || (w.level && !s.resting && !s.max_latched))
+  } else if (w.event || (w.level && !s.resting && !s.max_latched)) {
     this->start_(i, now, w.reason, this->jobs_[i].for_s);  // for_s set: a pulse, repeated after rest while wanted
+  }
 }
 
 /// A "Run now", once it has had its time: it stops, or carries on if the job is wanted on anyway.
