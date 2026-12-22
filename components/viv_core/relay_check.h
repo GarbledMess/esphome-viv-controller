@@ -5,7 +5,7 @@
 //  * RelayMonitor runs all the time: relay off but pulses present = stuck closed (welded);
 //    relay on but no pulses = not closing, or a fuse or wire to the dimmer is open; with the
 //    watcher fitted, its relay is in series, so pulses with it open = it's stuck closed.
-//  * ProofTest runs on its cron schedule (12:00 daily by default) or on request, while powered: outputs to 0, open the
+//  * ProofTest runs on its cron schedule (12:07 daily by default) or on request, while powered: outputs to 0, open the
 //  SCRAM
 //    relay (pulses must stop), close it (pulses must return); with a watcher fitted, then ask it
 //    to open its relay (pulses must stop) and close it again. 15-35 s without heat.

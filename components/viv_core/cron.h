@@ -26,7 +26,7 @@ struct CalendarTime {
 
 class Cron {
  public:
-  static constexpr const char *DEFAULT = "0 12 * * *";
+  static constexpr const char *DEFAULT = "7 12 * * *";  // off the hour, where jobs start
 
   Cron() { this->parse(DEFAULT); }
   /// Parses `text`. On failure returns false, leaves the schedule unchanged and sets error().

@@ -39,7 +39,8 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
 
 # When the relay self-test runs: a cron schedule (minute hour day-of-month month day-of-week).
-# The default is 12:00 every day; "30 3 * * 0" is 03:30 on Sundays. The minute must be a single
+# The default is 12:07 every day (off the hour: relays are off during it, and jobs tend to start
+# on the hour); "30 3 * * 0" is 03:30 on Sundays. The minute must be a single
 # number. Easiest set from the picker on the page (Tests); text the controller can't read raises an alarm
 # and the last good schedule stays in use.
 text:
@@ -50,7 +51,7 @@ text:
     entity_category: config
     mode: text
     max_length: 64
-    initial_value: "0 12 * * *"
+    initial_value: "7 12 * * *"
     optimistic: true
     restore_value: true
 
