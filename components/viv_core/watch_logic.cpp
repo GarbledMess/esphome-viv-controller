@@ -41,11 +41,15 @@ std::string WatchLogic::check_zones_(const std::vector<WatchedZone> &zones, std:
   return waiting;
 }
 
-/// The box sensor is set up but not answering: heating goes on, and the state says so.
-bool WatchLogic::box_unread_(const std::vector<WatchedZone> &zones) const {
-  return std::any_of(zones.begin(), zones.end(), [this](const WatchedZone &z) {
-    return !z.probe && z.age_ms > this->t_.probe_silent;  // NEVER is past it too
-  });
+/// For the state, while heating goes on: the box's temperature comes from the controller's sensor, or
+/// the sensor set up here isn't answering and nothing stands in for it.
+std::string WatchLogic::box_note_(const std::vector<WatchedZone> &zones) const {
+  const auto box = std::find_if(zones.begin(), zones.end(), [](const WatchedZone &z) { return !z.probe; });
+  if (box == zones.end())
+    return "";
+  if (box->age_ms > this->t_.probe_silent)  // NEVER is past it too
+    return " (no box sensor reading)";
+  return box->borrowed ? " (box reading from the controller)" : "";
 }
 
 /// The bus: while a probe must answer, it must have been heard (start-up) and keep going. With none
@@ -85,7 +89,7 @@ WatchDecision WatchLogic::update(const std::vector<WatchedZone> &zones, uint32_t
   } else if (!ready) {
     d.status = "Waiting for " + waiting;
   } else {
-    d.status = this->box_unread_(zones) ? "Allowing heating (no box sensor reading)" : "Allowing heating";
+    d.status = "Allowing heating" + this->box_note_(zones);
   }
   return d;
 }

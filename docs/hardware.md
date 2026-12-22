@@ -110,17 +110,38 @@ draws at 3.3 V: the listing doesn't say, and a LOLIN pin is only meant for a few
 | Box fans always on | off | Runs them regardless |
 | Box SCRAM at | 60 °C (40–70) | The box at or above this trips SCRAM, latched like any other trip |
 
-Both box sensors are optional. With none on the main board, or no reading from it for 2 minutes, the
-fans run all the time. A missing or silent sensor never stops heating, on either board.
+Both box sensors are optional, and **one is enough for both boards**. Each board goes by its own sensor
+while that reads. If it has none, or its own has been silent for 2 minutes, it goes by the other board's,
+passed on over the link between them (the wire, or Wi-Fi while the wire is down):
+
+| Sensor on | Box fans and "Box SCRAM at" | Watcher's cut-off |
+|---|---|---|
+| Both | main board's | watcher's own |
+| Main board only | main board's | main board's |
+| Watcher only | watcher's | watcher's own |
+| Neither | fans always on, no box SCRAM | none |
+
+- **It needs** the watcher wired in and "Independent watcher fitted" on, and both boards on a version that
+  shares. A board on an older version just goes on as before.
+- **With only the watcher's sensor,** still include `box-fans.yaml` on the main board for the fans and
+  the box SCRAM. The log says at start-up that the main board's AHT20 failed, and "Controller box
+  temperature" is unavailable; that's harmless.
+- **What's shown:** "Box fans" and the SCRAM reason say "by the watcher's sensor", and the watcher's state
+  says "Allowing heating (box reading from the controller)".
+- **One sensor is one point of failure:** if it reads wrong, both boards are wrong. With one each, they
+  check the box independently.
+
+With no reading from either for 2 minutes, the fans run all the time. A missing or silent sensor never
+stops heating, on either board.
 
 | Setting (watcher, on the controller's page: Tests, Independent watcher) | Default | What it does |
 |---|---|---|
 | Controller box cut-off ("Watcher box cut-off") | 65 °C (40–70) | The watcher cuts dimmer power at this box temperature |
 
 The controller sends the cut-off to the watcher with the rest of its settings. The
-watcher acts only on a reading at the cut-off or above: with no sensor fitted, or none heard for
-10 minutes, it goes on allowing heating and its state reads "Allowing heating (no box sensor
-reading)". Its sensor goes on the C3
+watcher acts only on a reading at the cut-off or above. If its own sensor hasn't been heard for
+10 minutes and the main board's isn't standing in, it goes on allowing heating and its state reads
+"Allowing heating (no box sensor reading)". Its sensor goes on the C3
 SuperMini's pins 3 (SDA) and 4 (SCL), which sit next to its 3.3 and G pins, so the module's four
 wires go to four adjacent pins.
 

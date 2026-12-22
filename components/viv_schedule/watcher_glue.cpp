@@ -55,6 +55,15 @@ bool VivSchedule::watcher_wire_warning() { return this->watcher_ != nullptr && t
 
 bool VivSchedule::watcher_lost() { return this->watcher_ != nullptr && this->watcher_->lost(millis()); }
 
+void VivSchedule::share_box_temperature(float temp) {
+  if (this->watcher_ != nullptr)
+    this->watcher_->share_box_temperature(temp);
+}
+
+float VivSchedule::watcher_box_temperature() {
+  return this->watcher_ != nullptr ? this->watcher_->box_temperature() : NAN;
+}
+
 std::string VivSchedule::queue_watch_cut(uint16_t id, float cut) {
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);

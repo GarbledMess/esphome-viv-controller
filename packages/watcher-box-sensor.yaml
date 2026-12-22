@@ -1,6 +1,8 @@
 # Optional: the watcher's own controller box sensor. The watcher cuts dimmer power (latched, like a
-# zone) if the box reaches its cut-off. With no sensor fitted, or one that stops answering, heating
-# carries on and the watcher's state says "no box sensor reading". The cut-off is set on the controller's page (Tests, Independent
+# zone) if the box reaches its cut-off. One sensor is enough for both boards: the controller's fans and
+# box SCRAM (hardware/box-fans.yaml) use this one if theirs isn't reading, and the watcher uses theirs
+# if this one isn't, or if you leave this file out. With neither reading, heating carries on and the
+# watcher's state says "no box sensor reading". The cut-off is set on the controller's page (Tests, Independent
 # watcher; 65 °C by default) and sent to the watcher with the rest of its settings. Add it
 # alongside viv-watcher.yaml:
 #

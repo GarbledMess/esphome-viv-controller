@@ -183,7 +183,7 @@ jobs:
           - {name: controller, builds: host, file: test_host.py test_kept_settings.py, tests: not blown_lamp}
           - {name: lamp-check, builds: host, file: test_host.py, tests: boots_and_heats or blown_lamp}
           - {name: link-wi-fi, builds: link-controller link-watcher, file: test_watcher_link.py, tests: not both and not mended}
-          - {name: link-mended, builds: link-controller link-watcher, file: test_watcher_link.py, tests: by_wire or both or mended}
+          - {name: link-mended, builds: link-controller link-watcher, file: test_watcher_link.py test_box_sharing.py, tests: by_wire or both or mended or box}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

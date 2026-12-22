@@ -44,7 +44,7 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
   else if (what == "wtrip")
     this->watcher_trip_ = flag;
   else if (what == "box")
-    this->box_temp_ = static_cast<float>(heater);
+    this->box_temp_ = flag ? static_cast<float>(heater) : NAN;
   else if (what == "json")
     this->log_json_(heater);
   else if (what == "name" && this->schedule_ != nullptr)  // as the page's Dimmers tab names one

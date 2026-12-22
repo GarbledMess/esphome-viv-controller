@@ -14,7 +14,7 @@
 | Watcher hasn't taken the latest settings for 10 min (if fitted) | Alarm only: the watcher goes on with the settings it has |
 | The wire to the watcher fails (if fitted) | Alarm only: Wi-Fi stands in for the wire, and the alarm stays until the wire works again (see [watcher.md](watcher.md#wi-fi-when-the-wire-fails)) |
 | Any SCRAM trip or watcher cut | The relays lose power too: they're fed through the SCRAM relay (and the watcher's), so any of them can switch a heat source |
-| Controller box at or above "Box SCRAM at" (box sensor fitted) | SCRAM trip. Box fans run from "Box fans on at" and whenever the box sensor isn't reading ([hardware.md](hardware.md#controller-box-fans-and-sensor-optional)) |
+| Controller box at or above "Box SCRAM at" (box sensor fitted) | SCRAM trip. Box fans run from "Box fans on at" and whenever no box sensor is reading; the watcher's stands in for the main board's ([hardware.md](hardware.md#controller-box-fans-and-sensor-optional)) |
 | A linked zone has lost a probe the others can't stand in for (or its only one) | That dimmer's output forced to 0 immediately |
 | A zone has lost a probe the others can stand in for | Alarm naming the probe; heating carries on with the rest ([control.md](control.md#several-probes-in-a-zone)) |
 | Zone within 1 °C of max | Linked dimmers throttle to 0 |

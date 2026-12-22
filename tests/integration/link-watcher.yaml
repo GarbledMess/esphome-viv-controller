@@ -37,7 +37,16 @@ viv_radio:
   password: "a test password"
   pair: test
 
+# The watcher's own box sensor (packages/watcher-box-sensor.yaml has an AHT20 here): reads nothing
+# until the test gives it a temperature.
+sensor:
+  - platform: homeassistant
+    id: watcher_box_temperature
+    entity_id: sensor.watcher_box
+
 viv_watcher:
+  box:
+    temperature: watcher_box_temperature
   uart_id: uart_bus
   relay: watcher_relay
   ok_line: ok_line

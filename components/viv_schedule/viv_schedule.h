@@ -385,6 +385,10 @@ class VivSchedule : public PollingComponent
   /// The wire to it is down (Wi-Fi stands in), or nothing gets through at all: alarms too.
   bool watcher_wire_warning();
   bool watcher_lost();
+  /// The controller box's temperature, for a watcher with no working box sensor of its own (NAN: none
+  /// here either), and what the watcher's own says (NAN if it has none, or isn't answering).
+  void share_box_temperature(float temp);
+  float watcher_box_temperature();
   /// Thread-safe: zone `id`'s watcher cut-off (NAN: the default), set on the main loop. Returns
   /// "" or why not.
   std::string queue_watch_cut(uint16_t id, float cut);

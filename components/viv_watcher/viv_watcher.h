@@ -24,6 +24,7 @@
 #endif
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
+#include "esphome/components/viv_core/box_reading.h"
 #include "esphome/components/viv_core/modbus_sniff.h"
 #include "esphome/components/viv_core/watch_config.h"
 #include "esphome/components/viv_core/watch_logic.h"
@@ -74,7 +75,7 @@ class VivWatcher : public Component, public uart::UARTDevice {
   }
   /// On while the controller's messages arrive on pin 7 (optional).
   void set_hears(binary_sensor::BinarySensor *hears) { this->hears_ = hears; }
-  /// The controller box's own sensor, watched like a zone (optional).
+  /// The controller box's own sensor, watched like a zone (optional: the controller's stands in).
   void set_box(sensor::Sensor *temperature) { this->box_sensor_ = temperature; }
   void set_timing(const WatchTiming &t) {
     this->logic_ = WatchLogic(t);
@@ -128,8 +129,7 @@ class VivWatcher : public Component, public uart::UARTDevice {
   binary_sensor::BinarySensor *hears_{nullptr};
   text_sensor::TextSensor *state_{nullptr};
   sensor::Sensor *box_sensor_{nullptr};
-  float box_temp_{NAN};
-  uint32_t box_last_ms_{0};  // 0 = never read
+  viv_core::box::BoxReadings box_;
   uint32_t bus_last_ms_{0};
   uint32_t frames_seen_{0};
   uint32_t decided_ms_{0};

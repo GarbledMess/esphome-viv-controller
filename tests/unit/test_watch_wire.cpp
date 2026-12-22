@@ -30,6 +30,16 @@ TEST_CASE("watcher wire: a frame without a payload goes through") {
   CHECK(r.payload().empty());
 }
 
+TEST_CASE("watcher wire: a question can carry the controller box's temperature") {
+  WireReader r;
+  REQUIRE(feed_all(r, wire_frame(WireType::POLL, box_payload(41.3f))) == 1);
+  CHECK(r.type() == WireType::POLL);
+  CHECK(read_box(r.payload()) == doctest::Approx(41.3f));
+  CHECK(std::isnan(read_box({})));  // a plain question
+  CHECK(std::isnan(read_box({1})));
+  CHECK(std::isnan(read_box(box_payload(NAN))));
+}
+
 TEST_CASE("watcher wire: settings go through and keep their fingerprint") {
   WireReader r;
   REQUIRE(feed_all(r, wire_frame(WireType::CONFIG, config_payload(two_probes()))) == 1);
@@ -57,6 +67,7 @@ TEST_CASE("watcher wire: a status goes through") {
   s.proof_open = true;
   s.has_box = true;
   s.unasked = true;
+  s.wants_box = true;
   s.box_temp = 31.4f;
   s.box_cut_off = 65.0f;
   s.state = "Allowing heating";
@@ -70,6 +81,7 @@ TEST_CASE("watcher wire: a status goes through") {
   CHECK_FALSE(got.tripped);
   CHECK(got.proof_open);
   CHECK(got.unasked);
+  CHECK(got.wants_box);
   CHECK(got.box_temp == doctest::Approx(31.4f));
   CHECK(got.state == "Allowing heating");
   REQUIRE(got.probes.size() == 2);

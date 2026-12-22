@@ -60,13 +60,7 @@ void VivWatcher::setup() {
     this->logic_.set_tripped(tripped);
   this->load_settings_();
   if (this->box_sensor_ != nullptr) {
-    this->box_sensor_->add_on_state_callback([this](float t) {
-      if (std::isnan(t))
-        return;  // a failed read: let the last good one age
-      this->box_temp_ = t;
-      const uint32_t now = millis();
-      this->box_last_ms_ = now == 0 ? 1 : now;
-    });
+    this->box_sensor_->add_on_state_callback([this](float t) { this->box_.own(t, millis()); });
   }
 }
 
@@ -144,15 +138,17 @@ void VivWatcher::read_bus_(uint32_t now) {
   }
 }
 
-/// The watched probes, and the box sensor if it's fitted.
+/// The watched probes, and the box if there's a sensor for it: its own, or the controller's.
 std::vector<WatchedZone> VivWatcher::watched_(uint32_t now) const {
   std::vector<WatchedZone> in = this->set_.zones(now);
-  if (this->box_sensor_ != nullptr) {
+  const viv_core::box::BoxReading r = this->box_.current(now);
+  if (this->box_sensor_ != nullptr || r.borrowed) {
     WatchedZone box;
     box.name = "Controller box";
     box.probe = false;
-    box.age_ms = this->box_last_ms_ == 0 ? NEVER : now - this->box_last_ms_;
-    box.temp = this->box_temp_;
+    box.borrowed = r.borrowed;
+    box.age_ms = r.age_ms;
+    box.temp = r.temp;
     box.cut_off = this->set_.config().box_cut_off;
     in.push_back(box);
   }
@@ -284,8 +280,11 @@ void VivWatcher::act_(WireType type, const std::vector<uint8_t> &payload, uint32
     case WireType::RESET:
       this->reset();
       break;
+    case WireType::POLL:
+      this->box_.other(viv_core::watch::read_box(payload), now);  // most carry none
+      break;
     default:
-      break;  // POLL: just the answer
+      break;
   }
 }
 
@@ -311,7 +310,8 @@ WireStatus VivWatcher::status_(uint32_t now) const {
   s.proof_open = this->proof_open_(now);
   s.state = this->last_.status;
   s.has_box = this->box_sensor_ != nullptr;
-  s.box_temp = this->box_temp_;
+  s.wants_box = this->box_.needs_other(now);
+  s.box_temp = this->box_.to_share(now);
   s.box_cut_off = this->set_.config().box_cut_off;
   for (const WatchEntry &e : this->set_.entries()) {
     WireProbe p{e.probe.address, e.probe.zone, e.probe.cut_off, NAN, -1, e.held};

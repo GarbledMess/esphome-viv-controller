@@ -15,7 +15,7 @@ const TIPS = {
   'Lost probe response': 'What to do if a zone has lost the probes it needs. Its own dimmers always go off at once; this decides about the rest.',
   'Automatic PID tuning': 'Lets each dimmer learn by itself how its lamp warms its zones. Leave it on.',
   'Independent watcher fitted': 'Turn this on if you\'ve fitted the separate safety controller. If it\'s on without one, nothing will heat.',
-  'Watcher box cut-off': 'The watcher cuts the power if the inside of the controller\'s box gets this hot. Only if it has its own box sensor.',
+  'Watcher box cut-off': 'The watcher cuts the power if the inside of the controller\'s box gets this hot. It needs a box sensor on either board.',
   Buzzer: 'What the buzzer may sound for. Leave it off if you haven\'t fitted one.',
   'Buzzer volume': 'How loud the buzzer is.',
   'Test buzzer': 'Plays a short chime.',
