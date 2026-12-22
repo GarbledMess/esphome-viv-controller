@@ -78,3 +78,11 @@ export const cssVar = (name) => getComputedStyle(document.documentElement).getPr
 export const pad = (n) => String(n).padStart(2, '0');
 /** Minute of the day as HH:MM. */
 export const hm = (minute) => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
+
+/** Says beside a control whether a change was saved, for a few seconds. */
+export function showSaved(el, ok, error = 'Not saved') {
+  el.textContent = ok ? 'Saved' : error;
+  el.className = ok ? 'saved' : 'saved err';
+  clearTimeout(el.timer);
+  el.timer = setTimeout(() => { el.textContent = ''; }, ok ? 2500 : 6000);
+}

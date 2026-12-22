@@ -70,9 +70,7 @@ std::string VivSchedule::lists_json() {
     o["name"] = r.name;
     o["label"] = r.label;
   }
-  std::string out;
-  serializeJson(doc, out);
-  return out;
+  return serialize(doc);
 }
 
 void VivSchedule::ha_job_enabled(uint16_t id, bool on) {

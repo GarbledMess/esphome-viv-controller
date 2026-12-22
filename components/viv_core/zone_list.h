@@ -14,7 +14,6 @@
 #include <string>
 #include <vector>
 
-#include "list_publisher.h"
 #include "types.h"
 #include "zone_probes.h"
 
@@ -86,6 +85,8 @@ class ZoneList {
   /// Sets heater `h`'s links (ids of zones that exist; duplicates are dropped). Returns "" or why not.
   std::string set_links(int h, const std::vector<uint16_t> &ids);
   bool linked(int h, uint16_t id) const;
+  /// Any heater heats zone `id`.
+  bool heated(uint16_t id) const;
   /// Heater `h`'s links as positions in zones(), for the controller.
   IndexSet link_indices(int h) const;
 
@@ -93,17 +94,13 @@ class ZoneList {
   uint16_t next_id() const { return this->next_id_; }
   void set_next_id(uint16_t id) { this->next_id_ = id; }
 
-  void add_publisher(ListPublisher *p) { this->publishers_.push_back(p); }
-
  protected:
   std::string check_fields_(const ZoneDef &z, uint16_t self) const;
   std::string check_probes_(const ZoneDef &z, uint16_t self) const;
-  void notify_(void (ListPublisher::*what)(uint16_t), uint16_t id) const;
 
   std::vector<ZoneDef> zones_;
   std::vector<std::vector<uint16_t>> links_;
   uint16_t next_id_{1};
-  std::vector<ListPublisher *> publishers_;
 };
 
 /// "probe 2", or "probes 2, 5".

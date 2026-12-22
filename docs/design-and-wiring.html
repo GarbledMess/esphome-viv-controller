@@ -17,7 +17,7 @@
       <h1>Viv Climate Controller: design, safety and wiring</h1>
       <p class="sub">LOLIN S3 PRO · 4-channel phase dimmer · RS485 probes · SCRAM relay + relays 1–4 · optional watcher · ESPHome 2026.11 or later</p>
     </div>
-    <div class="tb">Drawing set <b>RT-01</b> · rev <b>E</b><br>22 Dec 2026 · 5 sheets</div>
+    <div class="tb">Drawing set <b>RT-01</b> · rev <b>F</b><br>22 Dec 2026 · 5 sheets</div>
     <nav class="sheets" aria-label="Sections">
       <a href="#findings">Findings</a><a href="#sheet-1">1 System</a><a href="#sheet-2">2 Mains</a><a href="#sheet-3">3 Low voltage</a>
       <a href="#sheet-4">4 Control and safety</a><a href="#safety">Safety layers</a><a href="#sheet-5">5 Home Assistant</a><a href="#commissioning">Commissioning</a>
@@ -50,6 +50,12 @@
       <h4>"Nothing comes back from the watcher on pin 18", with both boards wired and powered</h4>
       <p>Seen on the real controller (18 and 21 Dec 2026). <b>Cause not confirmed.</b> The likely one is firmware: the watcher's receive pin (C3 7) was left on its start-up function, the chip's JTAG output, instead of being made a plain input. The message was also misleading: the watcher only answered, so a fault on the wire from pin 42 to its pin 7 gave the same message as one on pin 18.</p>
       <p class="fix"><b>Fix:</b> PR #35 (merged) sets that pin up properly, says which of the two wires has failed, and uses Wi-Fi while the wire is down, with an alarm for as long as it does. Both boards need it installed. Tested with both firmwares on a PC, not yet on the real boards.</p>
+    </div></div>
+
+    <div class="item fixed"><span class="chip">Fixed</span><div>
+      <h4>Faults found in a review of all the code (22 Dec 2026)</h4>
+      <p>None had been seen on the real controller. The ones that mattered most: a self-tune held its target still until it finished, so it could ignore the night's drop, and one that never finished put off the relay self-test for ever. After a restart, one dimmer with a lost probe or no zone kept every dimmer off, whatever the Lost probe response. A room warming slowly on a hot day could trip SCRAM as a "stuck" dimmer, while one that really stuck on at night was compared with the evening's temperature. A welded watcher relay was found but raised no alarm. After 25 days without a restart, the lamp check stopped and a probe added to a zone was never read. Home Assistant devices could be left on when their job was changed or removed. During an update over the network the dimmers stayed at their last level with nothing checking them.</p>
+      <p class="fix"><b>Fix:</b> each is corrected with a test for it. A self-tune is dropped if its target, mode, power or reading changes, or after 12 hours. The stuck-on rule needs a 2 °C rise from the coolest within an hour. Dimmers go to 0 when an update starts. Tested on a PC and in simulation, not yet on the real controller. <b>Still so:</b> a heater on a relay that warms a zone that fast while its dimmers are at 0 looks like a stuck dimmer and trips SCRAM.</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
@@ -786,7 +792,7 @@
   <text class="t-b" x="37" y="364">Safety supervisor · every 1 s · trips SCRAM when:</text>
   <text x="37" y="390">1. a zone reaches max + margin (never above 58 °C)</text>
   <text x="37" y="410">2. a zone an active dimmer is linked to has lost a probe the rest can't stand in for, 5 min (per setting)</text>
-  <text x="37" y="430">3. runaway: every dimmer linked to a zone at 0 for 5 min, yet the zone rose 2 °C and is above target</text>
+  <text x="37" y="430">3. runaway: every dimmer on a zone at 0 for 5 min, yet it rose 2 °C within an hour and is above target</text>
   <text x="37" y="450">4. you press SCRAM test</text>
   <text x="37" y="470">5. the watcher cuts power, or the box reaches "Box SCRAM at" (if fitted)</text>
   <text class="t-s" x="37" y="490">Alarms only (no trip): one of several probes lost · lamp gives no heat · can't reach target · dimmer with no zone linked</text>
@@ -820,10 +826,10 @@
     <thead><tr><th>Failure</th><th>What catches it</th><th>Result</th></tr></thead>
     <tbody>
       <tr><td>Zone overheats: hot day, poor tuning, wrong setting</td><td>Max throttle from max − 1 °C; SCRAM at max + margin (≤ 58 °C)</td><td>Dimmers back off, then all heat is cut</td></tr>
-      <tr><td>TRIAC fails short (lamp stuck on)</td><td>Runaway rule: zone keeps rising with its dimmers at 0; then over-temperature</td><td>SCRAM relay opens; the log names the dimmer when it's alone on that zone</td></tr>
+      <tr><td>TRIAC fails short (lamp stuck on)</td><td>Runaway rule: zone rises 2 °C within an hour with its dimmers at 0; then over-temperature</td><td>SCRAM relay opens; the log names the dimmer when it's alone on that zone</td></tr>
       <tr><td>Lamp blows or is unplugged; dimmer channel dead or won't fire</td><td>Lamp check: 80 %+ for 20 min and not warming, then 5 min off changes nothing</td><td>"Dimmer N lamp or channel fault" alarm</td></tr>
       <tr><td>Lamp too small for a cold night</td><td>The same check, but the zone cools faster with it off</td><td>"Dimmer N can't reach target" alarm</td></tr>
-      <tr><td>Main controller firmware bug or wrong setting leaves heat on</td><td>Watcher (if fitted): its own cut-offs on the probes it hears; bus quiet 2 min</td><td>Watcher relay opens and latches; main SCRAM trips too</td></tr>
+      <tr><td>Main controller firmware bug or wrong setting leaves heat on</td><td>Watcher (if fitted): its own cut-offs on the probes it hears; no probe heard for 2 min</td><td>Watcher relay opens and latches; main SCRAM trips too</td></tr>
       <tr><td>A zone's only probe unplugged, dead or out of range; or one of several that was more than 5 °C hotter than the rest</td><td>Freshness gate (30 s); probe-lost rule (5 min)</td><td>Its dimmers go to 0 at once; after 5 min, per <b>Lost probe response</b>: SCRAM (default), Stepped (SCRAM only if no other zone can confirm its dimmers are off) or only its own dimmers held off</td></tr>
       <tr><td>One of a zone's several probes lost or frozen, and it hadn't been much hotter than the rest</td><td>Each probe is watched by itself; the gaps between them over the last 24 h decide</td><td>Alarm naming the probe; heating and SCRAM go on with the others (or stop, if the zone is set to). That spot could be hotter than shown by up to about the gap</td></tr>
       <tr><td>Controller box overheats (box sensor fitted)</td><td>Box fans from 40 °C; "Box SCRAM at" 60 °C; the watcher's own sensor at 65 °C</td><td>Fans, then SCRAM, then the watcher cuts</td></tr>

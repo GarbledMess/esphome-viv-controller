@@ -409,7 +409,7 @@ void Controller::step_supervisor(const Inputs &in) {
   this->check_stuck_probes_(in);
 
   // SCRAM relay check, all the time.
-  const bool watcher_open = in.watcher_fitted && (!in.watcher_ok || this->watcher_test_);
+  const bool watcher_open = in.watcher_fitted && !in.watcher_ok;
   this->relay_.update(this->relay_on_, watcher_open, in.mains_hz, in.now, this->boot_ms_, this->t_,
                       [this](const std::string &m) { this->log_(m); });
   if (manual)

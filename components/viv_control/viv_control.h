@@ -94,14 +94,10 @@ class PidAdapter : public PidPort {
   void start_autotune(float noise_band, float positive, float negative) override {
     this->pid_->start_autotune(noise_band, positive, negative);
   }
-  void stop_autotune() override { Tuner::stop(this->pid_); }
+  void stop_autotune() override;
   void feed(float regulated) override { this->input_->publish_state(regulated); }
 
  protected:
-  /// ESPHome can start an autotune but not stop one, so this drops its tuner.
-  struct Tuner : pid::PIDClimate {
-    static void stop(pid::PIDClimate *p) { (p->*(&Tuner::autotuner_)).reset(); }
-  };
   pid::PIDClimate *pid_;
   sensor::Sensor *input_;
 };

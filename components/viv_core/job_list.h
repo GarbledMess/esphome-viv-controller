@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "jobs.h"
-#include "list_publisher.h"
 
 namespace esphome::viv_core {
 
@@ -54,15 +53,11 @@ class JobList {
   uint16_t next_id() const { return this->next_id_; }
   void set_next_id(uint16_t id) { this->next_id_ = id; }
 
-  void add_publisher(ListPublisher *p) { this->publishers_.push_back(p); }
-
  protected:
   JobDef *find_(uint16_t id);
-  void notify_(void (ListPublisher::*what)(uint16_t), uint16_t id) const;
 
   std::vector<JobDef> jobs_;
   uint16_t next_id_{1};
-  std::vector<ListPublisher *> publishers_;
 };
 
 /// A number that changes when a zone or job is added, removed or renamed: what Home Assistant's

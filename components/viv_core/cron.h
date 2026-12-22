@@ -9,7 +9,6 @@
 // matching either one counts. The minute must be a single number, so the test runs at most once
 // an hour.
 
-#include <bitset>
 #include <cstdint>
 #include <string>
 
@@ -38,11 +37,12 @@ class Cron {
   const std::string &error() const { return this->error_; }
 
  protected:
-  std::bitset<60> minute_;
-  std::bitset<24> hour_;
-  std::bitset<32> dom_;
-  std::bitset<13> month_;
-  std::bitset<8> dow_;
+  // Bit n: the field matches n
+  uint64_t minute_{0};
+  uint64_t hour_{0};
+  uint64_t dom_{0};
+  uint64_t month_{0};
+  uint64_t dow_{0};
   bool dom_any_{true};
   bool dow_any_{true};
   std::string text_;

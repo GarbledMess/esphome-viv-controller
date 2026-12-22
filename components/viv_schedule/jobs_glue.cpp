@@ -31,6 +31,7 @@ using viv_core::MAX_JOBS;
 static constexpr uint32_t FEEDBACK_WAIT_MS = 20000;      // an on/off action has this long to show in HA
 static constexpr uint32_t RESUBSCRIBE_GAP_MS = 10000;    // at most one HA reconnect for new inputs this often
 static constexpr uint32_t STATUS_EVERY_MS = 5000;        // job status text and the page's list
+static constexpr uint32_t HA_GONE_MS = 5 * 60 * 1000;    // HA away this long: its last readings don't count
 static constexpr int MAX_UNANSWERED = 12;                // HA confirmations awaited at once
 static constexpr size_t MAX_STATUS = 250;                // a status line, at most
 static constexpr uint32_t JOB_INDEX_MAGIC = 0x564A4931;  // "VJI1"
@@ -250,7 +251,10 @@ viv_core::jobs::Limits VivSchedule::job_limits() const {
 }
 
 /// Zones or jobs were added, removed or renamed: what job text may name has changed.
-void VivSchedule::jobs_limits_changed_() { this->engine_.set_limits(this->job_limits()); }
+void VivSchedule::jobs_limits_changed_() {
+  std::lock_guard<std::mutex> lock(this->lists_mutex_);
+  this->engine_.set_limits(this->job_limits());
+}
 
 void VivSchedule::set_hardware(int heaters, int aux) {
   this->heater_count_ = heaters;
@@ -262,7 +266,7 @@ void VivSchedule::set_hardware(int heaters, int aux) {
 // One-shot actions (no entity) are each their own.
 std::string VivSchedule::job_key_(int i) const {
   const auto &j = this->engine_.job(i);
-  return j.entity.empty() ? "#" + std::to_string(i) : j.entity;
+  return j.entity.empty() ? "#" + std::to_string(this->engine_.ids()[i]) : j.entity;
 }
 
 // ---------------------------------------------------------------------------
@@ -390,6 +394,18 @@ void VivSchedule::ha_send_(int i, bool start) {
   ESP_LOGD(TAG, "%s: %s %s", this->job_label_(i).c_str(), action.c_str(), j.entity.c_str());
 #else
   this->jrt_[i].ha_result = "Home Assistant actions not built in";
+#endif
+}
+
+/// Switches off what a job that's gone had on.
+void VivSchedule::ha_stop_(const HaSent &sent) {
+#ifdef VIV_HA_ACTIONS
+  viv_core::jobs::Job job;
+  job.entity = sent.entity;
+  api::HomeassistantActionRequest req;
+  req.service = ProgmemStringRef(StringRef(sent.stop));
+  fill_ha_data(req, job, {}, false);
+  api::global_api_server->send_homeassistant_action(req);
 #endif
 }
 
@@ -549,24 +565,24 @@ void VivSchedule::jobs_tick_() {
     in.day = t.year * 400 + t.day_of_year;
   }
   in.value = [this](const viv_core::jobs::Source &s) { return this->job_value_(s); };
-  in.ha_state = [this](int i) -> const std::string * {
-    if (i < 0 || i >= static_cast<int>(this->jrt_.size()) || !this->jrt_[i].input->have)
+  if (ha_connected())
+    this->ha_seen_ms_ = now;
+  const bool ha_gone = now - this->ha_seen_ms_ > HA_GONE_MS;
+  in.ha_state = [this, ha_gone](int i) -> const std::string * {
+    if (ha_gone || i < 0 || i >= static_cast<int>(this->jrt_.size()) || !this->jrt_[i].input->have)
       return nullptr;
     return &this->jrt_[i].input->state;
   };
   this->engine_.tick(in);
 
-  bool any_ha_change = false;
-  this->log_transitions_(any_ha_change);
-  const bool resync = this->resync_pending_ && static_cast<int32_t>(now - this->resync_at_) >= 0;
-  if (any_ha_change || resync)
-    this->ha_sync_(now, resync);
+  this->log_transitions_();
+  this->ha_sync_(now);
   this->jobs_feedback_(now);
   this->jobs_publish_(false);
 }
 
 /// Logs every start and stop, plays start sounds, and sends level updates.
-void VivSchedule::log_transitions_(bool &any_ha_change) {
+void VivSchedule::log_transitions_() {
   for (const auto &t : this->engine_.take_transitions()) {
     const auto &j = this->engine_.job(t.job);
     if (t.update) {  // a level job moved: send its start action again with the new {level}
@@ -577,29 +593,37 @@ void VivSchedule::log_transitions_(bool &any_ha_change) {
     this->log_event(this->job_label_(t.job) + (t.on ? " on: " : " off: ") + t.why);
     if (t.on && !j.sound.empty() && this->sound_handler_)
       this->sound_handler_(j.sound);
-    any_ha_change |= j.target == Target::HA;
   }
 }
 
 /// Works out which Home Assistant entities should be on and sends what changed (everything with
 /// an off action on a resync), then watches that each on/off really happened.
-void VivSchedule::ha_sync_(uint32_t now, bool resync) {
+void VivSchedule::ha_sync_(uint32_t now) {
+  const bool connected = ha_connected();
+  const bool resync = this->resync_pending_ && static_cast<int32_t>(now - this->resync_at_) >= 0;
+  if (connected && this->resync_pending_ && !resync)
+    return;                            // only just connected: it isn't listening for actions yet
   std::map<std::string, int> want;     // key -> a running job (or -1)
   std::map<std::string, int> stopper;  // key -> some job with a stop action, to switch it off
   this->ha_wanted_(want, stopper);
-  // Entities no job uses any more are forgotten.
-  for (auto it = this->ha_on_.begin(); it != this->ha_on_.end();)
-    it = want.count(it->first) ? std::next(it) : this->ha_on_.erase(it);
+  // An entity no job uses any more (its job was removed or changed): switched off, then forgotten.
+  for (auto it = this->ha_sent_.begin(); it != this->ha_sent_.end();) {
+    const bool left_on = it->second.on && !it->second.stop.empty();
+    if (want.count(it->first) || (left_on && !connected)) {
+      ++it;
+      continue;
+    }
+    if (left_on)
+      this->ha_stop_(it->second);
+    it = this->ha_sent_.erase(it);
+  }
 
-  const bool connected = ha_connected();
   for (const auto &[key, running] : want) {
     const auto stop_it = stopper.find(key);
     this->ha_sync_key_(key, running, stop_it == stopper.end() ? -1 : stop_it->second, now, resync, connected);
   }
   if (resync && connected)
     this->resync_pending_ = false;
-  if (!connected)
-    this->resync_pending_ = true;  // send everything once HA is back
 }
 
 /// Per Home Assistant entity (or one-shot key): a job that's running on it, and a job that can
@@ -623,8 +647,8 @@ void VivSchedule::ha_wanted_(std::map<std::string, int> &want, std::map<std::str
 void VivSchedule::ha_sync_key_(const std::string &key, int running, int stopper, uint32_t now, bool resync,
                                bool connected) {
   const bool on = running >= 0;
-  const auto prev = this->ha_on_.find(key);
-  const bool changed = prev == this->ha_on_.end() || prev->second != on;
+  const auto prev = this->ha_sent_.find(key);
+  const bool changed = on != (prev != this->ha_sent_.end() && prev->second.on);
   if (!changed && !resync)
     return;
   const int ji = on ? running : stopper;
@@ -637,7 +661,11 @@ void VivSchedule::ha_sync_key_(const std::string &key, int running, int stopper,
     return;
   if (changed && ji >= 0)
     this->expect_feedback_(key, on, now);
-  this->ha_on_[key] = on;
+  if (ji >= 0)
+    this->ha_sent_[key] = {on, this->engine_.job(ji).entity,
+                           stopper >= 0 ? this->engine_.job(stopper).stop : std::string()};
+  else
+    this->ha_sent_.erase(key);
 }
 
 /// Every job on `key` that watches its entity's state expects it to turn on or off shortly.
@@ -708,8 +736,7 @@ void VivSchedule::jobs_publish_(bool force) {
   limits["aux"] = lim.aux;
   limits["max_jobs"] = MAX_JOBS;
   this->publish_ha_items_();
-  std::string o;
-  serializeJson(doc, o);
+  std::string o = serialize(doc);
   std::lock_guard<std::mutex> lk(this->jobs_json_mutex_);
   this->jobs_json_cache_.swap(o);
 }
@@ -720,9 +747,7 @@ std::string VivSchedule::jobs_json() {
     return this->jobs_json_cache_;
   JsonDocument doc;  // before the first publish: no jobs yet
   doc["jobs"].to<JsonArray>();
-  std::string o;
-  serializeJson(doc, o);
-  return o;
+  return serialize(doc);
 }
 
 // ---------------------------------------------------------------------------
@@ -802,15 +827,10 @@ std::string VivSchedule::apply_job_edit_(const JobChange &c) {
   return err;
 }
 
-/// Removes a job: whatever it has on in Home Assistant is switched off first (an aux relay drops
-/// by itself once no job asks for it).
+/// Removes a job. Whatever it has on is switched off at the next tick, unless another job wants it.
 std::string VivSchedule::apply_job_remove_(uint16_t id) {
-  const int i = this->engine_.index_of(id);
-  if (i < 0 || this->jobs_list_.find(id) == nullptr)
+  if (this->jobs_list_.find(id) == nullptr)
     return "there's no such job";
-  const auto &j = this->engine_.job(i);
-  if (this->engine_.running(i) && j.valid && j.target == Target::HA && !j.stop.empty())
-    this->ha_send_(i, false);
   const std::string name = this->jobs_list_.name(id);
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);

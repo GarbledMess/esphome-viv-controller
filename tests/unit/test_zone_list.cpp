@@ -16,14 +16,6 @@ ZoneDef zone(const char *name, uint8_t address, float min = 20.0f, float max = 4
   z.max = max;
   return z;
 }
-
-/// Records what a publisher hears.
-struct Heard : ListPublisher {
-  std::vector<std::string> said;
-  void added(uint16_t id) override { this->said.push_back("added " + std::to_string(id)); }
-  void changed(uint16_t id) override { this->said.push_back("changed " + std::to_string(id)); }
-  void removed(uint16_t id) override { this->said.push_back("removed " + std::to_string(id)); }
-};
 }  // namespace
 
 TEST_CASE("zone list: ids are stable and never reused") {
@@ -118,20 +110,6 @@ TEST_CASE("zone list: dimmer links by id; removing a zone drops every link to it
   CHECK(l.link_indices(0) == IndexSet::of({1}));  // C has moved up
   CHECK(l.link_indices(2) == IndexSet::of({0}));
   CHECK(l.remove(a) == "there's no such zone");
-}
-
-TEST_CASE("zone list: publishers hear of every change, after it's made") {
-  ZoneList l;
-  Heard heard;
-  l.add_publisher(&heard);
-  uint16_t a = 0;
-  REQUIRE(l.add(zone("A", 1), &a).empty());
-  ZoneDef z = *l.find(a);
-  z.name = "Renamed";
-  REQUIRE(l.update(z).empty());
-  CHECK_FALSE(l.add(zone("A", 1)).empty());  // refused: nothing to hear
-  REQUIRE(l.remove(a).empty());
-  CHECK(heard.said == std::vector<std::string>{"added 1", "changed 1", "removed 1"});
 }
 
 TEST_CASE("zone list: several probes in a zone") {

@@ -163,6 +163,8 @@ void VivWatcher::decide_(uint32_t now) {
   this->set_.expire(now);
   const uint32_t bus_age = this->bus_last_ms_ == 0 ? NEVER : now - this->bus_last_ms_;
   const bool test = this->proof_open_(now);
+  if (!test)
+    this->proof_until_ = 0;  // over: a time long past would read as still to come weeks later
   const bool was_tripped = this->logic_.tripped();
   std::string cut;
   const WatchDecision d = this->logic_.update(this->watched_(now), bus_age, test, &cut);

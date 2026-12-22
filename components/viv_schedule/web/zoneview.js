@@ -77,6 +77,7 @@ function pickZone(zone, hooks) {
   if (zone !== app.zone && !confirmDiscard()) return false;
   app.zone = zone;
   app.edit = null;
+  app.editZone = 0;
   app.dirty = false;
   app.dayView = false;
   $('#msg').textContent = '';

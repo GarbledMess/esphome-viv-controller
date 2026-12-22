@@ -2,7 +2,7 @@
 // own. An empty name puts a dimmer or relay back to its own ("Dimmer 2") and takes a probe's away.
 
 import { postForm } from './api.js';
-import { h } from './dom.js';
+import { h, showSaved } from './dom.js';
 
 const NAME_MAX = 24;
 
@@ -16,10 +16,8 @@ export function nameRow(id, kind, n, saved) {
   const save = async () => {
     const name = input.value.trim();
     const { ok, data } = await postForm('/api/names', { kind, n, name });
-    status.textContent = ok ? 'Saved' : data.error || 'Not saved';
-    status.className = ok ? 'saved' : 'saved err';
+    showSaved(status, ok, data.error);
     if (ok) saved(name);
-    setTimeout(() => { status.textContent = ''; }, 2500);
   };
   input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') save(); });
   const row = h('div', { class: 'setting name' },

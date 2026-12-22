@@ -48,7 +48,7 @@ function showEmpty(message) {
 async function detailedRange(days, temperature, target) {
   const reply = await getJson(`/api/logdata?days=${days}&step=${days <= 7 ? 5 : 15}`);
   const [temp, targ] = columns(reply, [temperature, target]);
-  if (!temp.length) return null;
+  if (!temp.some(([, v]) => v !== null)) return null;
   const limit = reply.step * 60 * 3;
   return {
     series: [
@@ -115,7 +115,7 @@ export async function loadLongTerm(force = false) {
   try {
     const view = days <= 30 ? await detailedRange(days, temperature, target) : await dailyRange(days, temperature, target);
     if (!view) {
-      showEmpty('No logged data in this period yet');
+      showEmpty('Nothing logged under this name in this period yet. If you\'ve renamed the zone, its earlier history is under the old name: search for it below.');
       return;
     }
     const all = view.series.flatMap((s) => s.pts.map((p) => p[1])).concat([z.min, z.max]);

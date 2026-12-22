@@ -16,6 +16,7 @@
 
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,28 +34,6 @@
 
 namespace esphome {
 namespace viv_schedule {
-
-/// One probe as the watcher last reported it.
-struct WatcherProbe {
-  uint8_t address{0};
-  std::string zone;
-  float cut_off{NAN};
-  float temp{NAN};
-  int32_t age_s{-1};  ///< since it was last heard, -1 if not yet
-  bool held{false};   ///< dropped from the settings, still watched for its hold-off
-};
-
-/// How the watcher last said it was.
-struct WatcherStatus {
-  bool known{false};
-  std::string state;
-  bool allows{false};
-  bool tripped{false};
-  std::vector<WatcherProbe> probes;
-  bool box{false};
-  float box_temp{NAN};
-  float box_cut_off{NAN};
-};
 
 class WatcherLink {
  public:
@@ -84,7 +63,8 @@ class WatcherLink {
   /// For the alarms: the wire is down (or was within the last minute); nothing gets through at all.
   bool wire_warning();
   bool lost(uint32_t now);
-  WatcherStatus status();
+  /// How it last said it was; empty if it isn't answering.
+  std::optional<viv_core::watch::WireStatus> status();
 
  protected:
   void read_(uint32_t now);
@@ -117,7 +97,7 @@ class WatcherLink {
   bool fitted_{false};
   bool reset_wanted_{false};
   viv_core::watch::LinkHealth health_;  // changed only on the main loop
-  WatcherStatus status_;
+  std::optional<viv_core::watch::WireStatus> status_;
 };
 
 /// "Watcher proof test": the controller's proof test turns it on to open the watcher

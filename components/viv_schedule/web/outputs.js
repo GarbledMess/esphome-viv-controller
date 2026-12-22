@@ -4,7 +4,7 @@
 // what's shown.
 
 import { postForm } from './api.js';
-import { $, fill, h, tip } from './dom.js';
+import { $, fill, h, showSaved, tip } from './dom.js';
 import { entitiesIn, entity } from './live.js';
 import { makeItem, syncList } from './lists.js';
 import { shortLabel, syncRows } from './controls.js';
@@ -40,9 +40,13 @@ async function saveLinks(i, control, status) {
   const ids = [...control.querySelectorAll('input:checked')].map((x) => x.dataset.zone);
   const { ok, data } = await postForm('/api/links', { heater: i + 1, zones: ids.join(',') });
   if (ok) app.state.heaters[i].links = ids.map(Number);  // until the next state shows it
-  status.textContent = ok ? 'Saved' : data.error || 'Not saved';
-  status.className = ok ? 'saved' : 'saved err';
-  setTimeout(() => { status.textContent = ''; }, 2500);
+  else showLinks(control, app.state.heaters[i]);
+  showSaved(status, ok, data.error);
+}
+
+/** Ticks the zones `ht` heats. */
+function showLinks(control, ht) {
+  for (const input of control.querySelectorAll('input')) input.checked = (ht.links || []).includes(Number(input.dataset.zone));
 }
 
 /** The zones a dimmer heats: a tick box per zone, by name, from the zone list. */
@@ -63,9 +67,7 @@ function linksRow(box, ht, i) {
       h('span', {}, z.name))));
   }
   if (!app.state.zones.length) fill(control, h('span', { class: 'msg' }, 'No zones yet: add them under Zones'));
-  for (const input of control.querySelectorAll('input')) {
-    if (document.activeElement !== input) input.checked = (ht.links || []).includes(Number(input.dataset.zone));
-  }
+  if (!control.contains(document.activeElement)) showLinks(control, ht);
 }
 
 /** The Name row at the top of a dimmer's or relay's settings: blank until it's given one. */
@@ -101,7 +103,7 @@ function faults(prefix, names) {
 
 export function renderDimmers(open) {
   if (!app.state) return;
-  const items = syncList($('#dimmerlist'), app.state.heaters.map((ht, i) => [String(i + 1), ht, i]),
+  syncList($('#dimmerlist'), app.state.heaters.map((ht, i) => [String(i + 1), ht, i]),
     ([key]) => makeItem(`dimmer-${key}`, `dimmers/${key}`, 'dimmers'),
     (item, [key, ht, i]) => {
       item.name.textContent = ht.label || ht.name;
@@ -116,7 +118,6 @@ export function renderDimmers(open) {
       const rows = box.querySelector('.rows') || box.appendChild(h('div', { class: 'rows' }));
       syncRows(rows, entitiesIn(`Dimmer ${key}`), shortLabel(prefix), DIMMER_TIPS);  // its section, in its order
     });
-  return items;
 }
 
 function relaySummary(r, n) {

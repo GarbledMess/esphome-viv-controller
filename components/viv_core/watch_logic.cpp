@@ -61,7 +61,7 @@ bool WatchLogic::check_bus_(const std::vector<WatchedZone> &zones, uint32_t bus_
     return !needs_bus;
   }
   if (bus_age_ms > this->t_.bus_quiet && this->had_probe_)
-    this->trip_("Bus quiet: the main controller has stopped polling", first_cut);
+    this->trip_("Bus quiet: no probe has answered", first_cut);
   return true;
 }
 

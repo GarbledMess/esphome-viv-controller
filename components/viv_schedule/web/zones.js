@@ -45,8 +45,13 @@ function zoneTile(z) {
   h('span', { class: 'range-ends', 'aria-hidden': 'true' }, h('span', {}, fmtTemp(z.min)), h('span', {}, fmtTemp(z.max))));
 }
 
-/** The overview's zone tiles; each opens its zone. */
+let tilesOf = null;  // the state the tiles show
+
+/** The overview's zone tiles; each opens its zone. Only made again for a new state: replacing them
+ *  whenever any entity changes loses a click that's under way. */
 export function renderTiles() {
+  if (tilesOf === app.state) return;
+  tilesOf = app.state;
   const zones = app.state.zones;
   fill($('#tiles'), zones.length ? zones.map(zoneTile) : h('a', { class: 'msg', href: '#zones' }, 'No zones yet: add one'));
   if (zones[app.zone]) $('#dayhead').textContent = `${zones[app.zone].name} today`;
@@ -217,19 +222,17 @@ function invalidReason(points) {
   return '';
 }
 
-async function postSchedule(zone, text) {
-  const { ok } = await postForm('/api/schedule', { zone: app.state.zones[zone].id, s: text });
-  return ok;
-}
-
 /** Validates the edited steps, then sends them to `zones`; returns the message to show. */
 async function saveTo(zones) {
   const problem = invalidReason(app.edit);
   if (problem) return problem;
   const text = scheduleText(app.edit);
-  let ok = true;
-  for (const zone of zones) ok = (await postSchedule(zone, text)) && ok;
-  if (!ok) return zones.length > 1 ? 'Some zones refused the schedule' : 'The controller refused the schedule';
+  const refused = [];
+  for (const { id, name } of zones) {
+    const { ok, data } = await postForm('/api/schedule', { zone: id, s: text });
+    if (!ok) refused.push(`${name}: ${data.error || 'refused'}`);
+  }
+  if (refused.length) return refused.join('. ');
   app.dirty = false;
   app.edit = null;
   setTimeout(hooks.reload, 800);
@@ -258,12 +261,12 @@ export function initScheduleEditor(callbacks) {
   };
   $('#save').onclick = async () => {
     $('#msg').textContent = 'Saving…';
-    $('#msg').textContent = await saveTo([app.zone]);
+    $('#msg').textContent = await saveTo([app.state.zones[app.zone]]);
   };
   $('#copy').onclick = async () => {
     // eslint-disable-next-line no-alert
     if (!window.confirm('Copy this schedule to every zone?')) return;
     $('#msg').textContent = 'Copying…';
-    $('#msg').textContent = await saveTo(app.state.zones.map((_, i) => i));
+    $('#msg').textContent = await saveTo(app.state.zones);
   };
 }

@@ -82,6 +82,23 @@ void PidAdapter::set_target(float target) {
   call.perform();
 }
 
+/// ESPHome can start an autotune or replace a running one, but not stop it. So this replaces it with
+/// one that says it has already finished: the PID then carries on with the gains it has.
+struct FinishedTuner : pid::PIDAutotuner {
+  static std::unique_ptr<pid::PIDAutotuner> make() {
+    auto t = make_unique<pid::PIDAutotuner>();
+    (*t).*(&FinishedTuner::state_) = AUTOTUNE_SUCCEEDED;
+    // What its log lines read, which would otherwise be unset.
+    (*t).*(&FinishedTuner::ku_) = 0.0f;
+    (*t).*(&FinishedTuner::pu_) = 1.0f;
+    auto &swings = (*t).*(&FinishedTuner::amplitude_detector_);
+    swings.phase_mins = swings.phase_maxs = {0.0f, 0.0f, 0.0f};
+    return t;
+  }
+};
+
+void PidAdapter::stop_autotune() { this->pid_->start_autotune(FinishedTuner::make()); }
+
 // ---------------------------------------------------------------------------
 // Setup and loop
 // ---------------------------------------------------------------------------

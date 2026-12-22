@@ -23,6 +23,7 @@
 #ifdef USE_API
 #include "esphome/components/api/custom_api_device.h"
 #endif
+#include "json_out.h"
 #include "esphome/components/viv_core/rlog.h"
 #include "esphome/components/viv_core/schedule.h"
 #include "esphome/components/viv_core/cron.h"
@@ -533,8 +534,8 @@ class VivSchedule : public PollingComponent
   std::string job_status_(int i, uint32_t now) const;
   std::string job_label_(int i) const;
   float job_value_(const viv_core::jobs::Source &s) const;
-  void log_transitions_(bool &any_ha_change);
-  void ha_sync_(uint32_t now, bool resync);
+  void log_transitions_();
+  void ha_sync_(uint32_t now);
   void ha_wanted_(std::map<std::string, int> &want, std::map<std::string, int> &stopper) const;
   void ha_sync_key_(const std::string &key, int running, int stopper, uint32_t now, bool resync, bool connected);
   void expect_feedback_(const std::string &key, bool on, uint32_t now);
@@ -570,7 +571,15 @@ class VivSchedule : public PollingComponent
   void check_feedback_(int i, uint32_t now);
   std::string job_alarm_text_;
   std::function<void(const std::string &)> sound_handler_;
-  std::map<std::string, bool> ha_on_;  // last state sent per Home Assistant entity (or one-shot key)
+  /// What was last sent for a Home Assistant entity, and how to switch it off once its job is gone.
+  struct HaSent {
+    bool on;
+    std::string entity;
+    std::string stop;  // the action, "" if there's none
+  };
+  void ha_stop_(const HaSent &sent);
+  std::map<std::string, HaSent> ha_sent_;  // by entity (or one-shot key)
+  uint32_t ha_seen_ms_{0};                 // Home Assistant was last connected
   uint32_t jobs_tick_ms_{0};
   uint32_t jobs_pub_ms_{0};
   uint32_t resync_at_{0};
@@ -580,8 +589,9 @@ class VivSchedule : public PollingComponent
   // Held while the zone or job list changes (main loop) and while the web server task reads them.
   std::mutex lists_mutex_;
   text::Text *test_schedule_{nullptr};
+  std::string test_schedule_text_;  // its state, under lists_mutex_
   std::string jobs_json_cache_;
-  bool api_connected_{false};
+  int api_clients_{0};
   void setup_relay_stats_();
   void record_history_();
   void add_zone_json_(JsonObject o, int z) const;
@@ -604,7 +614,7 @@ class VivSchedule : public PollingComponent
   void move_probe_name_(uint8_t from, uint8_t to);
   float scram_margin_now_() const;
   void add_watcher_json_(JsonObject o);
-  void add_watcher_zone_json_(JsonObject o, const viv_core::ZoneDef &z, const WatcherStatus &s) const;
+  void add_watcher_zone_json_(JsonObject o, const viv_core::ZoneDef &z, const viv_core::watch::WireStatus &s) const;
   void add_history_row_(JsonArray row, const float *values) const;
   void relay_switched_(size_t i, bool state);
 #ifdef VIV_SD

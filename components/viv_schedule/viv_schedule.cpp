@@ -37,41 +37,10 @@ void add_entities(JsonObject o, const std::string &prefix, const std::vector<std
     list.add(n);
 }
 
-/// A reading rounded to `decimals`.
-double rounded(float v, int decimals) {
-  const double scale = std::pow(10.0, decimals);
-  return std::round(static_cast<double>(v) * scale) / scale;
-}
-
-// The JSON helpers take the object and key (or the array), never a JsonVariant: o["key"] turned
-// into a JsonVariant before the key exists is a null variant, and setting it does nothing.
-
-/// o[key]: a reading rounded to `decimals`, null if there's none.
-void set_number(JsonObject o, const char *key, float v, int decimals) {
-  if (std::isfinite(v))
-    o[key] = rounded(v, decimals);
-  else
-    o[key] = nullptr;
-}
-
-/// The same, added to the end of an array.
-void add_number(JsonArray a, float v, int decimals) {
-  if (std::isfinite(v))
-    a.add(rounded(v, decimals));
-  else
-    a.add(nullptr);
-}
-
 /// An entity's state, NaN if it isn't configured.
 template <typename T>
 float state_of(const T *entity) {
   return entity != nullptr ? entity->state : NAN;
-}
-
-std::string serialize(const JsonDocument &doc) {
-  std::string out;
-  serializeJson(doc, out);
-  return out;
 }
 
 }  // namespace
@@ -83,11 +52,14 @@ void VivSchedule::loop() {
   const uint32_t now = millis();
 #ifdef USE_API
   // Home Assistant (re)connected: re-send what every job has switched, so nothing is missed while it
-  // was away (and anything a job left on before a restart is switched off).
-  const bool connected = this->is_connected();
-  if (connected && !this->api_connected_)
+  // was away (and anything a job left on before a restart is switched off). Any new client counts:
+  // a log viewer may have been connected first.
+  int clients = 0;
+  for ([[maybe_unused]] const auto &c : api::global_api_server->active_clients())
+    clients++;
+  if (clients > this->api_clients_)
     this->jobs_resync();
-  this->api_connected_ = connected;
+  this->api_clients_ = clients;
 #endif
   if (now - this->jobs_tick_ms_ >= 1000) {
     this->jobs_tick_ms_ = now;
@@ -118,6 +90,13 @@ void VivSchedule::setup() {
   this->defer([this]() { this->remove_old_starters_(); });  // once everything is set up
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
 
+  if (this->test_schedule_ != nullptr) {
+    this->test_schedule_text_ = this->test_schedule_->state;
+    this->test_schedule_->add_on_state_callback([this](const std::string &cron) {
+      std::lock_guard<std::mutex> lock(this->lists_mutex_);
+      this->test_schedule_text_ = cron;
+    });
+  }
   this->setup_relay_stats_();
 #ifdef VIV_SD
   this->setup_sd_();
@@ -413,10 +392,13 @@ void VivSchedule::log_event(const std::string &text) {
     if (ch == ',' || ch == '\n' || ch == '\r')
       ch = ' ';
   const std::string line = this->timestamp_str_() + "," + clean;
-  this->events_[this->event_head_] = line;
-  this->event_head_ = (this->event_head_ + 1) % EVENT_RING;
-  if (this->event_count_ < EVENT_RING)
-    this->event_count_++;
+  {
+    std::lock_guard<std::mutex> lock(this->lists_mutex_);  // the web server's task reads them
+    this->events_[this->event_head_] = line;
+    this->event_head_ = (this->event_head_ + 1) % EVENT_RING;
+    if (this->event_count_ < EVENT_RING)
+      this->event_count_++;
+  }
   ESP_LOGI(TAG, "Event: %s", clean.c_str());
 #ifdef VIV_SD
   char file[32];
@@ -540,7 +522,7 @@ std::string VivSchedule::state_json() {
   }
 
   if (this->test_schedule_ != nullptr)
-    doc["self_test"] = this->test_schedule_->state;
+    doc["self_test"] = this->test_schedule_text_;
   else
     doc["self_test"] = nullptr;
 
@@ -575,7 +557,7 @@ std::string VivSchedule::logs_json() {
         if (e->d_type == DT_DIR)
           continue;
         const std::string path = std::string(SD_LOG_DIR) + "/" + e->d_name;
-        struct stat st {};
+        struct stat st{};
         JsonObject f = files.add<JsonObject>();
         f["name"] = e->d_name;
         f["size"] = (stat(path.c_str(), &st) == 0) ? static_cast<long>(st.st_size) : -1L;
@@ -590,7 +572,7 @@ std::string VivSchedule::logs_json() {
 
 std::string VivSchedule::history_json(int step) {
   std::lock_guard<std::mutex> lock(this->lists_mutex_);
-  step = std::max(step, 1);
+  step = std::clamp(step, 1, HISTORY_SLOTS);
   JsonDocument doc;
   JsonArray names = doc["names"].to<JsonArray>();
   for (const viv_core::ZoneDef &z : this->zones_.zones()) {
@@ -922,12 +904,7 @@ void ScheduleWebHandler::post_probes_(AsyncWebServerRequest *request) {
 
 // POST /api/selftest: s=cron text for "Self-test schedule"
 void ScheduleWebHandler::post_self_test_(AsyncWebServerRequest *request) {
-  const std::string s = request->hasArg("s") ? std::string(request->arg("s")) : std::string();
-  const std::string err = this->parent_->queue_test_schedule(s);
-  if (err.empty())
-    send_ok(request);
-  else
-    send_error(request, err);
+  reply(request, this->parent_->queue_test_schedule(arg(request, "s")));
 }
 
 std::string VivSchedule::queue_test_schedule(const std::string &cron) {
@@ -1105,7 +1082,7 @@ std::string csv_line(const rlog::Info &info, const uint8_t *r) {
     snprintf(tb, sizeof(tb), ",+%us since boot", static_cast<unsigned>(t & ~rlog::UPTIME_FLAG));
   } else {
     const time_t tt = t;
-    struct tm lt {};
+    struct tm lt{};
     localtime_r(&tt, &lt);
     snprintf(tb, sizeof(tb), "%u,%04d-%02d-%02d %02d:%02d:%02d", static_cast<unsigned>(t), lt.tm_year + 1900,
              lt.tm_mon + 1, lt.tm_mday, lt.tm_hour, lt.tm_min, lt.tm_sec);
@@ -1286,7 +1263,7 @@ void ScheduleWebHandler::serve_logdata_(AsyncWebServerRequest *request) {
   }
   int step = request->hasArg("step") ? atoi(request->arg("step").c_str()) : 1;
   const int min_step = (days * rlog::SLOTS + MAX_POINTS_PER_REPLY - 1) / MAX_POINTS_PER_REPLY;
-  step = std::max({1, step, min_step});
+  step = std::clamp(step, std::max(1, min_step), static_cast<int>(rlog::SLOTS));
 
   JsonDocument doc(json::heap_json_allocator());
   doc["step"] = step;

@@ -89,6 +89,10 @@ bool known_type(uint8_t t) {
          t == static_cast<uint8_t>(WireType::STATUS);
 }
 
+bool carries_payload(uint8_t t) {
+  return t == static_cast<uint8_t>(WireType::CONFIG) || t == static_cast<uint8_t>(WireType::STATUS);
+}
+
 void write_probe(Out &o, const WireProbe &p) {
   o.u8(p.address);
   o.text(p.zone, WATCH_NAME_MAX);
@@ -142,7 +146,8 @@ bool WireReader::feed(uint8_t b) {
     case Step::LEN_HI:
       this->len_ = static_cast<uint16_t>(this->len_ | (b << 8));
       this->payload_.clear();
-      if (this->len_ > WIRE_MAX_PAYLOAD)
+      // Only these carry anything: a corrupted length on the rest would swallow the messages after it.
+      if (this->len_ > (carries_payload(this->type_byte_) ? WIRE_MAX_PAYLOAD : 0))
         this->drop_();
       else
         this->step_ = this->len_ == 0 ? Step::CRC_LO : Step::PAYLOAD;

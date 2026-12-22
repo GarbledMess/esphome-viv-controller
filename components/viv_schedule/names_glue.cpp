@@ -68,9 +68,7 @@ std::string VivSchedule::sections_json() const {
     for (const std::string &n : s.second)
       names.add(n);
   }
-  std::string out;
-  serializeJson(doc, out);
-  return out;
+  return serialize(doc);
 }
 
 /// At start-up, before viv_control: the stored names.
@@ -143,9 +141,12 @@ std::string VivSchedule::own_name_(const std::string &kind, long which) const {
 }
 
 std::string VivSchedule::queue_name(const std::string &kind, long which, const std::string &name) {
+  std::lock_guard<std::mutex> lock(this->lists_mutex_);
   const std::string t = viv_core::trimmed_name(name);
   if (!t.empty() && !viv_core::check_label(t).empty())
     return viv_core::check_label(t);
+  if (t.find('/') != std::string::npos)
+    return "a name can't have a / in it";  // its entities take the name, and their web addresses can't
   if (kind == "probe")
     return this->queue_probe_name_(which, t);
   const std::string own = this->own_name_(kind, which);

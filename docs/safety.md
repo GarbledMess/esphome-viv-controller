@@ -9,7 +9,7 @@
 |---|---|
 | Zone ≥ max + SCRAM margin, capped at 58 °C (always armed) | SCRAM trip |
 | A zone that has lost a probe (silent or stuck) the others can't stand in for, 5 min, linked to an active dimmer | Depends on **Lost probe response** (below). Default: SCRAM trip |
-| Every dimmer linked to a zone off for 5 min, zone rose > 2 °C and is above target | SCRAM trip: a dimmer channel stuck on (named, when one dimmer serves the zone) |
+| Every dimmer linked to a zone off for 5 min, zone rose > 2 °C within an hour and is above target | SCRAM trip: a dimmer channel stuck on (named, when one dimmer serves the zone) |
 | Independent watcher (if fitted) cuts power | SCRAM trip here too |
 | Watcher hasn't taken the latest settings for 10 min (if fitted) | Alarm only: the watcher goes on with the settings it has |
 | The wire to the watcher fails (if fitted) | Alarm only: Wi-Fi stands in for the wire, and the alarm stays until the wire works again (see [watcher.md](watcher.md#wi-fi-when-the-wire-fails)) |
@@ -20,7 +20,7 @@
 | Zone within 1 °C of max | Linked dimmers throttle to 0 |
 | Auto dimmer at 80 %+ for 20 min, 1 °C under target and not warming | It's switched off for 5 min to check its lamp: "gives no heat" or "can't reach target" alarm |
 | Dimmer active with no zone linked | Alarm; the dimmer never runs |
-| Boot | Everything off; SCRAM closes after 15 s, for an active dimmer (once its linked probes report) or a wanted relay |
+| Boot | Everything off; SCRAM closes after 15 s, for an active dimmer (once its linked probes report) or a wanted relay. With **Lost probe response** at SCRAM, it waits for every active dimmer's probes; otherwise a dimmer whose probe is missing stays off and the rest heat |
 | Relay wanted | SCRAM closes for it (dimmers off is fine); the relay closes 2 s after SCRAM, and opens before SCRAM does: on a trip, for the proof test, and when nothing needs SCRAM |
 
 - A SCRAM trip latches and survives reboots, including a power cut straight after the trip (the latch is written to flash at once, not at the next periodic save). Only "SCRAM reset" clears it. The watcher's own cut is saved the same way.
@@ -41,7 +41,7 @@ With Stepped or Only its own dimmers off, the event log notes the lost probe onc
 
 Stepped only helps where a dimmer has a second zone linked to it (for example a basking lamp linked to the basking zone and the cool end, regulating on the hottest). A dimmer with only its own zone has nothing to confirm it's off, so Stepped trips SCRAM for it, just like the default.
 
-With the independent watcher fitted, it still cuts the heat if a *watched* probe is silent for 10 minutes. It watches only the probes of zones a dimmer heats, worked out by the controller and sent to it, so a probe no dimmer uses never stops the heat there either. A probe the others are standing in for is taken off its list, for the same reason (see [watcher.md](watcher.md)).
+With the independent watcher fitted, it still cuts the heat if a *watched* probe is silent for 10 minutes. It watches only the probes of zones a dimmer heats, worked out by the controller and sent to it, so a probe no dimmer uses never stops the heat there either. It goes by the links, not the mode: a dimmer that's Off but still linked to a zone counts as heating it, so unlink a vivarium you've unplugged rather than just turning its dimmer Off. With every probe silent it cuts after 2 minutes, whatever **Lost probe response** says. A probe the others are standing in for is taken off its list, for the same reason (see [watcher.md](watcher.md)).
 
 ## Self-tests
 
@@ -55,9 +55,9 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 | Stuck probe: reading unchanged by even 0.1 °C for an hour while its lamps' output swung by 30 points or more | Continuously | Treated exactly like a lost probe |
 | Clock battery: the DS3231 came up without valid time after being set before | At the first network time sync after boot | "Clock battery fault" alarm |
 | Lamp or dimmer channel gives no heat: an Auto dimmer at 80 %+ for 20 min, 1 °C or more under target, and its zone not warming | Whenever that happens (at most every 2 h per dimmer) | The dimmer is switched off for 5 min. If its zone cools faster than it already was, the lamp works but can't keep up: "Dimmer N can't reach target". If nothing changes, the lamp gives no heat: "Dimmer N lamp or channel fault" (blown or unplugged lamp, or dead channel). Clears once the zone warms 1 °C with the dimmer on |
-| Dimmer channel stuck on: every dimmer on a zone at 0 for 5 min, yet the zone rose 2 °C and is above target | Continuously | SCRAM trip, naming the dimmer when it's the only one on that zone |
+| Dimmer channel stuck on: every dimmer on a zone at 0 for 5 min, yet the zone rose 2 °C from its coolest within an hour and is above target | Continuously | SCRAM trip, naming the dimmer when it's the only one on that zone. A slower rise is taken for the room warming up. A heater on a relay (or anything else) that warms the zone this fast while its dimmers are at 0 looks the same, and trips it too |
 
-- **Proof test** (on the [Self-test schedule](#self-test-schedule), 12:00 daily by default): lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 15–35 s with the lamps and relays off; the PID state is held, so heating resumes where it was. It's postponed while a dimmer is self-tuning. **Run self-test** runs it on demand.
+- **Proof test** (on the [Self-test schedule](#self-test-schedule), 12:00 daily by default): lamps set to 0, SCRAM relay opened (pulses must stop), closed (pulses must return); with a watcher fitted, the watcher is then asked to open its relay (pulses must stop) and close it again. 15–35 s with the lamps and relays off; the PID state is held, so heating resumes where it was. It's postponed while a dimmer is self-tuning (12 hours at most). **Run self-test** runs it on demand.
 - **What counts as mains at the dimmer:** the zero-cross pulse rate must be 80–135 per second (100 on 50 Hz mains, 120 on 60 Hz); under 5 means none. A rate in between or above, as an unconnected or noisy Z-C wire gives, is not judged at all, and a verdict must still hold on the next 1 s reading before it's reported, so interference can't raise "stuck closed" or flip it on and off. The **Dimmer mains (zero-cross)** sensor shows the rate.
 - **Lamp checks use the heat itself**, so they need nothing extra but take time: a blown lamp shows up within about 25 minutes of its zone falling below target, a stuck channel within about 5 minutes of its zone overshooting.
 - **Results:** every result goes to the event log. "Self-test" in HA shows "All OK" or lists the faults, and every fault counts as an alarm ("Alarms", "Any alarm", and the jobs' "any alarm" trigger).
@@ -96,7 +96,7 @@ boot and ends itself after 30 minutes.
 | Lamp check: off for | 5 min | 2–15 | How long the lamp is switched off for the check |
 | Lamp check: at most every | 2 h | 1–24 | At most one off-check per dimmer this often |
 | Stuck-on check: dimmers off for | 5 min | 2–30 | Every dimmer on a zone at 0 this long … |
-| Stuck-on check: rise of | 2 °C | 1–5 | … while the zone rises this much above where it was: SCRAM |
+| Stuck-on check: rise of | 2 °C | 1–5 | … while the zone rises this much above its coolest, within an hour: SCRAM |
 | Stuck probe check: unchanged for | 60 min | 15–240 | A probe that doesn't change this long while its lamps' output swings is treated as failed |
 | Lost probe: respond after | 5 min | 1–30 | How long a used zone can be without the probes it needs before the **Lost probe response** applies |
 

@@ -46,13 +46,6 @@ std::string clean_name(const std::string &name, uint8_t address) {
   return out.empty() ? "Probe " + std::to_string(address) : out;
 }
 
-bool heated(const ZoneList &zones, uint16_t id) {
-  for (int h = 0; h < zones.heaters(); h++)
-    if (zones.linked(h, id))
-      return true;
-  return false;
-}
-
 }  // namespace
 
 float default_cut_off(float zone_max, float scram_margin) {
@@ -135,7 +128,7 @@ WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float b
   WatchConfig c;
   c.box_cut_off = clamp_box_cut_off(box_cut_off);
   for (const ZoneDef &z : zones.zones()) {
-    if (!heated(zones, z.id))
+    if (!zones.heated(z.id))
       continue;
     for (const uint8_t a : z.probes)
       if (std::find(stood_in.begin(), stood_in.end(), a) == stood_in.end())

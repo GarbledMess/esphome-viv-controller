@@ -37,7 +37,6 @@ modbus:
   id: modbus_bus
   uart_id: uart_rs485
   send_wait_time: 200ms
-  # flow_control_pin: GPIO18   # only if your RS485 board has DE/RE pins
 
 modbus_controller:
   - id: probe

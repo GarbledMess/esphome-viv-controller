@@ -21,7 +21,7 @@ Each job has a stable id that never changes or gets reused, and that's how other
 |---|---|
 | During a time window | On from one time until another, e.g. lights 08:00–20:00 |
 | At set times | Runs for a set time at each listed time, e.g. watering 20 s at 07:30 and 19:00 |
-| Repeatedly | Every N minutes for a set time, e.g. rain 30 s every 2 hours, optionally only between two times |
+| Repeatedly | Every N minutes (up to a day) for a set time, e.g. rain 30 s every 2 hours, optionally only between two times |
 | When a reading crosses a threshold | Zone temperature, zone humidity, how far a zone is above its target (zones by id: `z4t`, `z4h`, `z4d`), a dimmer's output, any alarm, SCRAM tripped, another job running, or **any Home Assistant entity** (below) |
 | All the time | Useful with a run time and rest, as a repeating timer |
 
@@ -56,10 +56,10 @@ Each job has a stable id that never changes or gets reused, and that's how other
 - "Action at start" can be any action (`light.turn_on`, `script.turn_on`, `notify.mobile_app_…`). If it ends in `.turn_on`, the matching `.turn_off` is used at the end; otherwise nothing is sent at the end. Set "Action at end" to override, or to `none`.
 - **Data:** `key=value` pairs, sent as Home Assistant templates, so numbers arrive as numbers and HA templates work too. `{value}` (the job's reading), `{level}` (below), `{name}`, `{job}` and `{alarms}` (the controller's list of what's wrong) are filled in by the controller.
 - **Levels, not just on/off:** `level=source:in=out,in=out,…` works out a value continuously while the job runs, and sends the start action again with the new `{level}` whenever it has moved by `step` (at most every 10 s). The source is the time of day, any zone or dimmer reading, or a Home Assistant entity; between the points it's a straight line, and beyond the ends it holds the end value. Use it for brightness, fan speed, a humidifier's target, a thermostat's set-point.
-- **Reading Home Assistant:** in `if=` or `level=`, `ha:entity_id` reads that entity's state, and `ha:entity_id.attribute` one of its attributes (e.g. `ha:climate.viv_heater.current_temperature`). Compare it with `<` or `>` (numbers), `=` or `!=` (a state such as `heat` or `away`), or use it on its own as on/off (on, open, home, detected and playing count as on; `!` in front means off). Each job can read one Home Assistant entity. If HA isn't there, or the entity is unavailable, the condition counts as false.
+- **Reading Home Assistant:** in `if=` or `level=`, `ha:entity_id` reads that entity's state, and `ha:entity_id.attribute` one of its attributes (e.g. `ha:climate.viv_heater.current_temperature`). Compare it with `<` or `>` (numbers), `=` or `!=` (a state such as `heat` or `away`), or use it on its own as on/off (on, open, home, detected and playing count as on; `!` in front means off). Each job can read one Home Assistant entity. If the entity is unavailable, or HA has been gone for 5 minutes, the condition counts as false.
 - **Confirmation:** for on/off actions on one entity, the controller watches the entity's state in HA. If it hasn't switched within 20 s it sends the command once more; if it still hasn't, the job's status and the "Alarms" list say so, e.g. "switch.viv1_fogger didn't turn on (unavailable)". That catches a device that's offline, unplugged or out of battery.
 - After you add or change a job's Home Assistant input, the controller drops its HA connection once so HA re-reads what it should send; HA reconnects within seconds.
-- Jobs switching the same entity act as one: it stays on while any of them runs.
+- Jobs switching the same entity act as one: it stays on while any of them runs. Removing a job, or pointing it at another entity, switches off what it had on unless another job wants it.
 - The controller asks HA to confirm each action. A mistyped action or entity shows on the job's status ("Home Assistant refused …") and in the event log.
 - When HA restarts or reconnects, the controller re-sends what every job has switched. After a controller restart, anything a job had left on in HA is switched off.
 - **One setting in HA, in the UI:** Settings → Devices & services → ESPHome → this device → **Configure** → tick **"Allow the device to perform Home Assistant actions"**. Reading entity states needs nothing extra.

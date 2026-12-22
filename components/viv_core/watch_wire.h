@@ -29,7 +29,6 @@
 
 namespace esphome::viv_core::watch {
 
-static constexpr uint32_t WIRE_BAUD = 9600;
 static constexpr uint8_t WIRE_START = 0xA5;
 static constexpr size_t WIRE_MAX_PAYLOAD = 1024;
 static constexpr size_t WIRE_OVERHEAD = 6;    ///< a frame's bytes besides its payload

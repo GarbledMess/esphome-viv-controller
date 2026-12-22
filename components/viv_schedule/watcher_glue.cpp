@@ -18,26 +18,10 @@ namespace watch = viv_core::watch;
 
 namespace {
 
-/// o[key]: a number to one decimal, or null if there's none. (Not a JsonVariant parameter: o["key"]
-/// turned into a JsonVariant before the key exists is a null variant, and setting it does nothing.)
-void set_tenths(JsonObject o, const char *key, float v) {
-  if (std::isfinite(v))
-    o[key] = std::round(v * 10.0f) / 10.0f;
-  else
-    o[key] = nullptr;
-}
-
-const WatcherProbe *reported(const WatcherStatus &s, uint8_t address) {
+const watch::WireProbe *reported(const watch::WireStatus &s, uint8_t address) {
   const auto it = std::find_if(s.probes.begin(), s.probes.end(),
-                               [address](const WatcherProbe &p) { return p.address == address && !p.held; });
+                               [address](const watch::WireProbe &p) { return p.address == address && !p.held; });
   return it == s.probes.end() ? nullptr : &*it;
-}
-
-bool heated(const viv_core::ZoneList &zones, uint16_t id) {
-  for (int h = 0; h < zones.heaters(); h++)
-    if (zones.linked(h, id))
-      return true;
-  return false;
 }
 
 }  // namespace
@@ -107,20 +91,20 @@ std::string VivSchedule::watcher_reset() {
 
 /// One watched zone for the page: its cut-off (its own or the default), and what the watcher last
 /// read from each of its probes.
-void VivSchedule::add_watcher_zone_json_(JsonObject o, const ZoneDef &z, const WatcherStatus &s) const {
+void VivSchedule::add_watcher_zone_json_(JsonObject o, const ZoneDef &z, const watch::WireStatus &s) const {
   o["id"] = z.id;
   o["name"] = z.name;
-  set_tenths(o, "cut_off", watch::zone_cut_off(z, this->scram_margin_now_()));
-  set_tenths(o, "default", watch::default_cut_off(z.max, this->scram_margin_now_()));
+  set_number(o, "cut_off", watch::zone_cut_off(z, this->scram_margin_now_()));
+  set_number(o, "default", watch::default_cut_off(z.max, this->scram_margin_now_()));
   o["own"] = !std::isnan(z.watch_cut);
-  set_tenths(o, "max", z.max);
+  set_number(o, "max", z.max);
   JsonArray probes = o["probes"].to<JsonArray>();
   for (const uint8_t a : z.probes) {
-    const WatcherProbe *p = reported(s, a);
+    const watch::WireProbe *p = reported(s, a);
     JsonObject po = probes.add<JsonObject>();
     po["address"] = a;
-    set_tenths(po, "temp", p != nullptr ? p->temp : NAN);
-    set_tenths(po, "applied", p != nullptr ? p->cut_off : NAN);
+    set_number(po, "temp", p != nullptr ? p->temp : NAN);
+    set_number(po, "applied", p != nullptr ? p->cut_off : NAN);
     if (p != nullptr && p->age_s >= 0)
       po["age"] = p->age_s;
     else
@@ -136,7 +120,8 @@ void VivSchedule::add_watcher_json_(JsonObject o) {
     return;
   }
   const uint32_t now = millis();
-  const WatcherStatus s = this->watcher_->status();
+  const auto last = this->watcher_->status();
+  const watch::WireStatus s = last.value_or(watch::WireStatus{});
   o["fitted"] = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
   o["sync"] = this->watcher_->sync_state(now);
   o["wire"] = this->watcher_->wire_state(now);
@@ -144,7 +129,7 @@ void VivSchedule::add_watcher_json_(JsonObject o) {
   o["behind"] = this->watcher_->behind(now);
   o["cut_off_min"] = watch::CUT_OFF_MIN;
   o["cut_off_max"] = watch::CUT_OFF_MAX;
-  if (s.known) {
+  if (last) {
     o["state"] = s.state;
     o["tripped"] = s.tripped;
   } else {
@@ -153,21 +138,21 @@ void VivSchedule::add_watcher_json_(JsonObject o) {
   }
   JsonArray zones = o["zones"].to<JsonArray>();
   for (const ZoneDef &z : this->zones_.zones())
-    if (heated(this->zones_, z.id))
+    if (this->zones_.heated(z.id))
       this->add_watcher_zone_json_(zones.add<JsonObject>(), z, s);
   JsonArray held = o["held"].to<JsonArray>();
-  for (const WatcherProbe &p : s.probes) {
+  for (const watch::WireProbe &p : s.probes) {
     if (!p.held)
       continue;
     JsonObject h = held.add<JsonObject>();
     h["address"] = p.address;
     h["name"] = p.zone;
-    set_tenths(h, "temp", p.temp);
+    set_number(h, "temp", p.temp);
   }
-  if (s.known && s.box) {
+  if (s.has_box) {
     JsonObject box = o["box"].to<JsonObject>();
-    set_tenths(box, "temp", s.box_temp);
-    set_tenths(box, "cut_off", s.box_cut_off);
+    set_number(box, "temp", s.box_temp);
+    set_number(box, "cut_off", s.box_cut_off);
   } else {
     o["box"] = nullptr;
   }

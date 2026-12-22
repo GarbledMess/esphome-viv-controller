@@ -109,6 +109,7 @@ uart:
         pullup: true  # idle high with the watcher unplugged
     baud_rate: 9600
     rx_buffer_size: 1024
+    tx_buffer_size: 1024  # or sending would hold up everything else
 
 output:
   # Optional piezo buzzer (TDK PS1240) between ${pin_buzzer} and GND. Silent until "Buzzer" is set.
@@ -163,6 +164,17 @@ output:
     method: leading pulse
 
 # Relays (DFR0251, active-high, NO contacts). Internal: their state is shown by the controller.
+# An update stops the controller's loop until it's written, while the dimmer goes on firing at the
+# last level with nothing checking it: dimmers to 0 first. If the update fails, the controller sets
+# them again. (ESPHome merges this with your own ota: esphome entry.)
+ota:
+  - platform: esphome
+    on_begin:
+      - output.set_level: {id: dim1, level: 0%}
+      - output.set_level: {id: dim2, level: 0%}
+      - output.set_level: {id: dim3, level: 0%}
+      - output.set_level: {id: dim4, level: 0%}
+
 switch:
   - platform: gpio
     id: scram_relay

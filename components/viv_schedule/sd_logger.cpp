@@ -162,7 +162,7 @@ void SdLogger::check_card_() {
   const TickType_t t = xTaskGetTickCount();
   if (t >= this->next_check_) {
     this->next_check_ = t + pdMS_TO_TICKS(CHECK_EVERY_MS);
-    bool ok = false;
+    bool ok = true;  // if a download holds the card, it's answering
     if (this->lock()) {
       ok = this->card_ != nullptr && sdmmc_get_status(this->card_) == ESP_OK;
       this->unlock();
@@ -271,7 +271,7 @@ FILE *SdLogger::open_day_file_(const std::string &path) {
     // Configuration changed today: keep the old file under a new name.
     for (int i = 1; i < MAX_RENAMES; i++) {
       const std::string alt = path.substr(0, path.size() - 4) + "-" + std::to_string(i) + ".rlg";
-      struct stat st {};
+      struct stat st{};
       if (stat(alt.c_str(), &st) != 0) {
         rename(path.c_str(), alt.c_str());
         ESP_LOGW(TAG, "Log layout changed; kept the old file as %s", alt.c_str());
@@ -291,7 +291,7 @@ FILE *SdLogger::open_day_file_(const std::string &path) {
 /// Writes the batch into today's file. Card lock held.
 bool SdLogger::write_day_() {
   const std::string path = std::string(SD_LOG_DIR) + "/" + rlog::day_file(this->batch_day_);
-  struct stat st {};
+  struct stat st{};
   const float free_mb = this->free_mb_.load();
   if (stat(path.c_str(), &st) != 0 && !std::isnan(free_mb) && free_mb < MIN_FREE_MB) {
     ESP_LOGW(TAG, "SD card full: data not logged");

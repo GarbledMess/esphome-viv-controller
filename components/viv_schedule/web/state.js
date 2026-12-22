@@ -5,6 +5,8 @@ export const app = {
   history: null,   // /api/history (last 24 h)
   zone: 0,         // zone shown
   edit: null,      // schedule points being edited for that zone
+  editZone: 0,     // its id
+  editFrom: '',    // and its schedule when the editing started
   dirty: false,    // unsaved schedule changes
   dayView: false,  // long-term chart is showing one day from a search
   openZoneNamed: '',  // a zone just added: opened when it appears

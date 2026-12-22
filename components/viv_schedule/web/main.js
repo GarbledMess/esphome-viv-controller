@@ -75,14 +75,26 @@ function renderLists() {
   renderWatcher(view() === 'tests' && parts[1] === 'test-watcher' ? parts[2] || '' : '');
 }
 
+/** The schedule editor holds the shown zone's schedule: read again if that's another zone now (it was
+ *  removed, or moved in the list) or, with nothing unsaved, if the schedule was changed elsewhere. */
+function loadEdit() {
+  const { zones } = app.state;
+  const at = zones.findIndex((z) => z.id === app.editZone);
+  if (at >= 0) app.zone = at;
+  else if (app.zone >= zones.length) app.zone = 0;
+  const z = zones[app.zone];
+  if (!z || (app.edit && at >= 0 && (app.dirty || app.editFrom === z.schedule))) return;
+  app.edit = z.points.map((p) => ({ ...p }));
+  app.editZone = z.id;
+  app.editFrom = z.schedule;
+  app.dirty = false;
+  renderRows();
+}
+
 function render() {
   renderLog();
   renderSelfTest();
-  if (app.zone >= app.state.zones.length) app.zone = 0;
-  if (!app.edit && app.state.zones[app.zone]) {
-    app.edit = app.state.zones[app.zone].points.map((p) => ({ ...p }));
-    renderRows();
-  }
+  loadEdit();
   renderLists();
   if (zoneTab() === 'history') setTimeout(loadLongTerm, 0);
   drawCharts();
@@ -138,15 +150,16 @@ async function loadStatus() {
     getEntity('text_sensor', 'SCRAM reason'),
     getEntity('text_sensor', 'Alarms'),
   ]);
-  const list = alarmList(alarms?.value);
-  const scram = tripped?.value === true;
+  if (!tripped || !alarms) return;  // not known: what's shown stays, and loadState() says it's offline
+  const list = alarmList(alarms.value);
+  const scram = tripped.value === true;
   $('#banner').hidden = !scram;
   if (scram) {
     setStatus('scram', 'SCRAM tripped');
     $('#bannertext').textContent = reason?.value || 'See the event log for why.';
   } else if (list.length) {
     setStatus('alarm', list.length === 1 ? '1 alarm' : `${list.length} alarms`);
-  } else if (tripped || alarms) {
+  } else {
     setStatus('', 'All OK');
   }
   showAlarms(list);
@@ -203,7 +216,7 @@ initTips();
 initWarning();
 initTheme(redraw);
 initScheduleEditor({ render, reload: loadState });
-initZoneEditor({ reload: loadState });
+initZoneEditor({ reload: () => Promise.all([loadState(), loadHistory()]) });  // its columns follow the zones
 initWatcher({ reload: loadState });
 initHistory();
 initJobs(renderLists);
@@ -216,8 +229,8 @@ initDeviceLog();
 for (const list of document.querySelectorAll('[role=tablist]')) wireTablist(list);
 $('#status').addEventListener('click', () => setAlarmsOpen($('#alarms').hidden));
 $('#bannerreset').addEventListener('click', async () => {
-  await press('SCRAM reset');
-  setTimeout(loadStatus, 1500);
+  if (await press('SCRAM reset')) setTimeout(loadStatus, 1500);
+  else $('#bannertext').textContent = 'Not reset: no answer from the controller.';
 });
 window.addEventListener('resize', redraw);
 window.addEventListener('hashchange', showRoute);

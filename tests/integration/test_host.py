@@ -9,6 +9,8 @@ import asyncio
 import json
 import re
 
+from aioesphomeapi import ClimateMode
+
 from harness import FakeHomeAssistant
 
 
@@ -76,6 +78,57 @@ def test_job_calls_home_assistant_and_checks_it_switched(device):
             ha.set_ha_state("fan.viv_fan", "on")
             await asyncio.sleep(25)  # past the 20 s it has to show
             assert not any("didn't turn on" in line for line in ha.logs), "a feedback fault on the fan job"
+
+    run(scenario())
+
+
+def test_nothing_is_left_on_when_a_job_changes_or_goes(device):
+    """A job pointed at another entity, or removed, switches off what it had on, unless another job wants it."""
+
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+
+            def said(service: str, entity: str) -> bool:
+                return any(
+                    c.service == f"homeassistant.{service}" and dict(c.data).get("entity_id") == entity
+                    for c in ha.calls
+                )
+
+            async def job(name: str, entity: str) -> None:
+                await ha.action("set_job", name=name, definition=f"run=always;do=ha;entity={entity}", enabled=True)
+
+            await asyncio.sleep(6)  # connected a moment ago: it's sent what the jobs have on first
+            await job("One", "switch.a")
+            await ha.wait_for(lambda: said("turn_on", "switch.a"), 20, "switch.a on")
+            await job("One", "switch.b")
+            await ha.wait_for(lambda: said("turn_on", "switch.b"), 20, "switch.b on")
+            assert said("turn_off", "switch.a")
+            await job("Two", "switch.b")
+            await ha.action("remove_job", name="One")
+            await ha.wait_log("Job removed: One")
+            await asyncio.sleep(3)
+            assert not said("turn_off", "switch.b"), "the other job still wants it"
+            await ha.action("remove_job", name="Two")
+            await ha.wait_for(lambda: said("turn_off", "switch.b"), 20, "switch.b off")
+
+    run(scenario())
+
+
+def test_a_tune_stops_with_its_dimmer_and_the_pid_turns_back_on(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            modes = []
+            pid = ha.by_name["Dimmer 2 PID"].key
+            ha.client.subscribe_states(lambda s: modes.append(s.mode) if s.key == pid else None)
+            ha.press("Dimmer 2 retune now")
+            await ha.wait_state("Dimmer 2 autotune running", True, timeout=40)
+            ha.select("Dimmer 2 mode", "Off")
+            await ha.wait_state("Dimmer 2 autotune running", False, timeout=20)
+            ha.select("Dimmer 2 mode", "Auto")
+            await asyncio.sleep(3)
+            ha.client.climate_command(pid, mode=ClimateMode.OFF)
+            await ha.wait_for(lambda: ClimateMode.OFF in modes, 5, "the PID off")
+            await ha.wait_for(lambda: modes[-1] == ClimateMode.HEAT, 10, "the PID on again")
 
     run(scenario())
 

@@ -9,13 +9,6 @@ using namespace esphome::viv_core;
 using jobs::Limits;
 
 namespace {
-struct Heard : ListPublisher {
-  std::vector<std::string> said;
-  void added(uint16_t id) override { this->said.push_back("added " + std::to_string(id)); }
-  void changed(uint16_t id) override { this->said.push_back("changed " + std::to_string(id)); }
-  void removed(uint16_t id) override { this->said.push_back("removed " + std::to_string(id)); }
-};
-
 JobDef job(const std::string &text, bool enabled = true) {
   JobDef j;
   j.text = text;
@@ -89,19 +82,6 @@ TEST_CASE("job list: the old job slots are imported once, each keeping its numbe
   lim.jobs = l.named();
   CHECK(jobs::parse_job(l.find(3)->text, lim).valid);  // "job1" still means Lights
   CHECK(lim.jobs[0].name == "Lights");
-}
-
-TEST_CASE("job list: publishers hear of each change") {
-  JobList l;
-  Heard heard;
-  l.add_publisher(&heard);
-  uint16_t a = 0;
-  REQUIRE(l.add(job("run=always;do=aux1", false), &a).empty());
-  REQUIRE(l.set_enabled(a, true).empty());
-  REQUIRE(l.set_enabled(a, true).empty());  // no change: nothing said
-  REQUIRE(l.set_text(a, "run=always;do=aux2").empty());
-  REQUIRE(l.remove(a).empty());
-  CHECK(heard.said == std::vector<std::string>{"added 1", "changed 1", "changed 1", "removed 1"});
 }
 
 TEST_CASE("jobs engine: follows the list by id, keeping each job's state") {

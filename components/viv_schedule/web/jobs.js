@@ -196,6 +196,13 @@ function runLength(text) {
   return [dur[1], dur[2] === 'm' ? 'm' : 's'];
 }
 
+/** "90", "30s" or "2h" -> minutes, for the fields that are in minutes. */
+function minutes(text) {
+  const t = /^(\d+(?:\.\d+)?)([smh]?)$/.exec(text || '');
+  if (!t) return text;
+  return String(Number(t[1]) * ({ s: 1 / 60, h: 60 }[t[2]] ?? 1));
+}
+
 /** if= text -> { src, entity, op, threshold }. */
 function condition(text) {
   let cond = (text || '').trim();
@@ -233,7 +240,7 @@ function fillEditor(text) {
   setVal('#jfrom', f.from);
   setVal('#jto', f.to);
   setVal('#jat', spaced(f.at));
-  setVal('#jevery', f.every);
+  setVal('#jevery', minutes(f.every));
   setVal('#jfor', forValue);
   $('#jforu').value = forUnit;
   $('#jsrc').value = cond.src;
@@ -245,8 +252,8 @@ function fillEditor(text) {
   refreshEditor();
   setVal('#jthr', cond.threshold);
   setVal('#jhys', f.hys);
-  setVal('#jmax', f.max);
-  setVal('#jrest', f.rest);
+  setVal('#jmax', minutes(f.max));
+  setVal('#jrest', minutes(f.rest));
   setVal('#jent', f.entity);
   setVal('#jstart', f.start);
   setVal('#jstop', f.stop);
@@ -340,17 +347,24 @@ function statusChip(job) {
   return h('span', { class: cls }, job.status);
 }
 
+/** A change made in the list itself: if it's refused, says why and shows the job as it was. */
+async function changeJob(job, change) {
+  const error = await postJob({ op: 'edit', id: job.id, ...change });
+  if (error) renderJobs();
+  $('#jfail').textContent = error && `${job.name}: ${error}`;
+}
+
 function jobControls(job) {
   if (!job) return [];
   const enabled = h('label', { class: 'item-on' }, h('input', {
     type: 'checkbox',
     checked: job.en,
     'aria-label': `${job.name} on`,
-    onchange: (ev) => postJob({ op: 'edit', id: job.id, en: ev.target.checked ? 1 : 0 }),
+    onchange: (ev) => changeJob(job, { en: ev.target.checked ? 1 : 0 }),
   }), 'On');
   const runNow = !job.status.startsWith('Error') && h('button', {
     class: 'btn x go', title: 'Run once now', 'aria-label': `Run ${job.name} once now`,
-    onclick: () => postJob({ op: 'edit', id: job.id, run: 1 }),
+    onclick: () => changeJob(job, { run: 1 }),
   }, icon('play'));
   return [statusChip(job), enabled, runNow];
 }

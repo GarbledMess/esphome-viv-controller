@@ -4,7 +4,7 @@
 // save as soon as they change. A setting the device doesn't have is left out, and so is a card
 // with nothing to show (the box sensor, when it isn't fitted).
 
-import { $, fill, h, tip } from './dom.js';
+import { $, fill, h, showSaved, tip } from './dom.js';
 import { getEntity, press, setNumber, setSelect, setSwitch } from './entities.js';
 import { refreshWatcherLine, watcherPanel } from './watcher.js';
 
@@ -40,7 +40,7 @@ export const TESTS = [
     id: 'weld',
     title: 'Welded SCRAM relay',
     what: 'Finds an emergency cut-off relay that has stuck closed and can no longer cut the power. It looks for mains still reaching the dimmer when the relay is open: at every start, after every trip, in the relay self-test, and whenever nothing needs power.',
-    faultSensor: 'SCRAM relay fault',
+    fault: /SCRAM relay stuck closed/,
     settings: [
       select('Welded SCRAM relay', 'If it welds', 'If you keep heating, only the watcher (if you\'ve fitted one) can still cut the power in an emergency, until you replace the relay.'),
     ],
@@ -109,7 +109,7 @@ export const TESTS = [
     id: 'watcher',
     title: 'Independent watcher',
     what: 'A second, separate safety controller with its own cut-off relay. It listens to the same probes and cuts the power by itself if a zone overheats, a probe goes quiet, or this controller stops working.',
-    fault: /Watcher/,
+    fault: /watcher/i,
     settings: [
       toggle('Independent watcher fitted', 'Fitted', 'Only turn this on if you\'ve built one in. Without it, nothing will heat.'),
       number('Watcher box cut-off', 'Controller box cut-off', 'if the watcher has its own box sensor'),
@@ -121,13 +121,13 @@ export const TESTS = [
 const DOMAIN = { number: 'number', select: 'select', switch: 'switch' };
 const domainOf = (s) => s.domain || DOMAIN[s.kind];
 const cards = new Map(); // test id -> { card, chip, rows: Map(name -> row) }
-let alarms = '';
+let alarms = null; // the "Alarms" text, null while it isn't known
 
 function setSaved(row, ok) {
-  row.saved.textContent = ok ? 'Saved' : 'Not saved';
-  row.saved.className = ok ? 'saved' : 'saved err';
-  clearTimeout(row.timer);
-  row.timer = setTimeout(() => { row.saved.textContent = ''; }, ok ? 2500 : 6000);
+  showSaved(row.saved, ok);
+  if (ok || !row.last) return;
+  row.input.blur(); // or it would go on showing the change
+  showEntity(row, row.last);
 }
 
 function numberControl(s, row) {
@@ -210,8 +210,7 @@ function buildCard(test) {
     h('div', { class: 'card-head' }, h('h3', {}, test.title), chip),
     h('p', { class: 'what' }, test.what),
     rows.size ? h('div', { class: 'settings' }, [...rows.values()].map((r) => r.el)) : null,
-    test.extra ? test.extra() : null,
-    test.note ? h('p', { class: 'note' }, test.note) : null);
+    test.extra ? test.extra() : null);
   cards.set(test.id, { card, chip, rows, faulty: false });
   return card;
 }
@@ -232,27 +231,27 @@ function showSelect(row, e) {
 }
 
 function showEntity(row, e, s) {
+  row.last = e;
   if (row.kind === 'reading') row.input.textContent = s.show(e.value);
   else if (row.kind === 'number') showNumber(row, e);
   else if (row.kind === 'select') showSelect(row, e);
   else if (document.activeElement !== row.input) row.input.checked = e.value === true;
 }
 
+const CHIPS = { ok: 'OK', off: 'Off', fault: 'Found a fault', unknown: '–' };
+
+function setChip(chip, state) {
+  chip.textContent = CHIPS[state];
+  chip.className = `chip ${state}`;
+}
+
 function refreshChip(test) {
   const c = cards.get(test.id);
-  const off = test.enabled && c.rows.get(test.enabled)?.input.checked === false;
-  const faulty = c.faulty || (test.fault && test.fault.test(alarms));
-  let text = 'OK';
-  let cls = 'chip ok';
-  if (off) {
-    text = 'Off';
-    cls = 'chip off';
-  } else if (faulty) {
-    text = 'Found a fault';
-    cls = 'chip fault';
-  }
-  c.chip.textContent = text;
-  c.chip.className = cls;
+  let state = 'ok';
+  if (alarms === null || c.faulty === null) state = 'unknown';
+  else if (test.enabled && c.rows.get(test.enabled)?.input.checked === false) state = 'off';
+  else if (c.faulty || test.fault?.test(alarms)) state = 'fault';
+  setChip(c.chip, state);
 }
 
 async function refreshTest(test) {
@@ -260,6 +259,11 @@ async function refreshTest(test) {
   const found = await Promise.all(
     test.settings.map(async (s) => [s, await getEntity(domainOf(s), s.name, s.kind !== 'reading')]),
   );
+  if (test.faultSensor) c.faulty = (await getEntity('binary_sensor', test.faultSensor))?.value ?? null;
+  if (found.some(([, e]) => e === undefined)) { // no answer: leave the settings as they are
+    refreshChip(test);
+    return;
+  }
   let any = false;
   for (const [s, e] of found) {
     const row = c.rows.get(s.name);
@@ -270,7 +274,6 @@ async function refreshTest(test) {
     }
   }
   if (test.optional) c.card.hidden = !any;
-  if (test.faultSensor) c.faulty = (await getEntity('binary_sensor', test.faultSensor))?.value === true;
   refreshDisabled(test);
 }
 
@@ -278,10 +281,9 @@ async function refreshTest(test) {
 async function refreshProof() {
   const e = await getEntity('text_sensor', 'Self-test');
   const text = e && typeof e.value === 'string' ? e.value : '';
-  const chip = $('#proofchip');
-  const ok = !text || /^All OK/i.test(text);
-  chip.textContent = ok ? 'OK' : 'Found a fault';
-  chip.className = ok ? 'chip ok' : 'chip fault';
+  let state = 'unknown';
+  if (text) state = /^All OK/i.test(text) ? 'ok' : 'fault';
+  setChip($('#proofchip'), state);
   $('#proofresult').textContent = text ? `Last result: ${text}` : '';
 }
 
@@ -289,7 +291,7 @@ let visible = false;
 
 export async function refreshTests() {
   if (!visible) return;
-  alarms = (await getEntity('text_sensor', 'Alarms'))?.value || '';
+  alarms = (await getEntity('text_sensor', 'Alarms'))?.value ?? null;
   await Promise.all([refreshProof(), refreshWatcherLine(), ...TESTS.map(refreshTest)]);
 }
 

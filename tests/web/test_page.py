@@ -1081,3 +1081,73 @@ def test_dimmers_relays_and_probes_are_given_names(page, mock):
     device.state["relays"][relay - 1]["label"] = "Relay 2"
     device.probe_names.clear()
     device.state["ha"]["behind"] = False
+
+
+def test_schedule_editor_follows_its_zone(page, mock):
+    """The editor shows the open zone's own schedule, also when that's changed elsewhere, and never
+    what it held for a zone that has gone."""
+    _, device = mock
+    before = [dict(z) for z in device.state["zones"]]
+    first, second = device.state["zones"][:2]
+    go(page, "zones")
+    page.click(f"#zone-{first['id']} .item-toggle")
+    page.wait_for_selector("#rows input[type=number]")
+
+    first["schedule"], first["points"] = "00:00=26", [{"m": 0, "t": 26, "s": "linear", "r": 0}]
+    page.wait_for_function("document.querySelector('#rows input[type=number]').value === '26'", timeout=15000)
+
+    second["schedule"], second["points"] = "00:00=22", [{"m": 0, "t": 22, "s": "linear", "r": 0}]
+    device.state["zones"].remove(first)
+    page.wait_for_selector(f"#zone-{first['id']}", state="detached", timeout=15000)
+    page.click(f"#zone-{second['id']} .item-toggle")
+    page.wait_for_selector("#rows input[type=number]")
+    assert page.input_value("#rows input[type=number]") == "22"
+    page.click("#save")
+    page.wait_for_function("document.querySelector('#msg').textContent === 'Saved'")
+    _path, sent = next(p for p in reversed(device.posts) if p[0] == "/api/schedule")
+    assert sent["zone"] == str(second["id"])
+    assert sent["s"].startswith("00:00=22")
+    device.state["zones"][:] = before
+
+
+def test_job_limits_with_units_survive_the_editor(page, mock):
+    _, device = mock
+    job = device.jobs[0]
+    before = job["def"]
+    job["def"] = "name=Mist;run=always;max=2h;rest=30s;do=relay1"
+    go(page, "jobs")
+    page.wait_for_selector(f"#job-{job['id']} .item-sub:has-text('all the time')", timeout=15000)
+    open_job(page, job["id"])
+    assert page.input_value("#jmax") == "120"
+    assert page.input_value("#jrest") == "0.5"
+    assert ";max=120;rest=0.5;" in page.input_value("#jraw")
+    job["def"] = before
+
+
+def test_controller_not_answering(browser, mock):
+    """Nothing says OK or Saved when the controller can't be reached."""
+    base, _ = mock
+    page = browser.new_page()
+    page.add_init_script(path=ACCEPTED)
+    page.goto(f"{base}/#tests/test-runaway")
+    page.wait_for_function("document.querySelector('#test-runaway .chip').textContent === 'OK'")
+    go(page, "dimmers")
+    page.click("#dimmer-1 .item-toggle")
+    tick = page.locator("#dimmer-1-body .links input").first
+    was = tick.is_checked()
+    page.route("**/*", lambda route: route.abort())
+    tick.click()
+    page.wait_for_function("document.querySelector('#dimmer-1-body .links .saved').textContent.includes('no answer')")
+    assert tick.is_checked() == was
+    go(page, "tests")
+    page.wait_for_function("document.querySelector('#test-runaway .chip').textContent === '–'")
+    page.wait_for_function("document.querySelector('#status').textContent === 'Offline'", timeout=15000)
+    page.close()
+
+
+def test_lost_watcher_shows_on_its_card(page, mock):
+    _, device = mock
+    device.entities[("text_sensor", "Alarms")]["value"] = "No contact with the watcher, by wire or Wi-Fi"
+    go(page, "tests")
+    page.wait_for_function("document.querySelector('#test-watcher .chip').textContent === 'Found a fault'")
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"

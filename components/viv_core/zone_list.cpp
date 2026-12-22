@@ -164,7 +164,6 @@ std::string ZoneList::add(ZoneDef z, uint16_t *id) {
   this->zones_.push_back(z);
   if (id != nullptr)
     *id = z.id;
-  this->notify_(&ListPublisher::added, z.id);
   return "";
 }
 
@@ -177,7 +176,6 @@ std::string ZoneList::update(const ZoneDef &z) {
   mine = z;
   mine.name = trimmed_name(z.name);
   mine.watch_cut = cut;
-  this->notify_(&ListPublisher::changed, z.id);
   return "";
 }
 
@@ -190,7 +188,6 @@ std::string ZoneList::set_watch_cut(uint16_t id, float cut) {
   if (!err.empty())
     return err;
   z.watch_cut = cut;
-  this->notify_(&ListPublisher::changed, id);
   return "";
 }
 
@@ -208,7 +205,6 @@ std::string ZoneList::remove(uint16_t id, std::vector<int> *unlinked) {
       unlinked->push_back(static_cast<int>(h));
   }
   this->zones_.erase(this->zones_.begin() + i);
-  this->notify_(&ListPublisher::removed, id);
   return "";
 }
 
@@ -236,16 +232,18 @@ bool ZoneList::linked(int h, uint16_t id) const {
   return std::find(l.begin(), l.end(), id) != l.end();
 }
 
+bool ZoneList::heated(uint16_t id) const {
+  for (int h = 0; h < this->heaters(); h++)
+    if (this->linked(h, id))
+      return true;
+  return false;
+}
+
 IndexSet ZoneList::link_indices(int h) const {
   IndexSet s;
   for (const uint16_t id : this->links(h))
     s.add(this->index_of(id));
   return s;
-}
-
-void ZoneList::notify_(void (ListPublisher::*what)(uint16_t), uint16_t id) const {
-  for (ListPublisher *p : this->publishers_)
-    (p->*what)(id);
 }
 
 }  // namespace esphome::viv_core

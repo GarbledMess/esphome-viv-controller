@@ -79,8 +79,8 @@ bool parse_float(const std::string &s, float &out) {
   return end != nullptr && *end == '\0' && std::isfinite(out);
 }
 
-/// HH:MM -> minute of day (24:00 = 00:00).
-bool parse_hhmm(const std::string &s, int &m) {
+/// HH:MM -> minute of day; 24:00 is `midnight`.
+bool parse_hhmm(const std::string &s, int &m, int midnight = 0) {
   const std::string t = trim(s);
   int h = 0;
   int mi = 0;
@@ -89,7 +89,7 @@ bool parse_hhmm(const std::string &s, int &m) {
     return false;
   if (h < 0 || h > 24 || mi < 0 || mi > 59 || (h == 24 && mi != 0))
     return false;
-  m = (h * 60 + mi) % MINUTES_PER_DAY;
+  m = h == 24 ? midnight : h * 60 + mi;
   return true;
 }
 
@@ -116,28 +116,19 @@ bool parse_duration(const std::string &s, uint32_t unit_s, uint32_t &out) {
     t.pop_back();
   }
   float v = 0;
-  if (!parse_float(t, v) || v < 0 || v > static_cast<float>(MAX_DURATION_S))
+  if (!parse_float(t, v) || v < 0 || v * static_cast<float>(mult) > static_cast<float>(MAX_DURATION_S))
     return false;
   out = static_cast<uint32_t>(lroundf(v * static_cast<float>(mult)));
   return true;
 }
 
-/// "7" -> 7, if it's 1..max (one or two digits).
-bool parse_index(const std::string &digits, int max, int &n) {
-  if (digits.empty() || digits.size() > 2 ||
-      !std::all_of(digits.begin(), digits.end(), [](char c) { return isdigit(static_cast<unsigned char>(c)); }))
-    return false;
-  n = std::stoi(digits);
-  return n >= 1 && n <= max;
-}
-
-/// "12" -> 12: a zone or job id, 1..65535 (up to five digits).
-bool parse_id(const std::string &digits, int &n) {
+/// "12" -> 12, if it's 1..max (up to five digits: a zone or job id by default).
+bool parse_id(const std::string &digits, int &n, int max = UINT16_MAX) {
   if (digits.empty() || digits.size() > 5 ||
       !std::all_of(digits.begin(), digits.end(), [](char c) { return isdigit(static_cast<unsigned char>(c)); }))
     return false;
   n = std::stoi(digits);
-  return n >= 1 && n <= UINT16_MAX;
+  return n >= 1 && n <= max;
 }
 
 bool has_id(const std::vector<Named> &list, int id) {
@@ -154,7 +145,7 @@ std::string name_in(const std::vector<Named> &list, int id, const char *prefix) 
 
 /// Points "x=y,x=y": time-of-day x "08:00=70,20:00=85" or numeric "0=30,3=100", sorted by input.
 template <typename X>
-bool parse_points(const std::string &text, bool by_time, std::vector<std::pair<X, float>> &out) {
+bool parse_points(const std::string &text, bool by_time, std::vector<std::pair<X, float>> &out, int end_of_day = 0) {
   for (const std::string &p : split(text, ',')) {
     std::string xs;
     std::string ys;
@@ -164,7 +155,7 @@ bool parse_points(const std::string &text, bool by_time, std::vector<std::pair<X
     if (!split_pair(p, xs, ys, true) || !parse_float(ys, y))
       return false;
     if (by_time) {
-      if (!parse_hhmm(xs, m))
+      if (!parse_hhmm(xs, m, end_of_day))
         return false;
       x = static_cast<float>(m);
     } else if (!parse_float(xs, x)) {
@@ -231,7 +222,7 @@ bool parse_ha(const std::string &t, Job &j, Source &s, std::string &err) {
 /// "<now>N" (relay2, d1), or as jobs written by earlier firmware have it ("<before>N": aux2, h1).
 bool parse_output(const std::string &t, const char *now, const char *before, int count, int &n) {
   for (const std::string prefix : {now, before})
-    if (starts_with(t, prefix.c_str()) && parse_index(t.substr(prefix.size()), count, n))
+    if (starts_with(t, prefix.c_str()) && parse_id(t.substr(prefix.size()), n, count))
       return true;
   return false;
 }
@@ -364,8 +355,8 @@ bool parse_times(const Fields &f, Job &j, std::string &err) {
     return true;
   uint32_t s = 0;
   if (!parse_duration(field(f, "every"), SECONDS_PER_MINUTE, s) || s < SECONDS_PER_MINUTE ||
-      s % SECONDS_PER_MINUTE != 0) {
-    err = "every: whole minutes, at least 1";
+      s % SECONDS_PER_MINUTE != 0 || s > MINUTES_PER_DAY * SECONDS_PER_MINUTE) {
+    err = "every: whole minutes, 1 to 1440 (a day)";
     return false;
   }
   j.every = static_cast<int>(s / SECONDS_PER_MINUTE);
@@ -558,7 +549,7 @@ bool parse_level(const Fields &f, const Limits &lim, Job &j, std::string &err) {
   const bool by_time = src == "time";
   if (!parse_level_source(src, lim, j, err))
     return false;
-  if (!parse_points(level.substr(colon + 1), by_time, j.level_pts) || j.level_pts.size() < 2) {
+  if (!parse_points(level.substr(colon + 1), by_time, j.level_pts, MINUTES_PER_DAY) || j.level_pts.size() < 2) {
     err = by_time ? "level: at least two time points, e.g. 07:00=0,08:00=100"
                   : "level: at least two points, e.g. 0=30,3=100";
     return false;
@@ -876,9 +867,12 @@ void Engine::set_def(int i, const std::string &text) {
     return;
   if (this->set_[i] && text == this->text_[i])
     return;  // republished unchanged: keep its state
+  const bool same = this->text_[i] == text;
   this->set_[i] = true;
   this->text_[i] = text;
   this->jobs_[i] = parse_job(text, this->limits_);
+  if (same)
+    return;  // only read again because a zone or job was renamed: keep its state
   auto &s = this->st_[i];
   s.cond = false;
   s.max_latched = false;
