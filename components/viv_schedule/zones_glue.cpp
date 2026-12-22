@@ -286,20 +286,57 @@ int VivSchedule::free_history_slot_() const {
   return -1;
 }
 
+/// Empties `count` columns of the history ring from `first`.
+void VivSchedule::clear_history_(int first, int count) {
+  if (this->hist_ == nullptr)
+    return;
+  for (int r = 0; r < HISTORY_SLOTS; r++) {
+    float *row = this->hist_ + static_cast<ptrdiff_t>(r) * this->hist_series_ + first;
+    std::fill(row, row + count, NAN);
+  }
+}
+
+/// Where a probe's readings are in the history ring, or -1.
+int VivSchedule::probe_column_(uint8_t address) const {
+  const auto it = std::find(this->hist_probes_.begin(), this->hist_probes_.end(), address);
+  return it == this->hist_probes_.end()
+             ? -1
+             : 2 * MAX_ZONES + this->heater_count_ + static_cast<int>(it - this->hist_probes_.begin());
+}
+
+/// Gives each probe with a reading of its own (ZoneList::probes_apart) a column: its own if it has one,
+/// else one nobody uses now, emptied. There are as many columns as probes there can be in zones.
+void VivSchedule::claim_probe_columns_() {
+  const std::vector<uint8_t> wanted = this->zones_.probes_apart();
+  for (uint8_t &a : this->hist_probes_)
+    if (std::find(wanted.begin(), wanted.end(), a) == wanted.end())
+      a = 0;
+  for (const uint8_t a : wanted) {
+    const auto free = std::find(this->hist_probes_.begin(), this->hist_probes_.end(), 0);
+    if (this->probe_column_(a) >= 0 || free == this->hist_probes_.end())
+      continue;
+    *free = a;
+    this->clear_history_(this->probe_column_(a), 1);
+  }
+}
+
+/// A zone's probe, as last seen (no readings if it isn't one).
+ZoneRuntime::Probe VivSchedule::probe_now_(uint8_t address) const {
+  for (const ZoneRuntime &z : this->zrt_)
+    for (const ZoneRuntime::Probe &p : z.probes)
+      if (p.address == address)
+        return p;
+  return {address, NAN, NAN};
+}
+
 /// The runtime entry of a zone now in the list (loaded or just added): its schedule (stored, or
 /// `schedule`) and a pair of history columns, cleared of whoever had them before.
 ZoneRuntime VivSchedule::make_runtime_(uint16_t id, const std::string &schedule) {
   ZoneRuntime rt;
   rt.id = id;
   rt.slot = this->free_history_slot_();
-  if (this->hist_ != nullptr && rt.slot >= 0) {
-    for (int r = 0; r < HISTORY_SLOTS; r++) {
-      float *row = this->hist_ + static_cast<ptrdiff_t>(r) * this->hist_series_;
-      const auto col = static_cast<size_t>(rt.slot) * 2;
-      row[col] = NAN;
-      row[col + 1] = NAN;
-    }
-  }
+  if (rt.slot >= 0)
+    this->clear_history_(rt.slot * 2, 2);
   this->load_schedule_(rt, schedule);
   return rt;
 }
@@ -397,6 +434,17 @@ static std::string spoken(const std::vector<uint8_t> &probes) {
   return text;
 }
 
+/// For the event log: the SD card log's columns are fixed at start-up, and something isn't in them.
+std::string VivSchedule::sd_note_() const {
+  const auto missing = [](const auto &wanted, const auto &have, const auto &id) {
+    return std::any_of(wanted.begin(), wanted.end(),
+                       [&](const auto &w) { return std::find(have.begin(), have.end(), id(w)) == have.end(); });
+  };
+  const bool behind = missing(this->zones_.zones(), this->sd_zone_ids_, [](const ZoneDef &z) { return z.id; }) ||
+                      missing(this->zones_.probes_apart(), this->sd_probes_, [](uint8_t a) { return a; });
+  return behind && this->sd_logging_ ? " (in the SD card log from the next restart)" : "";
+}
+
 std::string VivSchedule::apply_zone_add_(const ZoneDef &z) {
   uint16_t id = 0;
   // A new zone starts with the first zone's schedule, so it isn't left cold or at a stranger's.
@@ -412,8 +460,7 @@ std::string VivSchedule::apply_zone_add_(const ZoneDef &z) {
   this->save_zone_index_();
   this->jobs_limits_changed_();
   const ZoneDef *made = this->zones_.find(id);
-  this->log_event("Zone added: " + made->name + ", " + spoken(made->probes) +
-                  (this->sd_zone_ids_.empty() ? "" : " (in the SD card log from the next restart)"));
+  this->log_event("Zone added: " + made->name + ", " + spoken(made->probes) + this->sd_note_());
   return "";
 }
 
@@ -434,7 +481,8 @@ std::string VivSchedule::apply_zone_edit_(const ZoneDef &z) {
   const ZoneDef &after = *this->zones_.find(z.id);
   char limits[48];
   snprintf(limits, sizeof(limits), ", min %.1f C, max %.1f C", after.min, after.max);
-  this->log_event("Zone " + before + " set to: " + after.name + ", " + spoken(after.probes) + limits);
+  this->log_event("Zone " + before + " set to: " + after.name + ", " + spoken(after.probes) + limits +
+                  this->sd_note_());
   return "";
 }
 

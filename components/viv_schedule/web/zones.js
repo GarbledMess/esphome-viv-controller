@@ -4,7 +4,7 @@ import { postForm } from './api.js';
 import { bounds, clearChart, drawChart, hourTicks } from './chart.js';
 import { $, cssVar, fill, h, hm, icon, legendItem } from './dom.js';
 import { clampTarget, scheduleAt, scheduleText, sortedPoints } from './schedule-math.js';
-import { app, seriesClass, seriesVar } from './state.js';
+import { app, probeClass, probeLabel, probesApart, seriesClass, seriesVar } from './state.js';
 
 const MAX_POINTS = 12;
 const MINUTES_PER_DAY = 1440;
@@ -70,7 +70,7 @@ function lampRow(ht, i) {
 /** One of the zone's probes and its reading. */
 function probeRow(p) {
   const humidity = isNum(p.humidity) ? ` · ${p.humidity.toFixed(0)} % RH` : '';
-  return h('div', { class: 'ov-line' }, h('span', {}, p.name || `Probe ${p.address}`),
+  return h('div', { class: 'ov-line' }, h('span', {}, probeLabel(p)),
     isNum(p.temp) ? h('span', { class: 'on' }, fmtTemp(p.temp) + humidity) : h('span', { class: 'bad' }, 'Not reporting'));
 }
 
@@ -181,6 +181,13 @@ export function drawDay() {
   });
 }
 
+/** A probe's own readings in the 24 h history: its columns follow the zones' and the dimmers'. */
+function probeRows(rows, address) {
+  const i = (app.history.probes || []).indexOf(address);
+  const col = 1 + app.state.zones.length * 2 + app.state.heaters.length + i;
+  return i < 0 ? [] : rows.map((r) => [r[0], r[col]]);
+}
+
 export function drawLast24h() {
   const rows = app.history ? app.history.rows.filter((r) => r[0]) : [];
   if (!rows.length) {
@@ -194,14 +201,18 @@ export function drawLast24h() {
   const ticks = hourTicks(x0, x1);
   const temp = rows.map((r) => [r[0], r[1 + col]]);
   const target = rows.map((r) => [r[0], r[2 + col]]);
-  const [lo, hi] = bounds(temp.map((p) => p[1]).concat(target.map((p) => p[1])), 1);
+  const probes = probesApart(app.state.zones[app.zone]);
+  const lines = probes.map((p, i) => ({ pts: probeRows(rows, p.address), c: cssVar(`--${probeClass(i)}`), w: 1.3 }));
+  const [lo, hi] = bounds([temp, target, ...lines.map((s) => s.pts)].flat().map((p) => p[1]), 1);
   drawChart($('#chist'), {
     xmin: x0, xmax: x1, ymin: lo, ymax: hi, unit: '°', xticks: ticks,
     series: [
       { pts: target, c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
-      { pts: temp, c: cssVar('--heat'), w: 2 },
+      { pts: temp, c: cssVar('--heat'), w: 2.5 },
+      ...lines,
     ],
   });
+  fill($('#histprobes'), probes.map((p, i) => legendItem(probeClass(i), probeLabel(p))));
   const firstOutput = app.state.zones.length * 2;
   drawChart($('#cout'), {
     xmin: x0, xmax: x1, ymin: 0, ymax: 100, ystep: 25, unit: '%', xticks: ticks,

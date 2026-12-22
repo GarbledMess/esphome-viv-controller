@@ -3,7 +3,7 @@
 
 import { $, fill, h, show } from './dom.js';
 import { makeItem, syncList } from './lists.js';
-import { app } from './state.js';
+import { app, probeLabel } from './state.js';
 import { go, route, selectTab } from './tabs.js';
 import { fillZoneSettings } from './zoneedit.js';
 import { confirmDiscard, fmtTemp, isNum } from './zones.js';
@@ -22,7 +22,7 @@ function summary(z) {
 function faultChip(z) {
   if (z.fresh === false) return h('span', { class: 'chip fault' }, 'Probe not reporting');
   if (!z.standing_in) return null;
-  const lost = z.probes.filter((p) => !isNum(p.temp)).map((p) => p.name || `Probe ${p.address}`);
+  const lost = z.probes.filter((p) => !isNum(p.temp)).map(probeLabel);
   return h('span', { class: 'chip warn' }, `Carrying on without ${lost.join(', ')}`);
 }
 

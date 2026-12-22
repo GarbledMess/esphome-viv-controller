@@ -74,8 +74,8 @@ void VivSchedule::loop() {
 void VivSchedule::setup() {
   this->heater_count_ = static_cast<int>(this->heaters_.size());
   this->zones_.set_heaters(this->heater_count_);
-  // Two columns (temperature, target) for every zone there could be, then one per heater.
-  this->hist_series_ = 2 * viv_core::MAX_ZONES + this->heater_count_;
+  // Two columns (temperature, target) for every zone there could be, one per heater, one per probe.
+  this->hist_series_ = 2 * viv_core::MAX_ZONES + this->heater_count_ + static_cast<int>(this->hist_probes_.size());
   RAMAllocator<float> falloc;
   RAMAllocator<uint32_t> ualloc;
   this->hist_ = falloc.allocate(static_cast<size_t>(HISTORY_SLOTS) * this->hist_series_);
@@ -165,6 +165,11 @@ void VivSchedule::setup_sd_() {
   }
   for (auto &h : this->heaters_)
     l.names.push_back(h.label + " output");
+  this->sd_probes_ = this->zones_.probes_apart();
+  for (const uint8_t a : this->sd_probes_) {  // by address, so a new name doesn't split its history
+    l.names.push_back("Probe " + std::to_string(a) + " temperature");
+    l.names.push_back("Probe " + std::to_string(a) + " humidity");
+  }
   l.n_values = static_cast<uint16_t>(l.names.size());
   for (auto &r : this->relays_)
     l.names.push_back(r.label);
@@ -177,6 +182,7 @@ void VivSchedule::setup_sd_() {
   l.record_size = rlog::record_size_for(l.n_values, l.n_relays);
   this->sd_.set_layout(l);
   this->sd_.start();
+  this->sd_logging_ = true;
   ESP_LOGI(TAG, "SD log: %d values, %d relays, %d-byte records", l.n_values, l.n_relays, l.record_size);
 }
 #endif
@@ -293,13 +299,17 @@ void VivSchedule::update() {
 }
 
 /// One sample into the RAM history ring: each zone's temperature and target in its slot's two
-/// columns, then every heater's output (hist_series_ = 2 x MAX_ZONES + heaters).
+/// columns, then every heater's output, then the probes of zones with several.
 void VivSchedule::record_history_() {
   if (this->hist_ == nullptr || this->hist_time_ == nullptr)
     return;
+  std::lock_guard<std::mutex> lock(this->lists_mutex_);  // the web server's task reads whose columns they are
+  this->claim_probe_columns_();
   float *row = this->hist_ + static_cast<ptrdiff_t>(this->hist_head_) * this->hist_series_;
-  for (int c = 0; c < 2 * viv_core::MAX_ZONES; c++)
-    row[c] = NAN;
+  std::fill(row, row + this->hist_series_, NAN);
+  for (const uint8_t a : this->hist_probes_)
+    if (a != 0)
+      row[this->probe_column_(a)] = this->probe_now_(a).temp;
   for (const ZoneRuntime &z : this->zrt_) {
     if (z.slot < 0)
       continue;
@@ -347,6 +357,11 @@ void VivSchedule::log_minute_() {
   }
   for (const auto &h : this->heaters_)
     add(state_of(h.output));
+  for (const uint8_t a : this->sd_probes_) {
+    const ZoneRuntime::Probe p = this->probe_now_(a);
+    add(p.temp);
+    add(p.humidity);
+  }
   for (int k = 0; k < static_cast<int>(this->relays_.size()); k++)
     if (this->relays_[k].sw->state)
       rlog::set_relay(rec.data(), l.n_values, k);
@@ -587,6 +602,10 @@ std::string VivSchedule::history_json(int step) {
   }
   for (const HeaterConfig &h : this->heaters_)
     names.add(h.label + " output");
+  JsonArray probes = doc["probes"].to<JsonArray>();  // the addresses of the columns after those
+  for (const uint8_t a : this->hist_probes_)
+    if (a != 0)
+      probes.add(a);
   JsonArray rows = doc["rows"].to<JsonArray>();
   if (this->hist_ != nullptr && this->hist_count_ > 0) {
     // Oldest -> newest, always including the newest sample
@@ -602,15 +621,18 @@ std::string VivSchedule::history_json(int step) {
   return serialize(doc);
 }
 
-/// One history row for the page: the zones' columns in list order, then the heaters.
+/// One history row for the page: the zones' columns in list order, the heaters, then the probes.
 void VivSchedule::add_history_row_(JsonArray row, const float *values) const {
   for (const ZoneRuntime &z : this->zrt_) {
     const auto col = static_cast<size_t>(z.slot) * 2;
     add_number(row, z.slot >= 0 ? values[col] : NAN, 1);
     add_number(row, z.slot >= 0 ? values[col + 1] : NAN, 1);
   }
-  for (int h = 2 * viv_core::MAX_ZONES; h < this->hist_series_; h++)
-    add_number(row, values[h], 1);
+  for (int h = 0; h < this->heater_count_; h++)
+    add_number(row, values[2 * viv_core::MAX_ZONES + h], 1);
+  for (const uint8_t a : this->hist_probes_)
+    if (a != 0)
+      add_number(row, values[this->probe_column_(a)], 1);
 }
 
 const WebAsset *VivSchedule::find_web_asset(const char *path, size_t len) const {

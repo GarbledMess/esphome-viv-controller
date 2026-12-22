@@ -354,6 +354,7 @@ canvas { width: 100%; height: 260px; display: block; }
 }
 
 .legend { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 13px; color: var(--mute); margin-top: 8px; }
+.legend .probes { display: contents; }
 .legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 6px; border-radius: 2px; }
 .sw.acc { background: var(--heat); }
 .sw.warn { background: var(--danger); }

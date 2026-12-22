@@ -57,7 +57,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
   void fake(std::string what, int32_t heater, bool flag);
   bool mains_() const;
   void step_();
-  void log_state_json_();
+  void log_json_(int which);
 
   viv_control::VivControl *controller_{nullptr};
   std::vector<uint8_t> probes_;

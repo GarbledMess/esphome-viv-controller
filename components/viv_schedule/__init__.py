@@ -73,9 +73,10 @@ VivSchedule = viv_schedule_ns.class_("VivSchedule", cg.PollingComponent)
 StartingZone = viv_schedule_ns.struct("StartingZone")
 HaZoneEntities = viv_schedule_ns.struct("HaZoneEntities")
 HaJobEntities = viv_schedule_ns.struct("HaJobEntities")
+HaProbeEntities = viv_schedule_ns.struct("HaProbeEntities")
 JobEnableSwitch = viv_schedule_ns.class_("JobEnableSwitch", switch.Switch)
 JobRunButton = viv_schedule_ns.class_("JobRunButton", button.Button)
-HA_ZONE_SCHEMA, HA_JOB_SCHEMA = ha_items.entity_schemas(JobEnableSwitch, JobRunButton)
+HA_ZONE_SCHEMA, HA_JOB_SCHEMA, HA_PROBE_SCHEMA = ha_items.entity_schemas(JobEnableSwitch, JobRunButton)
 WebEntry = viv_schedule_ns.class_("WebEntry", cg.Component)
 WatcherLink = viv_schedule_ns.class_("WatcherLink")
 WatcherTestSwitch = viv_schedule_ns.class_("WatcherTestSwitch", switch.Switch)
@@ -201,9 +202,8 @@ def _add_ha_items(config):
     # per-item entities, and fingerprint 0, which no real list has, so the page asks for a rebuild.
     data = ha_items.read_lists(source) or {"fingerprint": 0, "zones": [], "jobs": []}
     config = dict(config)
-    config[ha_items.CONF_HA_ZONES], config[ha_items.CONF_HA_JOBS] = ha_items.item_configs(
-        data, HA_ZONE_SCHEMA, HA_JOB_SCHEMA
-    )
+    made = ha_items.item_configs(data, HA_ZONE_SCHEMA, HA_JOB_SCHEMA, HA_PROBE_SCHEMA)
+    config[ha_items.CONF_HA_ZONES], config[ha_items.CONF_HA_JOBS], config[ha_items.CONF_HA_PROBES] = made
     config[ha_items.CONF_BUILT_LISTS] = data["fingerprint"]
     config[CONF_BUILT_NAMES] = entity_names.renamed_from(data)
     return config
@@ -336,6 +336,12 @@ async def _add_ha_entities(var, config):
             await web_section(e, "Zone entities")
         fields = [("id", z[ha_items.CONF_ITEM]), *zip(("temperature", "humidity", "target"), made, strict=True)]
         cg.add(var.add_ha_zone(cg.StructInitializer(HaZoneEntities, *fields, ("probe_fault", fault))))
+    for p in config[ha_items.CONF_HA_PROBES]:
+        made = [await sensor.new_sensor(p[k]) for k in ("temperature", "humidity")]
+        for e in made:
+            await web_section(e, "Zone entities")
+        fields = [("address", p[ha_items.CONF_ITEM]), *zip(("temperature", "humidity"), made, strict=True)]
+        cg.add(var.add_ha_probe(cg.StructInitializer(HaProbeEntities, *fields)))
     for j in config[ha_items.CONF_HA_JOBS]:
         job = j[ha_items.CONF_ITEM]
         running = await binary_sensor.new_binary_sensor(j["running"])

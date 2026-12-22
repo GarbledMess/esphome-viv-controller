@@ -57,8 +57,8 @@ others while it's lost and they stand in. The over-temperature limit is stricter
 when a zone has stopped: any probe still working in it can trip SCRAM.
 
 Humidity is the average of the probes that work, or the chosen one's if heating follows one you pick. The zone's graphs, jobs (`z1t`), the SD card log and
-Home Assistant all use the temperature that heating follows; each probe's own reading is on the
-zone's **Schedule** tab and the **Probes** tab, and isn't logged.
+Home Assistant all use the temperature that heating follows; in a zone with several probes, each probe's
+own reading is logged, graphed (the zone's **History** tab) and in Home Assistant as well.
 
 ## PID tuning: automatic, nothing to do
 
@@ -208,7 +208,7 @@ probes and how it uses them, or change its min and max.
 - **The independent watcher** follows the list by itself (see [watcher.md](watcher.md)): it
   watches the probes of every zone a dimmer heats, sent to it over the wire between them when the zones or links
   change. A probe it stops watching is kept watched for 15 minutes first.
-- **The SD card log's columns** are the zones at start-up: a zone added since is logged from the
+- **The SD card log's columns** are the zones (and the probes of those with several) at start-up: one added since is logged from the
   next restart, and a removed one logs blanks until then.
 
 The controller polls each zone's probe every 5 s itself (function 0x04, registers 0x0001–0x0002:

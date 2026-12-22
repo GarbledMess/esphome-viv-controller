@@ -47,12 +47,18 @@ TODAY = NOW // 86400
 ZONES = ["Hot end", "Cool end", "Basking"]
 NAMES = [f"{z} {what}" for z in ZONES for what in ("temperature", "humidity", "target")]
 NAMES += [f"Lamp {i} output" for i in range(1, 5)]
+PROBE_COLUMNS = len(NAMES)
+LOGGED_PROBES = [2, 8]  # those of a zone with several
+NAMES += [f"Probe {a} {what}" for a in LOGGED_PROBES for what in ("temperature", "humidity")]
 NV = len(NAMES)
 RELAYS = ["SCRAM", "Relay 1", "Relay 2", "Relay 3", "Relay 4"]
 
 
 def value(t: int, i: int) -> float:
     """A believable logged value i at unix time t."""
+    if i >= PROBE_COLUMNS:
+        k = i - PROBE_COLUMNS
+        return round(value(t, k % 2) - 2.5 * (k // 2), 1)
     m = (t % 86400) / 60
     day = t // 86400
     base = 24 + 9 * max(0.0, math.sin((m - 420) / 1440 * 2 * math.pi))
@@ -604,9 +610,10 @@ def history(device: Device) -> dict:
         [t]
         + [x for z in range(zones) for x in (value(t, (z % 3) * 3), value(t, (z % 3) * 3 + 2))]
         + [value(t, 9 + h) for h in range(4)]
+        + [value(t, PROBE_COLUMNS + 2 * i) for i in range(len(LOGGED_PROBES))]
         for t in range(NOW - 86400, NOW, 300)
     ]
-    return {"names": [], "rows": rows}
+    return {"names": [], "probes": LOGGED_PROBES, "rows": rows}
 
 
 def log_files() -> dict:

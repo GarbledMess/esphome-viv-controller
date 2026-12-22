@@ -3,12 +3,11 @@
 
 import { getJson } from './api.js';
 import { fill, h } from './dom.js';
-import { app } from './state.js';
+import { app, probeLabel } from './state.js';
 
 const ADDRESS_MIN = 2;  // 1 is where new probes arrive: never a zone's
 const ADDRESS_MAX = 247;
 
-const label = (p) => p.name || `Probe ${p.address}`;
 const reading = (p) => (typeof p.temp === 'number' ? ` · ${p.temp.toFixed(1)} °C` : '');
 
 export class ProbePicker {
@@ -50,7 +49,7 @@ export class ProbePicker {
 
   /** [address, name] of the chosen ones. */
   names() {
-    return this.offered().filter((p) => this.chosen.includes(p.address)).map((p) => [p.address, label(p)]);
+    return this.offered().filter((p) => this.chosen.includes(p.address)).map((p) => [p.address, probeLabel(p)]);
   }
 
   pick(address, on) {
@@ -78,7 +77,7 @@ export class ProbePicker {
           type: 'checkbox', checked: this.chosen.includes(p.address), dataset: { probe: p.address },
           onchange: (ev) => this.pick(p.address, ev.target.checked),
         }),
-        h('span', {}, label(p) + reading(p))))),
+        h('span', {}, probeLabel(p) + reading(p))))),
       h('div', { class: 'probe-typed' }, h('span', { class: 'msg' }, 'Not plugged in? Add it by address:'), input,
         h('button', { class: 'btn', type: 'button', onclick: () => this.addTyped(input) }, 'Add'),
         h('span', { class: 'msg err', role: 'status' }, this.problem)));

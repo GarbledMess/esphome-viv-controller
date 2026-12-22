@@ -18,6 +18,15 @@ const SERIES = 6;  // dimmer line colours in style.css: --s1 … --s6
 export const isRelay = (r) => /^Relay \d+$/.test(r.name);
 export const relayNumber = (r) => r.name.replace('Relay ', '');
 
+/** What a probe is called, and what the SD card log calls its temperature (by address: names change). */
+export const probeLabel = (p) => p.name || `Probe ${p.address}`;
+export const probeColumn = (p) => `Probe ${p.address} temperature`;
+
+/** Zone `z`'s probes that have lines of their own: with only one, it's the zone's line. */
+export const probesApart = (z) => (z.probes.length > 1 ? z.probes : []);
+
 /** Dimmer i's line colour: its swatch class and the CSS variable. */
 export const seriesClass = (i) => `s${(i % SERIES) + 1}`;
 export const seriesVar = (i) => `--${seriesClass(i)}`;
+/** Probe i's: from the second, as the first is the zone's own line's. */
+export const probeClass = (i) => `s${(i % (SERIES - 1)) + 2}`;

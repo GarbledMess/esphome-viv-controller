@@ -14,6 +14,7 @@ namespace viv_schedule {
 
 static const char *const TAG = "viv_schedule.ha";
 static constexpr uint16_t RELAY_FINGERPRINT_IDS = 1000;  // relays after the heaters
+static constexpr uint16_t PROBE_FINGERPRINT_IDS = 2000;  // then probes
 static const char *const REMOVED = "Removed on the page: rebuild to drop it from Home Assistant";
 
 void JobEnableSwitch::write_state(bool state) {
@@ -38,6 +39,8 @@ uint32_t VivSchedule::lists_fingerprint() const {
   for (size_t i = 0; i < this->relays_.size(); i++)
     if (this->relays_[i].label != this->relays_[i].name)
       named.push_back({static_cast<uint16_t>(RELAY_FINGERPRINT_IDS + i + 1), this->relays_[i].label});
+  for (const uint8_t a : this->zones_.probes_apart())
+    named.push_back({static_cast<uint16_t>(PROBE_FINGERPRINT_IDS + a), this->probe_name(a)});
   return viv_core::lists_fingerprint(zones, this->jobs_list_.named(), named);
 }
 
@@ -56,6 +59,12 @@ std::string VivSchedule::lists_json() {
     JsonObject o = jobs.add<JsonObject>();
     o["id"] = j.id;
     o["name"] = j.name;
+  }
+  JsonArray probes = doc["probes"].to<JsonArray>();
+  for (const uint8_t a : this->zones_.probes_apart()) {
+    JsonObject o = probes.add<JsonObject>();
+    o["id"] = a;
+    o["name"] = this->probe_name(a).empty() ? "Probe " + std::to_string(a) : this->probe_name(a);
   }
   // What the heaters and relays are called: the build names their entities after it.
   JsonArray heaters = doc["heaters"].to<JsonArray>();
@@ -92,14 +101,6 @@ void VivSchedule::ha_job_run(uint16_t id) {
   this->engine_.run_now(i, millis());
 }
 
-/// Every zone and job entity, with what it shows now (every few seconds, with the jobs list).
-void VivSchedule::publish_ha_items_() {
-  for (const HaZoneEntities &e : this->ha_zones_)
-    this->publish_ha_zone_(e);
-  for (const HaJobEntities &e : this->ha_jobs_)
-    this->publish_ha_job_(e);
-}
-
 namespace {
 void publish_if_changed(sensor::Sensor *s, float v) {
   if (s == nullptr)
@@ -114,6 +115,19 @@ void publish_if_changed(text_sensor::TextSensor *s, const std::string &v) {
     s->publish_state(v);
 }
 }  // namespace
+
+/// Every zone and job entity, with what it shows now (every few seconds, with the jobs list).
+void VivSchedule::publish_ha_items_() {
+  for (const HaZoneEntities &e : this->ha_zones_)
+    this->publish_ha_zone_(e);
+  for (const HaProbeEntities &e : this->ha_probes_) {
+    const ZoneRuntime::Probe p = this->probe_now_(e.address);
+    publish_if_changed(e.temperature, p.temp);
+    publish_if_changed(e.humidity, p.humidity);
+  }
+  for (const HaJobEntities &e : this->ha_jobs_)
+    this->publish_ha_job_(e);
+}
 
 /// A zone that's gone reads as no reading (Home Assistant shows "unknown").
 void VivSchedule::publish_ha_zone_(const HaZoneEntities &e) {

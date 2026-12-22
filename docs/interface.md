@@ -45,6 +45,7 @@ The graphs use the last 24 h, kept in RAM at 1-minute resolution, so they reset 
 Adopt the device through the ESPHome integration in the HA UI. No YAML is needed in HA. You get:
 - dimmer outputs, modes, PID settings and **Dimmer N PID** climate entities, relays, SCRAM state and reason, all the settings and tests, and all alarms ("Alarms", "None" when all is well, and "Any alarm")
 - for each **zone**: "<zone> temperature", "<zone> humidity", "<zone> current target" and "<zone> probe fault"
+- for each **probe** of a zone with several: "<probe> temperature" and "<probe> humidity" (with one probe, the zone's are the same thing)
 - for each **job**: "<job> running", "<job> status", "<job> enabled" (a switch) and "<job> run now"
 
 **Zones and jobs in Home Assistant come from a build.** ESPHome makes every entity when the

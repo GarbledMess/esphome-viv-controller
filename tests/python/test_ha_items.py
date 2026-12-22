@@ -55,9 +55,23 @@ def test_unreachable_uses_the_copy_then_nothing(ha_items, monkeypatch):
 
 def test_entities_by_name_bound_to_ids_with_unique_names(ha_items):
     identity = lambda config: config  # noqa: E731 (the entity schemas need a full ESPHome config)
-    zones, jobs = ha_items.item_configs(LISTS, identity, identity)
+    zones, jobs, probes = ha_items.item_configs(LISTS, identity, identity, identity)
+    assert probes == []  # older firmware lists none
     assert [z["item"] for z in zones] == [1, 4]
     assert zones[1]["temperature"] == {"name": "Basking temperature"}
     assert [j["item"] for j in jobs] == [2, 7]
     assert jobs[0]["running"] == {"name": "Lights running"}
     assert jobs[1]["running"] == {"name": "Lights (job 7) running"}  # a second job with the same name
+
+
+def test_probe_entities_by_name_bound_to_addresses(ha_items):
+    identity = lambda config: config  # noqa: E731
+    lists = {
+        **LISTS,
+        "probes": [{"id": 5, "name": "Cool side"}, {"id": 8, "name": "Basking"}, {"id": 9, "name": "Probe 9"}],
+    }
+    _, _, probes = ha_items.item_configs(lists, identity, identity, identity)
+    assert [p["item"] for p in probes] == [5, 8, 9]
+    assert probes[0]["temperature"] == {"name": "Cool side temperature"}
+    assert probes[1]["humidity"] == {"name": "Basking (probe 8) humidity"}  # there's a zone called that
+    assert probes[2]["temperature"] == {"name": "Probe 9 temperature"}

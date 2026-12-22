@@ -146,3 +146,13 @@ TEST_CASE("zone list: probes across every zone are limited to what the bus can p
   CHECK(l.add(z).empty());
   CHECK(l.add(zone("Three", 18)) == "zones can have 16 probes between them at most");
 }
+
+TEST_CASE("zone list: probes have readings of their own only where a zone has several") {
+  ZoneList l;
+  ZoneDef pair = zone("Pair", 5);
+  pair.probes = {5, 8};
+  REQUIRE(l.add(zone("Single", 2)).empty());
+  CHECK(l.probes_apart().empty());
+  REQUIRE(l.add(pair).empty());
+  CHECK(l.probes_apart() == std::vector<uint8_t>{5, 8});
+}

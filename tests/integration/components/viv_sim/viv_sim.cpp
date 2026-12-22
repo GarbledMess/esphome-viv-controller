@@ -46,7 +46,7 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
   else if (what == "box")
     this->box_temp_ = static_cast<float>(heater);
   else if (what == "json")
-    this->log_state_json_();
+    this->log_json_(heater);
   else if (what == "name" && this->schedule_ != nullptr)  // as the page's Dimmers tab names one
     ESP_LOGI(TAG, "name: [%s]", this->schedule_->queue_name("dimmer", heater, flag ? "Basking lamp" : "").c_str());
   else if (what == "watcher_reset" && this->schedule_ != nullptr)  // the page's Reset watcher button
@@ -54,12 +54,15 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
   ESP_LOGW(TAG, ">>> fake %s %d = %d", what.c_str(), (int) heater, (int) flag);
 }
 
-/// The page's /api/state, as the firmware builds it, in pieces short enough for one log line.
-void VivSim::log_state_json_() {
+/// What the firmware answers for /api/state (0), /api/lists (1) or /api/history (2), in pieces short enough
+/// for one log line.
+void VivSim::log_json_(int which) {
   if (this->schedule_ == nullptr)
     return;
   static constexpr size_t PIECE = 200;
-  const std::string json = this->schedule_->state_json();
+  const std::string json = which == 1   ? this->schedule_->lists_json()
+                           : which == 2 ? this->schedule_->history_json(1)
+                                        : this->schedule_->state_json();
   const size_t n = (json.size() + PIECE - 1) / PIECE;
   for (size_t i = 0; i < n; i++)
     ESP_LOGI(TAG, "json %u/%u %s|", static_cast<unsigned>(i + 1), static_cast<unsigned>(n),

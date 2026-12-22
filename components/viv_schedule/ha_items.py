@@ -26,6 +26,7 @@ CONF_HA_ENTITIES_FROM = "ha_entities_from"
 CONF_HOST = "host"
 CONF_HA_ZONES = "ha_zones"
 CONF_HA_JOBS = "ha_jobs"
+CONF_HA_PROBES = "ha_probes"
 CONF_BUILT_LISTS = "built_lists"
 CONF_ITEM = "item"
 CONF_TEMPERATURE = "temperature"
@@ -50,16 +51,23 @@ SOURCE_SCHEMA = cv.Schema(
 
 
 def entity_schemas(switch_class, button_class):
-    """The entities each zone and job gets (the switch and button classes are the component's)."""
-    zone = cv.Schema(
+    """The entities each zone, job and probe gets (the switch and button classes are the component's)."""
+    temperature = sensor.sensor_schema(
+        unit_of_measurement="°C", device_class="temperature", state_class="measurement", accuracy_decimals=1
+    )
+    humidity = sensor.sensor_schema(
+        unit_of_measurement="%", device_class="humidity", state_class="measurement", accuracy_decimals=1
+    )
+    item = cv.int_range(min=1, max=65535)
+    probe = cv.Schema(
         {
-            cv.Required(CONF_ITEM): cv.int_range(min=1, max=65535),
-            cv.Required(CONF_TEMPERATURE): sensor.sensor_schema(
-                unit_of_measurement="°C", device_class="temperature", state_class="measurement", accuracy_decimals=1
-            ),
-            cv.Required(CONF_HUMIDITY): sensor.sensor_schema(
-                unit_of_measurement="%", device_class="humidity", state_class="measurement", accuracy_decimals=1
-            ),
+            cv.Required(CONF_ITEM): item,
+            cv.Required(CONF_TEMPERATURE): temperature,
+            cv.Required(CONF_HUMIDITY): humidity,
+        }
+    )
+    zone = probe.extend(
+        {
             cv.Required(CONF_TARGET): sensor.sensor_schema(
                 unit_of_measurement="°C", device_class="temperature", accuracy_decimals=1
             ),
@@ -68,7 +76,7 @@ def entity_schemas(switch_class, button_class):
     )
     job = cv.Schema(
         {
-            cv.Required(CONF_ITEM): cv.int_range(min=1, max=65535),
+            cv.Required(CONF_ITEM): item,
             cv.Required(CONF_RUNNING): binary_sensor.binary_sensor_schema(icon="mdi:play-circle-outline"),
             cv.Required(CONF_STATUS): text_sensor.text_sensor_schema(
                 icon="mdi:information-outline", entity_category="diagnostic"
@@ -77,7 +85,7 @@ def entity_schemas(switch_class, button_class):
             cv.Required(CONF_RUN_NOW): button.button_schema(button_class, icon="mdi:play"),
         }
     )
-    return zone, job
+    return zone, job, probe
 
 
 def cache_path() -> Path:
@@ -86,7 +94,7 @@ def cache_path() -> Path:
 
 
 def _valid_lists(data) -> bool:
-    items = [*data.get("zones", []), *data.get("jobs", [])] if isinstance(data, dict) else []
+    items = [*data.get("zones", []), *data.get("jobs", []), *data.get("probes", [])] if isinstance(data, dict) else []
     return (
         isinstance(data, dict)
         and isinstance(data.get("fingerprint"), int)
@@ -158,13 +166,15 @@ def _key(name: str) -> str:
     return sanitize(snake_case(name))
 
 
-def _unique(name: str, used: set, job_id: int) -> str:
-    """Entity names must differ: a job with a name already used gets its id added."""
-    return name if _key(name) not in used else f"{name} (job {job_id})"
+def _unique(name: str, used: set, own: str) -> str:
+    """Entity names must differ: a name already used gets what makes this one its `own` added ("job 7")."""
+    unique = name if _key(name) not in used else f"{name} ({own})"
+    used.add(_key(unique))
+    return unique
 
 
-def item_configs(data, zone_schema, job_schema):
-    """The zones' and jobs' entity configs, validated like any other ESPHome entity's."""
+def item_configs(data, zone_schema, job_schema, probe_schema):
+    """The zones', jobs' and probes' entity configs, validated like any other ESPHome entity's."""
     zones = [
         zone_schema(
             {
@@ -180,8 +190,7 @@ def item_configs(data, zone_schema, job_schema):
     used: set = {_key(z["name"]) for z in data["zones"]}
     jobs = []
     for j in data["jobs"]:
-        name = _unique(j["name"], used, j["id"])
-        used.add(_key(name))
+        name = _unique(j["name"], used, f"job {j['id']}")
         jobs.append(
             job_schema(
                 {
@@ -193,4 +202,18 @@ def item_configs(data, zone_schema, job_schema):
                 }
             )
         )
-    return zones, jobs
+    # Each probe of a zone with several. (A controller on older firmware lists none.)
+    used = {_key(z["name"]) for z in data["zones"]}
+    probes = []
+    for p in data.get("probes", []):
+        name = _unique(p["name"], used, f"probe {p['id']}")
+        probes.append(
+            probe_schema(
+                {
+                    CONF_ITEM: p["id"],
+                    CONF_TEMPERATURE: {"name": f"{name} temperature"},
+                    CONF_HUMIDITY: {"name": f"{name} humidity"},
+                }
+            )
+        )
+    return zones, jobs, probes

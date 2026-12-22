@@ -63,6 +63,9 @@ class ZoneList {
   const ZoneDef *find(uint16_t id) const;
   /// The zone with the probe at `address`, or nullptr.
   const ZoneDef *by_address(uint8_t address) const;
+  /// The probes of the zones with more than one: each is logged, graphed and sent to Home Assistant by
+  /// itself. (With one, the zone's reading is the probe's.)
+  std::vector<uint8_t> probes_apart() const;
 
   /// Why `z` can't be added ("" if it can). Its id is ignored.
   std::string check_add(const ZoneDef &z) const;

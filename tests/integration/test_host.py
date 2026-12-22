@@ -284,10 +284,13 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PIECE = re.compile(r"json (\d+)/(\d+) (.*)\|$")
 
 
-async def state_json(ha: FakeHomeAssistant) -> dict:
-    """/api/state as the firmware builds it (viv_sim logs it in pieces)."""
+STATE, LISTS, HISTORY = 0, 1, 2
+
+
+async def state_json(ha: FakeHomeAssistant, which: int = STATE) -> dict:
+    """/api/state (or /api/lists, /api/history) as the firmware builds it (viv_sim logs it in pieces)."""
     ha.logs.clear()
-    await ha.fake("json")
+    await ha.fake("json", which)
     pieces: dict[int, str] = {}
 
     def complete() -> bool:
@@ -343,6 +346,27 @@ def test_a_lost_probe_is_stood_in_for_by_the_zones_other_one(device):
             assert ha.states["SCRAM tripped"] is False
             await ha.fake("silent", 4, False)
             await ha.wait_for(lambda: "Zone 3 probe" not in ha.states.get("Alarms", ""), 30, "the alarm to clear")
+
+    run(scenario())
+
+
+def test_each_probe_of_a_zone_with_several_is_kept_and_listed(device):
+    """Its own column in the 24 h history, and in the list the Home Assistant entities are made from."""
+
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            listed = (await state_json(ha, LISTS))["probes"]
+            assert listed == [{"id": 4, "name": "Probe 4"}, {"id": 5, "name": "Probe 5"}]
+            for _ in range(8):  # a row a minute
+                history = await state_json(ha, HISTORY)
+                if history["rows"] and history["rows"][-1][-1] is not None:
+                    break
+                await asyncio.sleep(10)
+            assert history["probes"] == [4, 5]
+            row = history["rows"][-1]
+            assert len(row) == 1 + len(history["names"]) + 2
+            zone = row[1 + history["names"].index("Zone 3 temperature")]
+            assert zone == max(row[-2:]), "the zone follows the hottest"
 
     run(scenario())
 

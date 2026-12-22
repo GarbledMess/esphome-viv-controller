@@ -429,6 +429,30 @@ def test_long_term_and_search(page):
     assert not page.is_visible("#lback")
 
 
+def test_each_probe_of_a_zone_with_several_has_its_own_line(page, mock):
+    """In the last 24 hours and the long-term history, and by name in the search; with one probe, none."""
+    _, device = mock
+    zone = device.state["zones"][0]
+    before = zone["probes"]
+    zone["probes"] = [
+        {**before[0], "address": 2, "name": "Basking spot"},
+        {**before[0], "address": 8, "name": "", "temp": 27.6},
+    ]
+    go(page, "zones")
+    page.wait_for_function("document.querySelector('#zonelist .item-sub').textContent.includes('2 probes')")
+    open_zone(page, 1, "history")
+    page.wait_for_function("document.querySelector('#histprobes').textContent === 'Basking spotProbe 8'")
+    page.wait_for_function("document.querySelector('#longleg').textContent.includes('Basking spotProbe 8')")
+    readings = page.locator("#qn option").all_inner_texts()
+    assert "Basking spot temperature (probe 2)" in readings
+    assert "Probe 8 humidity" in readings
+    page.select_option("#lr", "90")
+    page.wait_for_function("document.querySelector('#longleg').textContent.includes('Probe 8 max')")
+    zone["probes"] = before
+    open_zone(page, 2, "history")
+    page.wait_for_function("document.querySelector('#histprobes').textContent === ''")
+
+
 def test_log_files_and_relays(page):
     go(page, "logs")
     assert page.is_visible("#lp-events")  # events first

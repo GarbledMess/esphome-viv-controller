@@ -129,6 +129,14 @@ std::string ZoneList::check_fields_(const ZoneDef &z, uint16_t self) const {
   return err.empty() ? check_limits(z) : err;
 }
 
+std::vector<uint8_t> ZoneList::probes_apart() const {
+  std::vector<uint8_t> out;
+  for (const ZoneDef &z : this->zones_)
+    if (z.probes.size() > 1)
+      out.insert(out.end(), z.probes.begin(), z.probes.end());
+  return out;
+}
+
 std::string ZoneList::check_add(const ZoneDef &z) const {
   if (this->size() >= MAX_ZONES)
     return "there are already " + std::to_string(MAX_ZONES) + " zones, the most there can be";

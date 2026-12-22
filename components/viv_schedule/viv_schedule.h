@@ -203,6 +203,13 @@ struct HaZoneEntities {
   binary_sensor::BinarySensor *probe_fault{nullptr};
 };
 
+/// The same for one probe of a zone with several, bound to its address.
+struct HaProbeEntities {
+  uint8_t address{0};
+  sensor::Sensor *temperature{nullptr};
+  sensor::Sensor *humidity{nullptr};
+};
+
 /// A job's on/off, from Home Assistant.
 class JobEnableSwitch : public switch_::Switch {
  public:
@@ -276,6 +283,7 @@ class VivSchedule : public PollingComponent
   // --- Home Assistant entities per zone and job, made at build time (ha_items.cpp) ---
   void add_ha_zone(const HaZoneEntities &e) { this->ha_zones_.push_back(e); }
   void add_ha_job(const HaJobEntities &e) { this->ha_jobs_.push_back(e); }
+  void add_ha_probe(const HaProbeEntities &e) { this->ha_probes_.push_back(e); }
   /// The lists' fingerprint (viv_core::lists_fingerprint) when the firmware was built.
   void set_built_lists(uint32_t fingerprint) {
     this->built_lists_ = fingerprint;
@@ -503,6 +511,11 @@ class VivSchedule : public PollingComponent
   std::string apply_zone_edit_(const viv_core::ZoneDef &z);
   std::string apply_zone_remove_(uint16_t id);
   int free_history_slot_() const;
+  void clear_history_(int first, int count);
+  std::string sd_note_() const;
+  int probe_column_(uint8_t address) const;
+  void claim_probe_columns_();
+  ZoneRuntime::Probe probe_now_(uint8_t address) const;
   void jobs_limits_changed_();
   // Jobs: the list in flash, and running them (jobs_glue.cpp)
   void load_jobs_();
@@ -542,6 +555,7 @@ class VivSchedule : public PollingComponent
   int aux_count_{0};
   std::vector<HaZoneEntities> ha_zones_;
   std::vector<HaJobEntities> ha_jobs_;
+  std::vector<HaProbeEntities> ha_probes_;
   bool ha_items_{false};  // built with ha_entities_from
   uint32_t built_lists_{0};
   bool job_alarm_{false};
@@ -620,7 +634,9 @@ class VivSchedule : public PollingComponent
   std::vector<ZoneRuntime> zrt_;  // same order as zones_
   std::vector<StartingZone> starting_zones_;
   std::function<void(uint16_t)> zone_removing_;
-  std::vector<uint16_t> sd_zone_ids_;                 // the zones in the SD log's columns (fixed at boot)
+  std::vector<uint16_t> sd_zone_ids_;  // the zones in the SD log's columns (fixed at boot)
+  std::vector<uint8_t> sd_probes_;     // and its probe columns
+  bool sd_logging_{false};
   std::map<std::string, ESPPreferenceObject> prefs_;  // by key, made once each
   std::vector<HeaterConfig> heaters_;
   std::function<void(int, const std::string &)> heater_named_;
@@ -645,6 +661,7 @@ class VivSchedule : public PollingComponent
   float *hist_{nullptr};
   uint32_t *hist_time_{nullptr};
   int hist_series_{0};
+  std::array<uint8_t, viv_core::MAX_ZONES> hist_probes_{};  ///< whose reading each probe column holds (0: none)
   int hist_head_{0};
   int hist_count_{0};
 
