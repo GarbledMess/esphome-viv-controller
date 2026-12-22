@@ -46,6 +46,26 @@ def test_relay_proof_test(device):
     run(scenario())
 
 
+def test_a_tune_stops_with_its_dimmer_and_the_pid_turns_back_on(device):
+    # Before any job reads Home Assistant: the controller reconnects for those, and modes would miss it.
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            modes = []
+            pid = ha.by_name["Dimmer 2 PID"].key
+            ha.client.subscribe_states(lambda s: modes.append(s.mode) if s.key == pid else None)
+            ha.press("Dimmer 2 retune now")
+            await ha.wait_state("Dimmer 2 autotune running", True, timeout=40)
+            ha.select("Dimmer 2 mode", "Off")
+            await ha.wait_state("Dimmer 2 autotune running", False, timeout=20)
+            ha.select("Dimmer 2 mode", "Auto")
+            await asyncio.sleep(3)
+            ha.client.climate_command(pid, mode=ClimateMode.OFF)
+            await ha.wait_for(lambda: ClimateMode.OFF in modes, 5, "the PID off")
+            await ha.wait_for(lambda: modes[-1] == ClimateMode.HEAT, 10, "the PID on again")
+
+    run(scenario())
+
+
 def test_job_switches_an_aux_relay(device):
     async def scenario():
         async with FakeHomeAssistant() as ha:
@@ -110,25 +130,6 @@ def test_nothing_is_left_on_when_a_job_changes_or_goes(device):
             assert not said("turn_off", "switch.b"), "the other job still wants it"
             await ha.action("remove_job", name="Two")
             await ha.wait_for(lambda: said("turn_off", "switch.b"), 20, "switch.b off")
-
-    run(scenario())
-
-
-def test_a_tune_stops_with_its_dimmer_and_the_pid_turns_back_on(device):
-    async def scenario():
-        async with FakeHomeAssistant() as ha:
-            modes = []
-            pid = ha.by_name["Dimmer 2 PID"].key
-            ha.client.subscribe_states(lambda s: modes.append(s.mode) if s.key == pid else None)
-            ha.press("Dimmer 2 retune now")
-            await ha.wait_state("Dimmer 2 autotune running", True, timeout=40)
-            ha.select("Dimmer 2 mode", "Off")
-            await ha.wait_state("Dimmer 2 autotune running", False, timeout=20)
-            ha.select("Dimmer 2 mode", "Auto")
-            await asyncio.sleep(3)
-            ha.client.climate_command(pid, mode=ClimateMode.OFF)
-            await ha.wait_for(lambda: ClimateMode.OFF in modes, 5, "the PID off")
-            await ha.wait_for(lambda: modes[-1] == ClimateMode.HEAT, 10, "the PID on again")
 
     run(scenario())
 
