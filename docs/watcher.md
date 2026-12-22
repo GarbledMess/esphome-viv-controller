@@ -1,13 +1,20 @@
 # Independent watcher (optional)
 
+> [!CAUTION]
+> **Mains electricity and heat: this can kill people and animals and start fires.** It's a hobby
+> project, not a certified product. You use it entirely at your own risk, and you alone are
+> responsible for anything that goes wrong. Read the [full warning](../README.md) first.
+
 A second, independent controller: an ESP32-C3 (`packages/viv-watcher.yaml`) with its own relay in series with the SCRAM relay. It covers what the main controller can't check in itself, such as a firmware bug or a wrong setting that leaves the SCRAM relay closed while a zone overheats.
 
 ## What it does
 
 - **How it watches:** it only listens to the RS485 probe bus (it never transmits), tapping the RS485 board's TXD line alongside the main board. It sees every probe answer the main controller sends for, so it needs no probes of its own.
-- **What it watches is automatic:** the probe of every zone that at least one heater heats, and nothing else. A probe no heater uses can't overheat anything, so it's ignored, and an unused or unplugged probe never holds heating up. Link a heater to a zone, or add a zone and link it, and the watcher starts watching its probe; unlink or remove it and the watcher lets it go. Nothing needs turning on or off on the watcher.
+- **What it watches is automatic:** the probes of every zone that at least one dimmer heats, and nothing else. A probe no dimmer uses can't overheat anything, so it's ignored, and an unused or unplugged probe never holds heating up. Link a dimmer to a zone, or add a zone and link it, and the watcher starts watching its probes; unlink or remove it and the watcher lets it go. Nothing needs turning on or off on the watcher. In a zone with several probes it watches each one, all with that zone's cut-off (shown by address: "Hot end #2", "Hot end #5").
+- **A lost probe the others stand in for** ([control.md](control.md#several-probes-in-a-zone)) is taken off the watcher's list, or its 10-minute silence would cut the power although the controller has decided it's safe to carry on. It goes back on the list when it answers again. The zone's other probes are still watched. A lost probe that *can't* be stood in for stays on the list, so the watcher still cuts the power for it.
+- **At most 16 probes** in all, as on the controller.
 - **When it cuts power:** a watched zone at or above its **watcher cut-off**, a watched probe silent for 10 minutes, or the bus quiet for 2 minutes (the main controller has stopped polling). A cut latches, survives restarts, and is cleared with **Reset watcher** (on the controller's page, or in HA or on the watcher's own page). The main controller sees the cut on its "Watcher allows heating" line and trips its own SCRAM too; press SCRAM reset there as well.
-- **At start-up** its relay stays open until it has heard every watched probe and the bus, so heating can't start until it's watching. With no heater linked anywhere there's nothing to protect, so it allows heating without waiting for the bus. Once it has watched a probe, a quiet bus cuts power even if every heater has since been unlinked.
+- **At start-up** its relay stays open until it has heard every watched probe and the bus, so heating can't start until it's watching. With no dimmer linked anywhere there's nothing to protect, so it allows heating without waiting for the bus. Once it has watched a probe, a quiet bus cuts power even if every dimmer has since been unlinked.
 - **Controller box (optional):** with `packages/watcher-box-sensor.yaml` and an AHT20 on its pins 3 and 4, it also cuts power if the controller box reaches its **controller box cut-off** (65 °C by default). With no sensor there, or one that stops answering, heating carries on and the state reads "Allowing heating (no box sensor reading)". See [hardware.md](hardware.md#controller-box-fans-and-sensor-optional).
 - **Proof test:** the main controller's scheduled self-test asks it to open (over the wire from LOLIN pin 42), checks mains is gone from the dimmer, then lets it close again.
 
@@ -72,7 +79,7 @@ The watcher is the independent check, so it doesn't take the controller's word f
 - **A probe added while it's running** has 10 minutes to be heard before it counts as silent, rather than stopping heating at once. At start-up every watched probe must be heard first, as before.
 - Its own cut, latch and reset work as before; the controller can only pass on a reset you ask for.
 
-What it can't do: if the controller is wrong about which heaters heat which zones, the watcher's list is wrong in the same way (15 minutes later, for a probe that's dropped). The hold-off is lost if the watcher restarts during it. Its cut-offs, the bus and silence checks, and its relay are still its own.
+What it can't do: if the controller is wrong about which dimmers heat which zones, the watcher's list is wrong in the same way (15 minutes later, for a probe that's dropped). The hold-off is lost if the watcher restarts during it. Its cut-offs, the bus and silence checks, and its relay are still its own.
 
 ## Wiring
 

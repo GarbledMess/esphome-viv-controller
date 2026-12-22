@@ -242,3 +242,16 @@ TEST_CASE("jobs: what a job may refer to follows the controller's own counts") {
   CHECK_FALSE(parse_job("run=when;if=job9;do=aux1").valid);
   CHECK(parse_job("run=when;if=z1h<60;do=aux1;data=x=1").error == "start, stop, entity and data are for do=ha");
 }
+
+TEST_CASE("jobs: relays and dimmers by their names now, and as earlier firmware wrote them") {
+  for (const char *text : {"run=when;if=d2>50;do=relay3", "run=when;if=h2>50;do=aux3"}) {
+    CAPTURE(text);
+    const Job j = parse_job(text);
+    REQUIRE(j.valid);
+    CHECK(j.target == Target::AUX);
+    CHECK(j.aux == 2);
+    CHECK(j.src.kind == Src::HEAT);
+    CHECK(j.src.idx == 1);
+  }
+  CHECK_FALSE(parse_job("run=always;do=relay9").valid);
+}

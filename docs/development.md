@@ -1,5 +1,10 @@
 # Development
 
+> [!CAUTION]
+> **Mains electricity and heat: this can kill people and animals and start fires.** It's a hobby
+> project, not a certified product. You use it entirely at your own risk, and you alone are
+> responsible for anything that goes wrong. Read the [full warning](../README.md) first.
+
 ## Where things live
 
 ```
@@ -7,7 +12,8 @@ components/                ESPHome external components
   viv_core/                plain C++ logic, no ESPHome headers, unit-tested on a PC
                              controller.cpp runs the controller; zone_guard, lamp_check,
                              relay_check, output_stage, self_tune and buzzer_policy each own one
-                             rule; zone_list and job_list are the page's lists (ids, rules),
+                             rule; zone_probes is one zone's probes: which are lost, and whether
+                             the rest can stand in; zone_list and job_list are the page's lists (ids, rules),
                              probe_poll decides what to ask the probes; schedule, jobs, rlog,
                              watch_logic, watch_config, watch_sync and modbus_sniff serve the
                              other components
@@ -26,7 +32,7 @@ packages/                  ESPHome configuration
   viv-watcher.yaml         the watcher, likewise
   probe-readdress.yaml     the one-off probe re-addressing tool, likewise
   hardware/                the board, the probes' bus and the optional box fans
-  controller/              the controller's entities: core, and one file per heater and aux
+  controller/              the controller's entities: core, and one file per dimmer and
                            relay; vivarium.yaml lists how many of each, and what a new device
                            starts with (zones and jobs are kept on the device)
   standalone/              for the ESPHome command line: network, secrets template, device configs
@@ -39,7 +45,7 @@ tests/
   ci/                      dummy secrets for CI builds
 tools/
   rlog2csv.py              decodes SD card logs on a PC
-  dev/                     repository checks (no embedded languages)
+  dev/                     repository checks (no embedded languages, no compiler warnings)
   web-lint/                ESLint, Stylelint and html-validate for the page
 ```
 
@@ -76,3 +82,21 @@ so check it by hand when changing it, against the host build's source tree.
 
 `.github/workflows/sonar.yml` runs SonarQube analysis and its quality gate once the repository
 has `SONAR_TOKEN` and `SONAR_HOST_URL` secrets; until then it does nothing.
+
+## Messages in a build's output
+
+A firmware build prints a lot of notes and warnings. Our own code has none, and CI fails if that
+changes: `tools/dev/check_build_warnings.py` looks for compiler warnings in `components/viv_*` in
+every firmware and end-to-end build. The rest come from ESPHome, ESP-IDF and CMake. They're harmless,
+and they're left showing, since hiding them could hide a real one:
+
+| Message | Where it's from |
+|---|---|
+| `NOTE: …/Kconfig: … has user-set value n … but is not visible (disabled dependency)`, for about a dozen options (`LWIP_IPV6_AUTOCONFIG`, `MBEDTLS_…`, `MDNS_PREDEF_NETIF_ETH`, `ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1` on the watcher) | ESPHome turns options off to save space, and ESP-IDF points out that each belongs to something that's already off. Off either way |
+| `NOTE: … ESP_INT_WDT_TIMEOUT_MS: Kconfig default value: 300, sdkconfig default value: 800` | Two defaults in ESP-IDF differ, and it says which it used |
+| `NOTE: Kconfig parser version`, `Kconfig defaults policy`, `Processing 6 dependencies`, `Dependencies lock doesn't exist`, `Updating lock file` | ESP-IDF saying what it's doing |
+| `CMake Warning (author) … Policy CMP0225 is not set … ExternalProject_Add(bootloader)`, "for project developers" | ESP-IDF's own build files, with a newer CMake than they were written for |
+
+One warning is meant for you: **"couldn't read the zones and jobs from …"** means the controller
+didn't answer while its firmware was being built, so Home Assistant's per-zone and per-job entities
+come from the last saved copy, or are left out if there isn't one ([interface.md](interface.md#home-assistant)).

@@ -10,7 +10,7 @@
 namespace esphome::viv_core::watch {
 
 static_assert(CUT_OFF_MAX == TRIP_CEILING, "the watcher's top cut-off is the controller's SCRAM ceiling");
-static_assert(MAX_WATCHED == MAX_ZONES, "the watcher can watch every zone");
+static_assert(MAX_WATCHED == MAX_ZONES, "the watcher can watch every zone's probes");
 
 namespace {
 
@@ -123,12 +123,24 @@ bool from_record(const WatchRecord &r, WatchConfig &c) {
   return true;
 }
 
-WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off) {
+std::string watch_name(const ZoneDef &z, uint8_t address) {
+  if (z.probes.size() < 2)
+    return z.name;
+  const std::string number = " #" + std::to_string(address);
+  return z.name.substr(0, WATCH_NAME_MAX - number.size()) + number;
+}
+
+WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
+                              const std::vector<uint8_t> &stood_in) {
   WatchConfig c;
   c.box_cut_off = clamp_box_cut_off(box_cut_off);
-  for (const ZoneDef &z : zones.zones())
-    if (heated(zones, z.id))
-      c.probes.push_back({z.address, z.name, zone_cut_off(z, scram_margin)});
+  for (const ZoneDef &z : zones.zones()) {
+    if (!heated(zones, z.id))
+      continue;
+    for (const uint8_t a : z.probes)
+      if (std::find(stood_in.begin(), stood_in.end(), a) == stood_in.end())
+        c.probes.push_back({a, watch_name(z, a), zone_cut_off(z, scram_margin)});
+  }
   return sanitised(c);
 }
 

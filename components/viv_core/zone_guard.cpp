@@ -7,36 +7,14 @@
 
 namespace esphome::viv_core {
 
-StuckProbe::Change StuckProbe::update(float temp, float power, uint32_t now, const Timing &t) {
-  // NAN never equals itself, so a missing reading restarts the watch.
-  if (std::isnan(temp) || temp != this->value_) {
-    this->value_ = temp;
-    this->since_ = now;
-    this->power_min_ = this->power_max_ = power;
-    if (this->stuck_) {
-      this->stuck_ = false;
-      return Change::UNSTUCK;
-    }
-    return Change::NONE;
-  }
-  this->power_min_ = std::min(this->power_min_, power);
-  this->power_max_ = std::max(this->power_max_, power);
-  if (!this->stuck_ && elapsed(now, this->since_, t.probe_stuck) &&
-      this->power_max_ - this->power_min_ > STUCK_POWER_SWING) {
-    this->stuck_ = true;
-    return Change::STUCK;
-  }
-  return Change::NONE;
-}
-
 std::string ZoneGuard::label_(const ZoneState &s) const {
   return s.name != nullptr ? std::string(s.name) : format("Zone %d", this->zone_ + 1);
 }
 
 Trip ZoneGuard::update(const ZoneState &s, uint32_t now, const Timing &t) {
   Trip trip;
-  const bool reading = s.fresh && !std::isnan(s.temp);
-  // 1. Over-temperature: always armed.
+  // 1. Over-temperature: always armed, on whatever probes are live, even if another is lost.
+  const bool reading = !std::isnan(s.temp);
   const float trip_at = std::min(s.max + s.scram_margin, TRIP_CEILING);
   if (reading && s.temp >= trip_at) {
     trip.trip = true;
@@ -55,7 +33,7 @@ void ZoneGuard::check_lost_(const ZoneState &s, uint32_t now, const Timing &t, T
   const std::string name = this->label_(s);
   if (!s.linked_active || s.fresh) {
     if (this->lost_ && this->lost_reported_)
-      trip.notice = name + " probe reporting again: its heaters resume";
+      trip.notice = name + " probe reporting again: its dimmers resume";
     this->lost_ = false;
     this->lost_reported_ = false;
     return;
@@ -68,13 +46,14 @@ void ZoneGuard::check_lost_(const ZoneState &s, uint32_t now, const Timing &t, T
   }
   if (!elapsed(now, this->lost_since_, t.probe_lost_trip))
     return;
-  const std::string what = name + " probe lost for " + duration(t.probe_lost_trip);
+  const std::string what =
+      name + " " + (s.lost.empty() ? "probe" : s.lost) + " lost for " + duration(t.probe_lost_trip);
   if (s.lost_trips) {
     trip.trip = true;
     trip.reason = what;
   } else if (!this->lost_reported_) {
     this->lost_reported_ = true;
-    trip.notice = what + ": its heaters stay off until it reports again (SCRAM not tripped, as set)";
+    trip.notice = what + ": its dimmers stay off until it reports again (SCRAM not tripped, as set)";
   }
 }
 
@@ -85,8 +64,10 @@ void ZoneGuard::check_runaway_(const ZoneState &s, uint32_t now, const Timing &t
     this->off_ = false;
     return;
   }
-  if (!this->off_) {
+  // Another probe's reading taking over (or a lost one coming back) isn't a rise: start again.
+  if (!this->off_ || this->off_live_ != s.live) {
     this->off_ = true;
+    this->off_live_ = s.live;
     this->off_since_ = now;
     this->off_temp_ = s.temp;
     return;
@@ -99,12 +80,11 @@ void ZoneGuard::check_runaway_(const ZoneState &s, uint32_t now, const Timing &t
   trip.stuck_heater = s.only_heater;
   if (s.only_heater >= 0) {
     const std::string heater =
-        s.only_heater_name != nullptr ? s.only_heater_name : "Heater " + std::to_string(s.only_heater + 1);
-    trip.reason =
-        format("%s dimmer channel stuck on: %s kept rising with it off (%.1f C)", heater.c_str(), name.c_str(), s.temp);
+        s.only_heater_name != nullptr ? s.only_heater_name : "Dimmer " + std::to_string(s.only_heater + 1);
+    trip.reason = format("%s stuck on: %s kept rising with it off (%.1f C)", heater.c_str(), name.c_str(), s.temp);
   } else {
     trip.reason =
-        format("%s rising with all its heaters off (%.1f C): a dimmer channel stuck on", name.c_str(), s.temp);
+        format("%s rising with all its dimmers off (%.1f C): a dimmer channel stuck on", name.c_str(), s.temp);
   }
 }
 

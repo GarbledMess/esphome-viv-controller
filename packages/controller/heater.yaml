@@ -1,10 +1,10 @@
-# One heater: a dimmer channel (dim${n}, from the hardware) with its own PID, regulating on any
-# set of zones. Which zones it heats is set on the page (Heaters: Heats). vars: n (1-based)
+# One dimmer channel (dim${n}, from the hardware) with its own PID, regulating on any
+# set of zones. Which zones it heats is set on the page (Dimmers: Heats). vars: n (1-based)
 
 climate:
   - platform: pid
     id: h${n}_pid
-    name: "Heater ${n} PID"
+    name: "Dimmer ${n} PID"
     sensor: h${n}_ctrl_temp
     default_target_temperature: 25
     heat_output: h${n}_pid_out
@@ -13,7 +13,7 @@ climate:
       max_temperature: 60
       temperature_step: 0.5
     # Gentle defaults, stable across a wide range of vivariums in simulation. The controller
-    # self-tunes each heater and stores proper gains (Heater N PID Kp / Ki). PI only: no Kd.
+    # self-tunes each dimmer and stores proper gains (Dimmer N PID Kp / Ki). PI only: no Kd.
     control_parameters:
       kp: 0.07
       ki: 0.0001
@@ -25,21 +25,21 @@ climate:
 sensor:
   - platform: pid
     climate_id: h${n}_pid
-    name: "Heater ${n} PID error"
+    name: "Dimmer ${n} PID error"
     entity_category: diagnostic
     type: ERROR
 
 select:
   - platform: template
     id: h${n}_mode
-    name: "Heater ${n} mode"
+    name: "Dimmer ${n} mode"
     options: ["Off", "Auto", "Manual"]
     initial_option: "Off"
     optimistic: true
     restore_value: true
   - platform: template
     id: h${n}_regulate
-    name: "Heater ${n} regulates on"
+    name: "Dimmer ${n} regulates on"
     entity_category: config
     options: ["Average of linked zones", "Coolest linked zone", "Hottest linked zone"]
     initial_option: "Hottest linked zone"
@@ -49,7 +49,7 @@ select:
 number:
   - platform: template
     id: h${n}_manual
-    name: "Heater ${n} manual output"
+    name: "Dimmer ${n} manual output"
     unit_of_measurement: "%"
     min_value: 0
     max_value: 100
@@ -59,7 +59,7 @@ number:
     restore_value: true
   - platform: template
     id: h${n}_kp
-    name: "Heater ${n} PID Kp"
+    name: "Dimmer ${n} PID Kp"
     entity_category: config
     min_value: 0
     max_value: 2
@@ -69,7 +69,7 @@ number:
     restore_value: true
   - platform: template
     id: h${n}_ki
-    name: "Heater ${n} PID Ki"
+    name: "Dimmer ${n} PID Ki"
     entity_category: config
     min_value: 0
     max_value: 0.05
@@ -89,25 +89,25 @@ viv_control:
       ki: h${n}_ki
       regulated_temperature:
         id: h${n}_ctrl_temp
-        name: "Heater ${n} regulated temperature"
+        name: "Dimmer ${n} regulated temperature"
         entity_category: diagnostic
       demand: h${n}_pid_out
       output:
         id: h${n}_output
-        name: "Heater ${n} output"
+        name: "Dimmer ${n} output"
       tuning:
-        name: "Heater ${n} autotune running"
+        name: "Dimmer ${n} autotune running"
         entity_category: diagnostic
       lamp_fault:
-        name: "Heater ${n} lamp or dimmer fault"
+        name: "Dimmer ${n} lamp or channel fault"
       cant_reach_target:
-        name: "Heater ${n} can't reach target"
+        name: "Dimmer ${n} can't reach target"
       no_zone_linked:
-        name: "Heater ${n} has no zone linked"
+        name: "Dimmer ${n} has no zone linked"
       retune:
-        name: "Heater ${n} retune now"
+        name: "Dimmer ${n} retune now"
 
 viv_schedule:
   heaters:
-    - name: "Heater ${n}"
+    - name: "Dimmer ${n}"
       output: h${n}_output

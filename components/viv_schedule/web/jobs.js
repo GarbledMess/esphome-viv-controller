@@ -1,7 +1,7 @@
 // Jobs: the list, and an editor that reads and writes the one-line job text (see docs/jobs.md).
 
 import { getJson, postForm } from './api.js';
-import { $, $$, fill, h, setOptions, setTip, show } from './dom.js';
+import { $, $$, fill, h, icon, setOptions, setTip, show } from './dom.js';
 import { app } from './state.js';
 
 const MAX_LENGTH = 255;
@@ -17,20 +17,24 @@ const NEW = 0;  // `editing` for a job being added
 let jobs = null;
 let onChange = () => {};
 let editing = null;  // the id of the job open in the editor, NEW, or null
-let limits = null;  // what the controller has: { zones: [{ id, name }], heaters, aux, max_jobs }
+let limits = null;  // what the controller has: { zones: [{ id, name }], heaters (dimmers), aux (relays), max_jobs }
 
 const isFlag = (s) => s === 'alarm' || s === 'scram' || /^job\d+$/.test(s);
 const val = (sel) => $(sel).value.trim();
 const setVal = (sel, x) => { $(sel).value = x ?? ''; };
-const sourceOf = (v) => (v.startsWith('ha:') ? ['ha', v.slice(3)] : [v, '']);
+const sourceOf = (v) => (v.startsWith('ha:') ? ['ha', v.slice(3)] : [dimmerCode(v), '']);
 const spaced = (s) => (s || '').split(',').join(', ');
 const range = (n) => Array.from({ length: n }, (_, k) => k + 1);
 
-/** Heater n by the name it's been given (from /api/state), e.g. "Basking lamp". */
-const heaterName = (n) => app.state?.heaters[n - 1]?.label || `Heater ${n}`;
+/** Dimmer n by the name it's been given (from /api/state), e.g. "Basking lamp". */
+const dimmerName = (n) => app.state?.heaters[n - 1]?.label || `Dimmer ${n}`;
 
-/** Aux relay n by the name it's been given. */
-const auxName = (n) => app.state?.relays?.find((r) => r.name === `Aux ${n}`)?.label || `Aux relay ${n}`;
+/** Relay n by the name it's been given. */
+const relayName = (n) => app.state?.relays?.find((r) => r.name === `Relay ${n}`)?.label || `Relay ${n}`;
+
+/** Job text from before the relays and dimmers were called that (aux2, h1), as it's written now. */
+const relayCode = (code) => (code || '').replace(/^aux(\d+)$/, 'relay$1');
+const dimmerCode = (code) => code.replace(/^h(\d+)$/, 'd$1');
 
 /** The readings a job can use, for this controller: [[code, label]]. Zones and other jobs by id,
  *  shown by name. */
@@ -40,7 +44,7 @@ function sources() {
     ...zone('t', 'temperature'),
     ...zone('h', 'humidity'),
     ...zone('d', 'above its target by'),
-    ...range(limits.heaters).map((n) => [`h${n}`, `${heaterName(n)} output %`]),
+    ...range(limits.heaters).map((n) => [`d${n}`, `${dimmerName(n)} output %`]),
     ['alarm', 'Any alarm'],
     ['scram', 'SCRAM tripped'],
     ['ha', 'A Home Assistant entity'],
@@ -142,11 +146,11 @@ function refreshTrigger(run) {
   show($('#lif'), run === 'when');
   show($('#lfor'), run !== 'window');
   setTip($('#winhint'), run === 'window'
-    ? 'On from the first time until the second.'
-    : 'Optional: only between these times. Blank for all day.');
+    ? 'On from the first time until the second, every day.'
+    : 'Only run between these times. Leave blank for all day.');
   setTip($('#forhint'), run === 'times' || run === 'every'
-    ? 'Required: how long each run lasts.'
-    : 'Optional: runs in pulses this long, repeated after the rest while it still holds.');
+    ? 'How long it stays on each time.'
+    : 'Leave blank to stay on the whole time. Or set a length to run in bursts, with a rest between them.');
 }
 
 function refreshCondition(run) {
@@ -158,9 +162,9 @@ function refreshCondition(run) {
   $('#jthr').placeholder = TEXT_OPS.has(op) ? 'a state, e.g. heat' : '60 or 08:00=70, 20:00=85';
   show($('#lhys'), run === 'when' && !FLAG_OPS.has(op) && !TEXT_OPS.has(op));
   setTip($('#ifhint'), src === 'ha'
-    ? 'An entity id, with an attribute after a second dot if needed: climate.viv.current_temperature. '
-      + 'On means on, open, home, detected or playing.'
-    : 'A threshold can change through the day: 08:00=70, 20:00=85 means 70 from 08:00 and 85 from 20:00.');
+    ? 'Something in Home Assistant, by its entity id, such as sensor.room_temperature. '
+      + '"On" also covers open, home, detected and playing.'
+    : 'The reading to watch and its limit. The limit can change through the day: 08:00=70, 20:00=85 means 70 from 08:00 and 85 from 20:00.');
 }
 
 function refreshTarget(run) {
@@ -235,7 +239,7 @@ function fillEditor(text) {
   $('#jsrc').value = cond.src;
   setVal('#jha', cond.entity || lvl.entity);
   setVal('#jlha', lvl.entity);
-  $('#jdo').value = f.do || 'aux1';
+  $('#jdo').value = relayCode(f.do) || 'relay1';
   refreshEditor();
   $('#jop').value = cond.op;
   refreshEditor();
@@ -289,10 +293,11 @@ function whenText(f) {
 function doText(f) {
   if (f.do === 'ha') return f.entity || 'Home Assistant';
   if (f.do === 'sound') return 'buzzer';
-  return /^aux\d+$/.test(f.do || '') ? `Aux relay ${f.do.slice(3)}` : f.do || '';
+  const relay = /^relay(\d+)$/.exec(relayCode(f.do));
+  return relay ? relayName(relay[1]) : f.do || '';
 }
 
-/** One line on what the job does, e.g. "08:00–20:00 · Aux relay 1". */
+/** One line on what the job does, e.g. "08:00–20:00 · Relay 1". */
 export function describeJob(text) {
   const f = parseJob(text);
   return [whenText(f), doText(f)].filter(Boolean).join(' · ');
@@ -346,7 +351,7 @@ function jobControls(job) {
   const runNow = !job.status.startsWith('Error') && h('button', {
     class: 'btn x go', title: 'Run once now', 'aria-label': `Run ${job.name} once now`,
     onclick: () => postJob({ op: 'edit', id: job.id, run: 1 }),
-  }, '▶');
+  }, icon('play'));
   return [statusChip(job), enabled, runNow];
 }
 
@@ -383,10 +388,10 @@ function renderJobs() {
   $('#jadd').disabled = room <= 0 || editing !== null;
 }
 
-/** The names of the jobs that switch `target` (e.g. "aux1"). */
+/** The names of the jobs that switch `target` (e.g. "relay1"). */
 export function jobsUsing(target) {
   if (!jobs) return [];
-  return jobs.jobs.filter((job) => parseJob(job.def).do === target).map((job) => job.name);
+  return jobs.jobs.filter((job) => relayCode(parseJob(job.def).do) === target).map((job) => job.name);
 }
 
 /** The jobs: { name, status, on, error }. */
@@ -395,11 +400,11 @@ export function jobSummaries() {
   return jobs.jobs.map((job) => ({ name: job.name, status: job.status, on: job.on, error: job.status.startsWith('Error') }));
 }
 
-/** The options that depend on what the controller has (zones, heaters, aux relays, jobs). */
+/** The options that depend on what the controller has (zones, dimmers, relays, jobs). */
 function setLimitOptions() {
   setOptions($('#jsrc'), sources());
   setOptions($('#jdo'), [
-    ...range(limits.aux).map((n) => [`aux${n}`, auxName(n)]),
+    ...range(limits.aux).map((n) => [`relay${n}`, relayName(n)]),
     ['ha', 'Something in Home Assistant'],
     ['sound', 'Only the buzzer'],
   ]);

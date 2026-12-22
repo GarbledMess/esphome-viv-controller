@@ -71,6 +71,8 @@ binary_sensor:
 viv_sim:
   controller: viv
   probes: [2, 3, 4]  # 1 is where new probes arrive: never a zone's
+  near:
+    - {address: 5, probe: 2, offset: -2}  # Zone 3's second probe
   dimmers: [dim1, dim2, dim3, dim4]
   scram_relay: scram_relay
   watcher_test: watcher_test
@@ -114,6 +116,6 @@ viv_schedule:
   # The scenarios' three zones (a real controller starts with none: they're added on the page).
   first_boot:
     zones:
-      - {name: "Zone 1", address: 2, min: 20, max: 45, heaters: [1], schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"}
-      - {name: "Zone 2", address: 3, min: 20, max: 40, heaters: [2], schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"}
-      - {name: "Zone 3", address: 4, min: 18, max: 36, heaters: [3], schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"}
+      - {name: "Zone 1", probes: [2], min: 20, max: 45, heaters: [1], schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"}
+      - {name: "Zone 2", probes: [3], min: 20, max: 40, heaters: [2], schedule: "07:30=30/ease-in/90;19:30=24/smooth/90"}
+      - {name: "Zone 3", probes: [4, 5], min: 18, max: 36, heaters: [3], schedule: "07:30=28/ease-in/90;19:30=22/smooth/90"}

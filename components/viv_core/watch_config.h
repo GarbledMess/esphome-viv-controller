@@ -28,7 +28,7 @@ static constexpr float CUT_OFF_ABOVE_SCRAM = 2.0f;
 static constexpr float BOX_CUT_OFF_MIN = 40.0f;
 static constexpr float BOX_CUT_OFF_MAX = 70.0f;
 static constexpr float BOX_CUT_OFF_DEFAULT = 65.0f;
-/// Most probes the watcher watches (the controller's most zones).
+/// Most probes the watcher watches (the controller's most probes in zones).
 static constexpr size_t MAX_WATCHED = 16;
 static constexpr size_t WATCH_NAME_MAX = 24;
 
@@ -75,7 +75,13 @@ WatchConfig sanitised(const WatchConfig &c);
 /// shows which settings it has. Cut-offs count to 0.1 °C.
 uint32_t fingerprint(const WatchConfig &c);
 
-/// What the watcher should watch: the probe of every zone at least one heater heats.
-WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off);
+/// What the watcher should watch: the probes of every zone at least one heater heats, except the ones
+/// in `stood_in`. Those are lost with another of their zone's probes standing in for them, and the
+/// watcher cuts for a listed probe that's silent. It goes on watching one that's dropped for its
+/// cut-off, not its silence, for the hold-off; and the probe standing in stays listed.
+WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
+                              const std::vector<uint8_t> &stood_in = {});
+/// What the watcher calls probe `address` of zone `z`: the zone's name, with "#3" if it has several.
+std::string watch_name(const ZoneDef &z, uint8_t address);
 
 }  // namespace esphome::viv_core::watch

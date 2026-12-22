@@ -20,11 +20,15 @@
 # Needs two secrets for the web pages' login: web_username and web_password (in the instance's
 # secrets, or packages/standalone/secrets.yaml). See docs/getting-started.md.
 #
-# Covers: zone/heater linking, self-tuning PID per heater, per-zone schedules with ramp styles,
-# min/max limits, manual mode, jobs (aux relays or Home Assistant actions on a schedule or a
+# Covers: zone/dimmer linking, self-tuning PID per dimmer, per-zone schedules with ramp styles,
+# min/max limits, manual mode, jobs (relays or Home Assistant actions on a schedule or a
 # condition), SCRAM and self-tests, 24 h history, microSD logging, the web page, and Home
 # Assistant integration (native API and actions). The logic is in components/; this YAML and
 # the files it includes only say what's connected where.
+#
+# DANGER: mains electricity and heat. This can kill people and animals and start fires. It's a hobby
+# project, not a certified product: you use it entirely at your own risk, and you alone are
+# responsible for anything that goes wrong. Read the warning in README.md first.
 
 substitutions:
   # Only with more than one controller on the network: a word of its own for each controller and its
@@ -57,7 +61,7 @@ web_server:
   version: 3
   # The controller's page is at the device's address (/), served by viv_schedule; /schedule (its
   # old address) redirects there. ESPHome's own entity page, in sections (Status, each zone and
-  # heater, ...), is at /?entities, served from the controller itself, not from oi.esphome.io, so
+  # dimmer, ...), is at /?entities=1, served from the controller itself, not from oi.esphome.io, so
   # it works with no internet. The log stays on (log: true) because the page's Device log tab
   # reads it from /events.
   local: true
@@ -80,7 +84,7 @@ viv_schedule:
   ha_entities_from:
     username: !secret web_username
     password: !secret web_password
-  # What the independent watcher watches, worked out here (the probe of every zone a heater heats,
+  # What the independent watcher watches, worked out here (the probe of every zone a dimmer heats,
   # with each one's cut-off) and sent to it over the wire between them (pins 42 and 18) while
   # "Independent watcher fitted" is on. While that wire is down it goes over Wi-Fi, with an alarm.
   watcher:

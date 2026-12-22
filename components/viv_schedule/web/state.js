@@ -10,8 +10,12 @@ export const app = {
   openZoneNamed: '',  // a zone just added: opened when it appears
 };
 
-const SERIES = 6;  // heater line colours in style.css: --s1 … --s6
+const SERIES = 6;  // dimmer line colours in style.css: --s1 … --s6
 
-/** Heater i's line colour: its swatch class and the CSS variable. */
+/** Whether `r` is one of the relays you can use (not SCRAM's), and its number. */
+export const isRelay = (r) => /^Relay \d+$/.test(r.name);
+export const relayNumber = (r) => r.name.replace('Relay ', '');
+
+/** Dimmer i's line colour: its swatch class and the CSS variable. */
 export const seriesClass = (i) => `s${(i % SERIES) + 1}`;
 export const seriesVar = (i) => `--${seriesClass(i)}`;

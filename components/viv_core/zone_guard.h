@@ -1,6 +1,6 @@
 #pragma once
-// Per-zone safety rules, checked every second: over-temperature, a lost probe, a stuck probe,
-// and a runaway (the zone heating with every linked heater off: a dimmer channel stuck on).
+// Per-zone safety rules, checked every second: over-temperature, a lost probe and a
+// runaway (the zone heating with every linked heater off: a dimmer channel stuck on).
 
 #include <cmath>
 #include <cstdint>
@@ -13,35 +13,19 @@ namespace esphome::viv_core {
 /// Absolute ceiling for the over-temperature trip, inside the XY-MD0x probes' rated range
 /// (-40..+60 C), whatever the max and margin settings add up to.
 static constexpr float TRIP_CEILING = 58.0f;
-/// A stuck probe: its heaters' combined output swung by more than this while it didn't change.
-static constexpr float STUCK_POWER_SWING = 0.3f;
-
-/// A probe that reports the same value for an hour while its heaters swing can't be real.
-class StuckProbe {
- public:
-  enum class Change : uint8_t { NONE, STUCK, UNSTUCK };
-  /// `power` = combined output of the active heaters linked to the zone.
-  Change update(float temp, float power, uint32_t now, const Timing &t);
-  bool stuck() const { return this->stuck_; }
-
- protected:
-  float value_{NAN};
-  uint32_t since_{0};
-  float power_min_{0.0f};
-  float power_max_{0.0f};
-  bool stuck_{false};
-};
 
 struct ZoneState {
   const char *name{nullptr};              ///< for messages; nullptr: "Zone <n>"
-  float temp{NAN};                        ///< NAN if no reading
-  bool fresh{false};                      ///< reporting recently and not stuck
+  float temp{NAN};                        ///< what SCRAM follows, from the live probes; NAN if none
+  bool fresh{false};                      ///< its probes report, or others stand in for a lost one
+  uint32_t live{0};                       ///< which probes are live: a change isn't a rise
+  std::string lost;                       ///< the probe that's lost, for messages; "": "probe"
   float max{NAN};                         ///< zone max setting
   float target{NAN};                      ///< current zone target, NAN if none
   float scram_margin{0.0f};               ///< trip at max + margin (capped at TRIP_CEILING)
   int linked{0};                          ///< heaters linked to this zone
   int only_heater{-1};                    ///< the one linked heater, or -1 if not exactly one
-  const char *only_heater_name{nullptr};  ///< its name, for messages; nullptr: "Heater <n>"
+  const char *only_heater_name{nullptr};  ///< its name, for messages; nullptr: "Dimmer <n>"
   bool linked_active{false};              ///< a linked heater is not Off
   bool linked_all_off{true};              ///< every linked heater is commanded to 0
   bool scram_closed{false};
@@ -71,6 +55,7 @@ class ZoneGuard {
   bool off_{false};
   uint32_t off_since_{0};
   float off_temp_{NAN};
+  uint32_t off_live_{0};
 };
 
 }  // namespace esphome::viv_core

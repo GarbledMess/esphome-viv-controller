@@ -20,7 +20,6 @@ from esphome.components import (
 from esphome.components.viv_core import entity, sections, web_section
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ADDRESS,
     CONF_ID,
     CONF_INTERNAL,
     CONF_NAME,
@@ -41,6 +40,7 @@ CONF_ZONES = "zones"
 CONF_HEATERS = "heaters"
 CONF_MIN = "min"
 CONF_MAX = "max"
+CONF_PROBES = "probes"
 CONF_OUTPUT = "output"
 CONF_SCHEDULE = "schedule"
 CONF_WEB_UI = "web_ui"
@@ -90,7 +90,7 @@ MAX_JOBS = 32
 STARTING_ZONE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_NAME): cv.All(cv.string, cv.Length(min=1, max=24)),
-        cv.Required(CONF_ADDRESS): cv.hex_int_range(min=1, max=247),
+        cv.Required(CONF_PROBES): cv.All(cv.ensure_list(cv.hex_int_range(min=1, max=247)), cv.Length(min=1, max=8)),
         cv.Optional(CONF_MIN, default=20): cv.float_range(min=5, max=50),
         cv.Optional(CONF_MAX, default=40): cv.float_range(min=20, max=55),
         cv.Optional(CONF_SCHEDULE, default=""): cv.string,
@@ -101,10 +101,11 @@ STARTING_ZONE_SCHEMA = cv.Schema(
 
 
 def _distinct_zones(zones):
-    for key in (CONF_NAME, CONF_ADDRESS):
-        seen = [str(z[key]).lower() for z in zones]
+    names = [z[CONF_NAME].lower() for z in zones]
+    probes = [a for z in zones for a in z[CONF_PROBES]]
+    for what, seen in (("name", names), ("probes", probes)):
         if len(seen) != len(set(seen)):
-            raise cv.Invalid(f"first_boot zones: each needs its own {key}")
+            raise cv.Invalid(f"first_boot zones: each needs its own {what}")
     return zones
 
 
@@ -234,7 +235,7 @@ def _add_first_boot(var, config):
                 cg.StructInitializer(
                     StartingZone,
                     ("name", z[CONF_NAME]),
-                    ("address", z[CONF_ADDRESS]),
+                    ("probes", cg.ArrayInitializer(*z[CONF_PROBES])),
                     ("min", z[CONF_MIN]),
                     ("max", z[CONF_MAX]),
                     ("schedule", z[CONF_SCHEDULE]),
@@ -357,7 +358,14 @@ async def _add_ha_entities(var, config):
 WEB_DIR = Path(__file__).parent / "web"
 # Served from web/. The font is Atkinson Hyperlegible Next (SIL Open Font License, the licence
 # text is web/OFL-atkinson-hyperlegible-next.txt).
-CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
+# The icons are Lucide's (ISC, web/ISC-lucide.txt), in one file.
+CONTENT_TYPES = {
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+}
 
 
 def _add_web_assets(var):

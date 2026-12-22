@@ -12,7 +12,7 @@ namespace {
 ZoneDef zone(const char *name, uint8_t address, float max) {
   ZoneDef z;
   z.name = name;
-  z.address = address;
+  z.probes = {address};
   z.min = 18.0f;
   z.max = max;
   return z;
@@ -31,7 +31,7 @@ TEST_CASE("watch config: the default cut-off is 2 °C above the zone's SCRAM poi
   CHECK(clamp_box_cut_off(90.0f) == BOX_CUT_OFF_MAX);
 }
 
-TEST_CASE("watch config: only the probes of zones a heater heats are watched") {
+TEST_CASE("watch config: only the probes of zones a dimmer heats are watched") {
   ZoneList l(4);
   uint16_t hot = 0;
   uint16_t cool = 0;
@@ -116,4 +116,21 @@ TEST_CASE("zone list: a watcher cut-off of its own must fit the zone") {
   uint16_t cool = 0;
   REQUIRE(l.add(stored, &cool).empty());
   CHECK(std::isnan(l.find(cool)->watch_cut));
+}
+
+TEST_CASE("watch config: every probe of a zone is watched, but not one that others stand in for") {
+  ZoneList l(1);
+  uint16_t id = 0;
+  ZoneDef z = zone("A name of twenty-four chr", 2, 40.0f);
+  z.name = "Basking end of the viv";
+  z.probes = {2, 5};
+  REQUIRE(l.add(z, &id).empty());
+  REQUIRE(l.set_links(0, {id}).empty());
+  WatchConfig c = config_from_zones(l, 10.0f, 65.0f);
+  REQUIRE(c.probes.size() == 2);
+  CHECK(c.probes[0].zone == "Basking end of the vi #2");
+  CHECK(c.probes[1].cut_off == c.probes[0].cut_off);
+  c = config_from_zones(l, 10.0f, 65.0f, {5});
+  REQUIRE(c.probes.size() == 1);
+  CHECK(c.probes[0].address == 2);  // the one standing in is still watched
 }

@@ -1,10 +1,15 @@
 # Hardware and wiring
 
+> [!CAUTION]
+> **Mains electricity and heat: this can kill people and animals and start fires.** It's a hobby
+> project, not a certified product. You use it entirely at your own risk, and you alone are
+> responsible for anything that goes wrong. Read the [full warning](../README.md) first.
+
 LOLIN S3 PRO pin map, verified against sch_s3_pro_v1.0.0 and the board itself. The board labels
 each pin with its GPIO number on the underside, so "pin 4" below means the pin printed **4**.
 Everything that switches mains (the dimmer and all five relays) is on the 3V3…VIN header and the
 low-voltage parts (DS3231, RS485 board, watcher) on the other, to keep the wiring apart. Pins 9 and
-10 are printed "SDA" and "SCL" but that is only a label: here they drive Aux 3 and Aux 4,
+10 are printed "SDA" and "SCL" but that is only a label: here they drive Relay 3 and Relay 4,
 and the DS3231 is on 1 and 2.
 Every pin is a substitution in `packages/hardware/lolin-s3-pro.yaml`; set any of them in your
 device config to change it.
@@ -12,9 +17,9 @@ device config to change it.
 | Function | Pin printed on the LOLIN | Connects to (as printed on that module) |
 |---|---|---|
 | Dimmer zero-cross | 4 | Dimmer **Z-C** |
-| Dimmer channels (heaters 1–4) | 5, 6, 7, 15 | Dimmer **D1**, **D2**, **D3**, **D4** |
+| Dimmer channels (dimmers 1–4) | 5, 6, 7, 15 | Dimmer **D1**, **D2**, **D3**, **D4** |
 | SCRAM relay (on the dimmer's live feed) | 16 | DFR0251 #1 **D** |
-| Aux 1–4 | 17, 8, SDA 9, SCL 10 | DFR0251 #2–#5 **D** |
+| Relay 1–4 | 17, 8, SDA 9, SCL 10 | DFR0251 #2–#5 **D** |
 | RS485 TX / RX | 40 / 41 | RS485 board **RXD** / **TXD** |
 | I²C SDA / SCL (DS3231) | 1 / 2 | DS3231 **D** / **C** |
 | Watcher "allows heating" (optional) | 39 (input) | C3 SuperMini **6** |
@@ -46,7 +51,7 @@ to the GND rail so the bus shares a reference with the probes (they take their 5
 the controller). Keep its Vin on 3V3, so its TXD (into the LOLIN and the watcher) is 3.3 V. Its
 "B+" is the B line (B− on most boards).
 
-Mains: supply live → 10 A time-delay inlet fuse (covers everything in the box) → live bus → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → **switched live**. The switched live feeds the dimmer's AC-IN live and every aux relay's COM, so a SCRAM trip or a watcher cut removes power from the heaters and all four aux outputs: any aux can run a heat source. If your dimmer board has more than one AC-IN terminal, feed them all from the switched live. Only the IRM-20-5 (through F1, a 1 A time-delay fuse for its own branch) and the watcher relay take the unswitched live from the live bus. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
+Mains: supply live → 10 A time-delay inlet fuse (covers everything in the box) → live bus → (watcher relay COM→NO, if fitted; otherwise a link) → SCRAM relay COM→NO → **switched live**. The switched live feeds the dimmer's AC-IN live and every relay's COM, so a SCRAM trip or a watcher cut removes power from the dimmers and all four aux outputs: any aux can run a heat source. If your dimmer board has more than one AC-IN terminal, feed them all from the switched live. Only the IRM-20-5 (through F1, a 1 A time-delay fuse for its own branch) and the watcher relay take the unswitched live from the live bus. The relays are self-tested (see [safety.md](safety.md)). The full wiring and design diagrams are in [design-and-wiring.html](design-and-wiring.html).
 
 Probe ports: four GX16-4 panel connectors (pins on the box), all on the one RS485 bus.
 
@@ -110,7 +115,7 @@ fans run all the time. A missing or silent sensor never stops heating, on either
 
 | Setting (watcher, on the controller's page: Tests, Independent watcher) | Default | What it does |
 |---|---|---|
-| Controller box cut-off ("Watcher box cut-off") | 65 °C (40–70) | The watcher cuts heater power at this box temperature |
+| Controller box cut-off ("Watcher box cut-off") | 65 °C (40–70) | The watcher cuts dimmer power at this box temperature |
 
 The controller sends the cut-off to the watcher with the rest of its settings. The
 watcher acts only on a reading at the cut-off or above: with no sensor fitted, or none heard for

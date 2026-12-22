@@ -19,7 +19,7 @@ const char *lamp_fault_text(LampFault f) {
     case LampFault::CANT_REACH:
       return "can't reach target";
     case LampFault::STUCK_ON:
-      return "dimmer stuck on";
+      return "stuck on";
     case LampFault::NONE:
       break;
   }
@@ -55,7 +55,7 @@ Controller::Controller(int zones, int heaters, int aux, ControllerIo &io, const 
   this->out_.assign(this->nh_, OutputStage());
   for (int h = 0; h < this->nh_; h++) {
     this->lamp_.emplace_back(h);
-    this->heater_names_.push_back("Heater " + std::to_string(h + 1));
+    this->heater_names_.push_back("Dimmer " + std::to_string(h + 1));
   }
   this->demand_.assign(this->nh_, 0.0f);
   this->reg_target_.assign(this->nh_, NAN);
@@ -84,11 +84,23 @@ void Controller::begin(uint32_t now, const Persistent &stored) {
     this->scram_reason_ = "Tripped before restart";
 }
 
-void Controller::probe_reading(int zone, float value, uint32_t now) {
-  if (zone < 0 || zone >= this->zones())
-    return;
-  if (!std::isnan(value) && value > PROBE_VALID_MIN && value < PROBE_VALID_MAX)
-    this->zs_[zone].last_ok = now;
+void Controller::probe_reading(uint8_t address, float temp, float humidity, uint32_t now) {
+  for (Zone &z : this->zs_)
+    if (z.probes.reading(address, temp, humidity, now))
+      return;  // a probe is in one zone only
+}
+
+bool Controller::zone_stuck(int zone) const {
+  const ZoneProbes &p = this->zs_[zone].probes;
+  for (size_t i = 0; i < p.size(); i++)
+    if (p.stuck(i))
+      return true;
+  return false;
+}
+
+ZoneProbes *Controller::zone_probes_by_id(uint16_t id) {
+  const int z = this->zone_index(id);
+  return z < 0 ? nullptr : &this->zs_[z].probes;
 }
 
 int Controller::zone_index(uint16_t id) const {
@@ -124,20 +136,21 @@ std::string Controller::zone_label_(uint16_t id, const std::string &name) {
   return name.empty() ? format("Zone %u", static_cast<unsigned>(id)) : name;
 }
 
-/// A new probe address is a new probe: lost (its heaters at 0, the lost-probe rule running)
-/// until the new one reports.
-void Controller::follow_probe_(Zone &z, const ZoneInput &zi) {
+/// A probe added to a zone (or a new address) is a new probe: lost, with the zone's heaters at 0 and
+/// the lost-probe rule running, until it reports.
+void Controller::follow_probes_(Zone &z, const ZoneInput &zi) {
   if (zi.name != z.name)
     z.name = zone_label_(z.id, zi.name);
-  if (zi.probe == z.probe)
-    return;
-  const bool had = z.probe != 0;
-  z.probe = zi.probe;
-  if (!had)
-    return;  // first time it's known
-  z.last_ok = 0;
-  z.stuck = StuckProbe();
-  this->log_(format("%s now reads probe %u: lost until it reports", z.name.c_str(), static_cast<unsigned>(zi.probe)));
+  const bool had = z.probes.size() > 0;
+  for (const uint8_t a : z.probes.set(zi.probes))
+    if (had)
+      this->log_(format("%s now reads probe %u: lost until it reports", z.name.c_str(), static_cast<unsigned>(a)));
+}
+
+/// Every zone's probes made into its one state, each loop, before any control step.
+void Controller::refresh_zones_(const Inputs &in) {
+  for (int z = 0; z < this->zones(); z++)
+    this->zs_[z].probes.refresh(in.zones[z].rules, in.now, this->t_);
 }
 
 bool Controller::zones_match_(const Inputs &in) const {
@@ -163,14 +176,14 @@ void Controller::sync_zones_(const Inputs &in) {
         continue;
       }
       next[z].id = id;
-      next[z].probe = in.zones[z].probe;
+      next[z].probes.set(in.zones[z].probes);
       next[z].name = zone_label_(id, in.zones[z].name);
       next[z].guard = ZoneGuard(z);
     }
     this->zs_ = std::move(next);
   }
   for (int z = 0; z < this->zones(); z++)
-    this->follow_probe_(this->zs_[z], in.zones[z]);
+    this->follow_probes_(this->zs_[z], in.zones[z]);
   for (int h = 0; h < this->nh_; h++) {
     this->last_mode_[h] = in.heaters[h].mode;
     this->last_links_[h] = in.heaters[h].links;
@@ -194,6 +207,7 @@ void Controller::loop(const Inputs &in) {
   if (!this->started_)
     return;
   this->sync_zones_(in);
+  this->refresh_zones_(in);
   const uint32_t now = in.now;
   if (this->targets_every_.due(now))
     this->step_targets(in);
@@ -212,19 +226,14 @@ void Controller::loop(const Inputs &in) {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-bool Controller::zone_fresh(int zone, uint32_t now) const {
-  const Zone &z = this->zs_[zone];
-  return !z.stuck.stuck() && z.last_ok != 0 && now - z.last_ok < this->t_.probe_fresh;
-}
-
 bool Controller::zone_below_min(int zone) const {
-  const ZoneInput &z = this->zs_[zone].last_in;
-  return !std::isnan(z.temp) && z.temp < z.min;
+  const float temp = this->zs_[zone].probes.now().heat;
+  return !std::isnan(temp) && temp < this->zs_[zone].last_in.min;
 }
 
 bool Controller::zone_at_max(int zone) const {
-  const ZoneInput &z = this->zs_[zone].last_in;
-  return !std::isnan(z.temp) && z.temp >= z.max - MAX_THROTTLE_BAND;
+  const float temp = this->zs_[zone].probes.now().scram;
+  return !std::isnan(temp) && temp >= this->zs_[zone].last_in.max - MAX_THROTTLE_BAND;
 }
 
 bool Controller::no_zone_linked(int heater) const {
@@ -235,7 +244,8 @@ std::vector<ZoneReading> Controller::readings_(const Inputs &in) const {
   std::vector<ZoneReading> r(this->zs_.size());
   for (int z = 0; z < this->zones(); z++) {
     const ZoneInput &zi = in.zones[z];
-    r[z] = {zi.temp, this->zs_[z].target, zi.min, zi.max, this->zone_fresh(z, in.now)};
+    const ZoneNow &now = this->zs_[z].probes.now();
+    r[z] = {now.heat, this->zs_[z].target, zi.min, zi.max, now.fresh, now.scram};
   }
   return r;
 }
@@ -427,7 +437,7 @@ void Controller::step_supervisor(const Inputs &in) {
   // wrong, or the bus went quiet. Latch SCRAM here too.
   if (!manual && in.watcher_fitted && this->scram_closed_ && !in.watcher_ok && !this->watcher_test_ &&
       !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.watcher_grace))
-    this->trip("Independent watcher cut heater power");
+    this->trip("Independent watcher cut the power");
 
   this->update_alarms_(in);
   const std::string tune =
@@ -439,8 +449,11 @@ void Controller::step_supervisor(const Inputs &in) {
 ZoneState Controller::zone_state_(const Inputs &in, int z) const {
   ZoneState s{};
   s.name = this->zs_[z].name.empty() ? nullptr : this->zs_[z].name.c_str();
-  s.temp = in.zones[z].temp;
-  s.fresh = this->zone_fresh(z, in.now);
+  const ZoneProbes &probes = this->zs_[z].probes;
+  s.temp = probes.now().scram;
+  s.fresh = probes.now().fresh;
+  s.live = probes.now().live;
+  s.lost = probes.lost_name();
   s.max = in.zones[z].max;
   s.target = this->zs_[z].target;
   s.scram_margin = in.scram_margin;
@@ -486,6 +499,15 @@ void Controller::guard_zones_(const Inputs &in) {
   }
 }
 
+/// A different set of probes is live on a zone heater `h` heats since its lamp was last checked: the
+/// temperature it follows may have jumped, which isn't its lamp's doing.
+bool Controller::probes_changed_(const Inputs &in, int h) const {
+  for (int z = 0; z < this->zones(); z++)
+    if (linked_to(in.heaters[h].links, z) && this->zs_[z].live_checked != this->zs_[z].probes.now().live)
+      return true;
+  return false;
+}
+
 /// Lamp and dimmer checks, from the heat.
 void Controller::check_lamps_(const Inputs &in) {
   if (!in.tests.lamp_check) {
@@ -497,32 +519,35 @@ void Controller::check_lamps_(const Inputs &in) {
       this->scram_closed_ && !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.lamp_settle);
   for (int h = 0; h < this->nh_; h++) {
     LampCheck::Input li{};
-    li.usable = heat_settled && in.heaters[h].mode == HeaterMode::AUTO && !this->tuning_[h] && this->freeze_[h] < 0.0f;
+    li.usable = heat_settled && in.heaters[h].mode == HeaterMode::AUTO && !this->tuning_[h] &&
+                this->freeze_[h] < 0.0f && !this->probes_changed_(in, h);
     li.temp = this->reg_temp_[h];
     li.target = this->reg_target_[h];
     li.applied = this->out_[h].applied();
     this->lamp_[h].update(li, in.now, this->t_, [this](const std::string &m) { this->log_(m); });
   }
+  for (Zone &z : this->zs_)
+    z.live_checked = z.probes.now().live;
 }
 
 void Controller::check_stuck_probes_(const Inputs &in) {
   for (int z = 0; z < this->zones(); z++) {
     float power = 0.0f;
-    for (int h = 0; h < this->nh_; h++)
+    for (int h = 0; h < this->nh_; h++) {
       if (linked_to(in.heaters[h].links, z) && in.heaters[h].mode != HeaterMode::OFF)
         power += this->out_[h].applied();
-    const float t = in.zones[z].temp;
-    const char *name = this->zs_[z].name.c_str();
-    switch (this->zs_[z].stuck.update(t, power, in.now, this->t_)) {
-      case StuckProbe::Change::STUCK:
-        this->log_(format("%s probe stuck at %.1f C for %s: treated as failed", name, t,
+    }
+    ZoneProbes &probes = this->zs_[z].probes;
+    for (size_t i = 0; i < probes.size(); i++) {
+      const float t = probes.temp(i);
+      const StuckProbe::Change change = probes.check_stuck(i, power, in.now, this->t_);
+      const std::string name = this->zs_[z].name + " " + probes.name(i);
+      if (change == StuckProbe::Change::STUCK) {
+        this->log_(format("%s stuck at %.1f C for %s: treated as failed", name.c_str(), t,
                           duration(this->t_.probe_stuck).c_str()));
-        break;
-      case StuckProbe::Change::UNSTUCK:
-        this->log_(format("%s probe no longer stuck", name));
-        break;
-      case StuckProbe::Change::NONE:
-        break;
+      } else if (change == StuckProbe::Change::UNSTUCK) {
+        this->log_(name + " no longer stuck");
+      }
     }
   }
 }
@@ -537,8 +562,8 @@ bool Controller::lost_zone_witnessed_(const Inputs &in, int zone) const {
       continue;
     bool witnessed = false;
     for (int w = 0; w < this->zones() && !witnessed; w++)
-      witnessed = w != zone && linked_to(in.heaters[h].links, w) && this->zone_fresh(w, in.now) &&
-                  this->zone_heaters_off_(in, w);
+      witnessed =
+          w != zone && linked_to(in.heaters[h].links, w) && this->zone_fresh(w) && this->zone_heaters_off_(in, w);
     if (!witnessed)
       return false;
   }
@@ -560,7 +585,7 @@ bool Controller::links_reporting_(const Inputs &in, int h) const {
     if (!linked_to(in.heaters[h].links, z))
       continue;
     linked++;
-    if (!this->zone_fresh(z, in.now))
+    if (!this->zone_fresh(z))
       return false;
   }
   return linked > 0;
@@ -676,11 +701,8 @@ void Controller::update_alarms_(const Inputs &in) {
   std::vector<std::string> items;
   if (this->persist_.scram_latched)
     items.push_back("SCRAM tripped: " + this->scram_reason_);
-  for (int z = 0; z < this->zones(); z++) {
-    std::string zone = this->zone_alarm_(in, z);
-    if (!zone.empty())
-      items.push_back(std::move(zone));
-  }
+  for (int z = 0; z < this->zones(); z++)
+    this->zone_alarms_(in, z, items);
   for (int h = 0; h < this->nh_; h++) {
     const char *lamp = lamp_fault_text(this->lamp_[h].fault());
     if (lamp != nullptr)
@@ -700,12 +722,12 @@ void Controller::device_alarms_(const Inputs &in, std::vector<std::string> &item
   const char *relay = relay_fault_text(this->relay_.fault());
   if (relay != nullptr) {
     const bool stopped = this->weld_ == WeldPolicy::STOP && this->relay_.fault() == RelayFault::STUCK_CLOSED;
-    items.push_back(std::string(relay) + (stopped ? ": heating and aux stopped until it's replaced" : ""));
+    items.push_back(std::string(relay) + (stopped ? ": dimmers and relays stopped until it's replaced" : ""));
   }
   if (in.watcher_fitted)
     this->watcher_alarms_(in, items);
   if (this->manual_relay_(in))
-    items.emplace_back("Manual relay test on: heaters at 0, aux off");
+    items.emplace_back("Manual relay test on: dimmers at 0, relays off");
   if (!in.job_faults.empty())
     items.push_back(in.job_faults);
   if (this->clock_battery_fault_)
@@ -727,17 +749,32 @@ void Controller::watcher_alarms_(const Inputs &in, std::vector<std::string> &ite
     items.emplace_back("Watcher hasn't taken the latest settings");
 }
 
-/// The alarm for zone `z` ("" if none).
-std::string Controller::zone_alarm_(const Inputs &in, int z) const {
+/// Zone `z`'s alarms: each probe that's lost, and its temperature.
+void Controller::zone_alarms_(const Inputs &in, int z, std::vector<std::string> &items) const {
   const std::string &name = this->zs_[z].name;
-  if (!this->zone_fresh(z, in.now) && elapsed(in.now, this->boot_ms_, this->t_.alarm_boot_grace))
-    return name + (this->zs_[z].stuck.stuck() ? " probe stuck" : " probe not reporting");
+  const ZoneProbes &probes = this->zs_[z].probes;
+  const bool settled = elapsed(in.now, this->boot_ms_, this->t_.alarm_boot_grace);
+  for (size_t i = 0; i < probes.size() && settled; i++) {
+    if (!probes.live(i))
+      items.push_back(name + " " + probes.name(i) + (probes.stuck(i) ? " stuck" : " not reporting") +
+                      (probes.now().standing_in ? " (heating on the rest)" : ""));
+  }
+  if (!probes.now().fresh && settled)
+    return;
   if (this->zone_below_min(z))
-    return name + " below min";
-  if (this->zone_at_max(z))
-    return name + " at max";
-  return "";
+    items.push_back(name + " below min");
+  else if (this->zone_at_max(z))
+    items.push_back(name + " at max");
 }
+
+namespace {
+void add_stuck_probes(const std::string &zone, const ZoneProbes &probes, std::vector<std::string> &items) {
+  for (size_t i = 0; i < probes.size(); i++) {
+    if (probes.stuck(i))
+      items.push_back(zone + " " + probes.name(i) + " stuck");
+  }
+}
+}  // namespace
 
 std::string Controller::self_test_summary() const {
   std::vector<std::string> items;
@@ -746,8 +783,7 @@ std::string Controller::self_test_summary() const {
   if (this->relay_.fault() == RelayFault::NO_MAINS)
     items.emplace_back("No mains at dimmer with SCRAM on");
   for (const Zone &z : this->zs_)
-    if (z.stuck.stuck())
-      items.push_back(z.name + " probe stuck");
+    add_stuck_probes(z.name, z.probes, items);
   if (this->clock_battery_fault_)
     items.emplace_back("Clock lost time: check DS3231 battery");
   if (this->relay_.fault() == RelayFault::WATCHER_STUCK)
@@ -757,7 +793,7 @@ std::string Controller::self_test_summary() const {
       items.push_back(
           format("%s gives no heat (lamp blown or unplugged, or dimmer channel dead)", this->heater_name(h).c_str()));
     if (this->lamp_[h].fault() == LampFault::STUCK_ON)
-      items.push_back(format("%s dimmer channel stuck on", this->heater_name(h).c_str()));
+      items.push_back(format("%s stuck on", this->heater_name(h).c_str()));
   }
   return items.empty() ? std::string("All OK") : join(items);
 }
@@ -855,7 +891,7 @@ void Controller::finish_tunes_(const Inputs &in) {
   const int th = this->tuning_heater_;
   if (th >= 0 &&
       (in.heaters[th].mode != HeaterMode::AUTO || elapsed(in.now, this->tune_start_ms_[th], this->t_.tune_max)))
-    this->release_peers_("Self-tune: heaters sharing its zones released");
+    this->release_peers_("Self-tune: dimmers sharing its zones released");
 }
 
 void Controller::start_tune_if_due_(const Inputs &in) {
@@ -899,7 +935,7 @@ bool Controller::track_hold_(const Inputs &in, int h) {
       is_auto && !in.heaters[h].links.empty() && !this->out_[h].min_boost() && !std::isnan(t) && !std::isnan(g);
   if (this->tune_request_[h] && !is_auto) {
     this->tune_request_[h] = false;
-    this->log_("Retune request dropped: heater not in Auto");
+    this->log_("Retune request dropped: dimmer not in Auto");
   }
   if (live && fabsf(t - g) < TUNE_HOLD_BAND) {
     this->hold_power_[h] = smooth_hold(this->hold_power_[h], this->demand_[h]);
@@ -931,7 +967,7 @@ void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, con
   this->tune_hold_since_[h] = 0;
   this->log_(format("%s self-tune started (%s) at %.1f C: relay %.0f-%.0f %% power%s", this->heater_name(h).c_str(),
                     why, pid.target(), band.negative * 100.0f, band.positive * 100.0f,
-                    !peers.empty() ? ", heaters sharing its zones held" : ""));
+                    !peers.empty() ? ", dimmers sharing its zones held" : ""));
 }
 
 // ---------------------------------------------------------------------------
@@ -1004,7 +1040,7 @@ void Controller::network_time_synced() {
 void Controller::set_heater_name(int h, const std::string &name) {
   if (h < 0 || h >= this->nh_)
     return;
-  this->heater_names_[h] = name.empty() ? "Heater " + std::to_string(h + 1) : name;
+  this->heater_names_[h] = name.empty() ? "Dimmer " + std::to_string(h + 1) : name;
   this->lamp_[h].set_name(this->heater_names_[h]);
 }
 

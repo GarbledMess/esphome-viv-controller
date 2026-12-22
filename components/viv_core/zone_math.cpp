@@ -16,7 +16,8 @@ LinkSummary summarise_links(const IndexSet &links, const std::vector<ZoneReading
       s.all_fresh = false;
       continue;
     }
-    s.limit = std::min(s.limit, std::clamp((zr.max - zr.temp) / MAX_THROTTLE_BAND, 0.0f, 1.0f));
+    const float hot = std::isnan(zr.scram) ? zr.temp : zr.scram;
+    s.limit = std::min(s.limit, std::clamp((zr.max - hot) / MAX_THROTTLE_BAND, 0.0f, 1.0f));
     if (zr.temp < zr.min)
       s.any_below_min = true;
     if (zr.temp < zr.min + MIN_BOOST_HYSTERESIS)

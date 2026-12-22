@@ -12,7 +12,7 @@ api:
   # and check that the devices they switch really did switch.
   homeassistant_states: true
   # The controller's own actions for Home Assistant (Developer tools > Actions):
-  #   play_tune(tune), set_zone_schedule(zone, schedule), set_heater_links(heater, zones),
+  #   play_tune(tune), set_zone_schedule(zone, schedule), set_dimmer_links(dimmer, zones),
   #   set_job(name, definition, enabled), remove_job(name), run_job(name)
   # Zones are named by their id, shown on the page (Zones, open a zone, Settings).
   custom_services: true
@@ -64,17 +64,17 @@ select:
     initial_option: "Off (not fitted)"
     optimistic: true
     restore_value: true
-  # What a probe that stays lost for 5 min does, if an active heater uses it. Its own heaters
+  # What a probe that stays lost for 5 min does, if an active dimmer uses it. Its own dimmers
   # go to 0 at once either way. Stepped keeps the rest heating only while another live probe on
-  # the same heaters can show they're really off; otherwise it trips SCRAM. Order matters: it
+  # the same dimmers can show they're really off; otherwise it trips SCRAM. Order matters: it
   # matches LostProbeAction in viv_core/types.h.
   - platform: template
     id: lost_probe
     name: "Lost probe response"
     icon: mdi:thermometer-off
     entity_category: config
-    options: ["SCRAM (all heaters off)", "Stepped (its heaters off, SCRAM if unconfirmed)", "Only its own heaters off"]
-    initial_option: "SCRAM (all heaters off)"
+    options: ["SCRAM (everything off)", "Stepped (its dimmers off, SCRAM if unconfirmed)", "Only its own dimmers off"]
+    initial_option: "SCRAM (everything off)"
     optimistic: true
     restore_value: true
 
@@ -90,7 +90,7 @@ number:
     initial_value: 100
     optimistic: true
     restore_value: true
-  # The independent watcher's own controller box sensor (if it has one) cuts heater power at this.
+  # The independent watcher's own controller box sensor (if it has one) cuts dimmer power at this.
   # Sent to the watcher with the rest of its settings; set it on the page (Tests).
   - platform: template
     id: watcher_box_cut
@@ -153,7 +153,7 @@ viv_control:
     tripped:
       name: "SCRAM tripped"
     heater_power:
-      name: "Heater power (SCRAM closed)"
+      name: "Output power (SCRAM closed)"
     reason:
       name: "SCRAM reason"
     reset:

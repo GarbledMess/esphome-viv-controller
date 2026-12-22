@@ -37,14 +37,18 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
     this->blown_[h] = flag;
   else if (what == "short" && h >= 0 && h < 8)
     this->shorted_[h] = flag;
+  else if (what == "silent" && flag)
+    this->silent_.insert(static_cast<uint8_t>(heater));
+  else if (what == "silent")
+    this->silent_.erase(static_cast<uint8_t>(heater));
   else if (what == "wtrip")
     this->watcher_trip_ = flag;
   else if (what == "box")
     this->box_temp_ = static_cast<float>(heater);
   else if (what == "json")
     this->log_state_json_();
-  else if (what == "name" && this->schedule_ != nullptr)  // as the page's Heaters tab names one
-    ESP_LOGI(TAG, "name: [%s]", this->schedule_->queue_name("heater", heater, flag ? "Basking lamp" : "").c_str());
+  else if (what == "name" && this->schedule_ != nullptr)  // as the page's Dimmers tab names one
+    ESP_LOGI(TAG, "name: [%s]", this->schedule_->queue_name("dimmer", heater, flag ? "Basking lamp" : "").c_str());
   else if (what == "watcher_reset" && this->schedule_ != nullptr)  // the page's Reset watcher button
     ESP_LOGI(TAG, "watcher reset: [%s]", this->schedule_->watcher_reset().c_str());
   ESP_LOGW(TAG, ">>> fake %s %d = %d", what.c_str(), (int) heater, (int) flag);
@@ -78,6 +82,12 @@ void VivSim::step_() {
   }
 }
 
+void VivSim::report_(uint8_t address, float temp, uint32_t now) {
+  const viv_core::ProbeAnswer a{address, this->silent_.count(address) == 0, roundf(temp * 10.0f) / 10.0f, 60.0f};
+  if (this->controller_ != nullptr)
+    this->controller_->probe_answer(a, now);
+}
+
 void VivSim::loop() {
   const uint32_t now = millis();
   if (now - this->last_step_ >= 1000) {
@@ -90,10 +100,10 @@ void VivSim::loop() {
   if (now - this->last_report_ >= PROBE_EVERY_MS) {
     this->last_report_ = now;
     for (size_t z = 0; z < this->probes_.size() && z < this->temp_.size(); z++) {
-      const viv_core::ProbeAnswer a{this->probes_[z], true, roundf(this->temp_[z] * 10.0f) / 10.0f, 60.0f};
-      if (this->controller_ != nullptr)
-        this->controller_->probe_answer(a, now);
+      this->report_(this->probes_[z], this->temp_[z], now);
     }
+    for (const Near &n : this->near_)
+      this->report_(n.address, this->temp_[n.probe] + n.offset, now);
     if (this->box_sensor_ != nullptr)
       this->box_sensor_->publish_state(this->box_temp_);
   }

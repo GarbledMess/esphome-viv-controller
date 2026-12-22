@@ -253,17 +253,21 @@ std::string VivSchedule::queue_probe_move(long from, long to) {
       return "no zone uses probe " + std::to_string(from);
     z = *now;
   }
-  z.address = static_cast<uint8_t>(to);
   const auto f = static_cast<uint8_t>(from);
-  this->defer([this, f, z]() {
-    if (!this->probes_->readdress(f, z.address)) {
+  const auto t = static_cast<uint8_t>(to);
+  std::replace(z.probes.begin(), z.probes.end(), f, t);
+  for (viv_core::ProbeChoice *c : {&z.rules.heat, &z.rules.scram})
+    if (c->address == f)
+      c->address = t;
+  this->defer([this, f, t, z]() {
+    if (!this->probes_->readdress(f, t)) {
       this->log_event("Probe move refused: another address change is still going on");
       return;
     }
-    this->move_probe_name_(f, z.address);
+    this->move_probe_name_(f, t);
     if (this->apply_zone_change("edit", z).empty())
-      this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " +
-                      std::to_string(z.address) + ", from its next power-up");
+      this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " + std::to_string(t) +
+                      ", from its next power-up");
   });
   return "";
 }

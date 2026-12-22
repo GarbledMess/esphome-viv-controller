@@ -1,7 +1,7 @@
 #pragma once
 // The zones the user has set up on the page, and which zones each heater heats.
 //
-// A zone is a probe (by its Modbus address) with a name, a min and a max. Each has a stable id:
+// A zone is one or more probes (by their Modbus addresses) with a name, a min and a max. Each has a stable id:
 // ids are never reused, so a heater link, a job ("z4t") or a stored schedule keeps meaning the
 // same zone when others are added or removed. Heaters are fixed by the hardware (one per dimmer
 // channel); each one's links are a list of zone ids.
@@ -16,11 +16,13 @@
 
 #include "list_publisher.h"
 #include "types.h"
+#include "zone_probes.h"
 
 namespace esphome::viv_core {
 
-/// Most zones: probes on one RS485 bus, each polled every 5 s. With 16 a probe that's gone
-/// still costs the poll a 0.5 s timeout, so a cycle stays well inside the 30 s "probe fresh".
+/// Most probes in zones, and so most zones: they're on one RS485 bus, each polled every 5 s. With 16
+/// a probe that's gone still costs the poll a 0.5 s timeout, so a cycle stays well inside the 30 s
+/// "probe fresh".
 static constexpr int MAX_ZONES = 16;
 static constexpr size_t ZONE_NAME_MAX = 24;
 static constexpr uint8_t PROBE_ADDRESS_MIN = 1;
@@ -39,12 +41,14 @@ static constexpr float ZONE_MIN_SPAN = 1.0f;
 struct ZoneDef {
   uint16_t id{0};
   std::string name;
-  uint8_t address{0};  ///< the probe's Modbus address
+  std::vector<uint8_t> probes;  ///< their Modbus addresses, in the order given
+  ProbeRules rules;             ///< what the heating and SCRAM follow, and what losing one does
   float min{20.0f};
   float max{40.0f};
-  /// The independent watcher's cut-off for its probe; NAN: the default (watch_config.h), which
+  /// The independent watcher's cut-off for its probes; NAN: the default (watch_config.h), which
   /// follows the max and SCRAM margin. Only used while a heater heats the zone.
   float watch_cut{NAN};
+  bool has_probe(uint8_t address) const;
 };
 
 class ZoneList {
@@ -58,7 +62,7 @@ class ZoneList {
   /// Position of zone `id` in zones(), or -1.
   int index_of(uint16_t id) const;
   const ZoneDef *find(uint16_t id) const;
-  /// The zone whose probe is at `address`, or nullptr.
+  /// The zone with the probe at `address`, or nullptr.
   const ZoneDef *by_address(uint8_t address) const;
 
   /// Why `z` can't be added ("" if it can). Its id is ignored.
@@ -68,7 +72,7 @@ class ZoneList {
   /// Adds `z` with the next free id (or its own, if it has one that's free: used when loading
   /// from flash). Returns "" and sets `id`, or why not.
   std::string add(ZoneDef z, uint16_t *id = nullptr);
-  /// Changes zone `z.id`'s name, address, min and max (its watcher cut-off stays). Returns "" or
+  /// Changes zone `z.id`'s name, probes, rules, min and max (its watcher cut-off stays). Returns "" or
   /// why not.
   std::string update(const ZoneDef &z);
   /// Sets zone `id`'s watcher cut-off (NAN: the default). Returns "" or why not.
@@ -93,6 +97,7 @@ class ZoneList {
 
  protected:
   std::string check_fields_(const ZoneDef &z, uint16_t self) const;
+  std::string check_probes_(const ZoneDef &z, uint16_t self) const;
   void notify_(void (ListPublisher::*what)(uint16_t), uint16_t id) const;
 
   std::vector<ZoneDef> zones_;
@@ -100,6 +105,9 @@ class ZoneList {
   uint16_t next_id_{1};
   std::vector<ListPublisher *> publishers_;
 };
+
+/// "probe 2", or "probes 2, 5".
+std::string probes_text(const std::vector<uint8_t> &addresses);
 
 /// Why `cut` can't be a zone's own watcher cut-off ("" if it can): it must be within the
 /// watcher's range (watch_config.h) and above the zone's `max`. NAN (the default) always can.

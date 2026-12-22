@@ -1,12 +1,12 @@
 # Independent watcher: an optional second controller (ESP32-C3) with its own
 # relay in series with the SCRAM relay. It only listens to the RS485 probe bus
-# (it never transmits), so it needs no probes of its own. It cuts heater power if:
+# (it never transmits), so it needs no probes of its own. It cuts dimmer power if:
 #   - a watched zone reaches its watcher cut-off,
 #   - a watched probe hasn't answered for 10 minutes,
 #   - the bus goes quiet for 2 minutes (the main controller has stopped polling).
 # A cut latches (survives restarts) until "Reset watcher" is pressed.
 #
-# What it watches is automatic: the main controller sends it the probe of every zone a heater
+# What it watches is automatic: the main controller sends it the probe of every zone a dimmer
 # heats, with each one's cut-off, over the wire between them (below). It keeps them in flash, so
 # it goes on watching after a restart even with that wire unplugged. Everything is set on the
 # controller's page (Tests, Independent watcher); see docs/watcher.md.
@@ -31,6 +31,10 @@
 # watcher fitted" off, then replace its relay contacts with a link.
 #
 # Pin defaults suit an ESP32-C3 SuperMini; change them to suit your board.
+#
+# DANGER: mains electricity and heat. This can kill people and animals and start fires. It's a hobby
+# project, not a certified product: you use it entirely at your own risk, and you alone are
+# responsible for anything that goes wrong. Read the warning in README.md first.
 
 substitutions:
   pin_rx: GPIO20

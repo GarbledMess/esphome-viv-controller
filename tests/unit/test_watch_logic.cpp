@@ -152,7 +152,7 @@ WatchDecision decide(WatchLogic &logic, WatchSet &set, uint32_t now, uint32_t bu
 }
 }  // namespace
 
-TEST_CASE("watched set: no heater linked anywhere, so heating is allowed without the bus") {
+TEST_CASE("watched set: no dimmer linked anywhere, so heating is allowed without the bus") {
   WatchSet set;
   WatchLogic logic;
   set.load(config({}));

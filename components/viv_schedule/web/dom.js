@@ -29,6 +29,22 @@ export function h(tag, props = {}, ...children) {
   return el;
 }
 
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** An icon from icons.svg, by its name there. Decoration: the text beside it says what it means. */
+export function icon(name) {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', 'i');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG, 'use');
+  use.setAttribute('href', `/ui/icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
+
+/** A "?" that explains what's beside it (tips.js shows `text`). */
+export const tip = (text) => h('span', { class: 'q', tabindex: 0, dataset: { tip: text } });
+
 /** Replaces an element's contents. */
 export function fill(el, ...children) {
   el.replaceChildren();
@@ -52,9 +68,10 @@ export const legendItem = (swatch, label) => h('span', {}, h('i', { class: `sw $
 /** A big figure with a label under it. */
 export const kpi = (value, label, cls = '') => h('div', { class: 'kpi' }, h('b', { class: cls }, value), h('span', {}, label));
 
-/** Sets the tooltip of a `.tip` element ("" for none). */
+/** Sets what a "?" says ("": it's hidden). */
 export function setTip(el, text) {
   el.dataset.tip = text;
+  el.hidden = text === '';
 }
 
 export const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();

@@ -228,7 +228,15 @@ bool parse_ha(const std::string &t, Job &j, Source &s, std::string &err) {
   return true;
 }
 
-/// z<N>t, z<N>h, z<N>d (zone temperature, humidity, above target), h<N> (heater output),
+/// "<now>N" (relay2, d1), or as jobs written by earlier firmware have it ("<before>N": aux2, h1).
+bool parse_output(const std::string &t, const char *now, const char *before, int count, int &n) {
+  for (const std::string prefix : {now, before})
+    if (starts_with(t, prefix.c_str()) && parse_index(t.substr(prefix.size()), count, n))
+      return true;
+  return false;
+}
+
+/// z<N>t, z<N>h, z<N>d (zone temperature, humidity, above target), d<N> (dimmer output; h<N> before),
 /// job<N> (running), alarm, scram.
 bool parse_source(const std::string &raw, const Limits &lim, Source &s) {
   const std::string t = lower(trim(raw));
@@ -249,7 +257,7 @@ bool parse_source(const std::string &raw, const Limits &lim, Source &s) {
     s = {Src::JOB, n};
     return true;
   }
-  if (starts_with(t, "h") && parse_index(t.substr(1), lim.heaters, n)) {
+  if (parse_output(t, "d", "h", lim.heaters, n)) {
     s = {Src::HEAT, n - 1};
     return true;
   }
@@ -528,7 +536,7 @@ bool parse_level_source(const std::string &src, const Limits &lim, Job &j, std::
   if (parse_any_source(src, lim, j, j.level_src, err) && !is_flag(j.level_src.kind))
     return true;
   if (err.empty())
-    err = "source is time, a zone reading (z1t, z1h, z1d), a heater (h1) or ha:entity";
+    err = "source is time, a zone reading (z1t, z1h, z1d), a dimmer (d1) or ha:entity";
   err = "level: " + err;
   return false;
 }
@@ -634,12 +642,12 @@ bool parse_target(const Fields &f, const Limits &lim, Job &j, std::string &err) 
     j.target = Target::HA;
   } else if (d == "sound") {
     j.target = Target::SOUND;
-  } else if (starts_with(d, "aux") && parse_index(d.substr(3), lim.aux, n)) {
+  } else if (parse_output(d, "relay", "aux", lim.aux, n)) {
     j.target = Target::AUX;
     j.aux = n - 1;
   } else {
-    err = d.empty() ? "do is missing (an aux relay, ha, or sound)"
-                    : "do: an aux relay (aux1 to aux" + std::to_string(lim.aux) + "), ha, or sound";
+    err = d.empty() ? "do is missing (a relay, ha, or sound)"
+                    : "do: a relay (relay1 to relay" + std::to_string(lim.aux) + "), ha, or sound";
     return false;
   }
   if (!parse_sound(f, j, err) || !parse_data(f, j, err))
@@ -711,7 +719,7 @@ std::vector<Named> numbered(const char *prefix, int n) {
 /// What heater `h` (0-based) is called: its own name, or "Heater <h + 1>".
 static std::string heater_label(const Limits &limits, int h) {
   const bool named = h < static_cast<int>(limits.heater_names.size()) && !limits.heater_names[h].empty();
-  return named ? limits.heater_names[h] : "Heater " + std::to_string(h + 1);
+  return named ? limits.heater_names[h] : "Dimmer " + std::to_string(h + 1);
 }
 
 std::string source_name(const Job &j, const Source &s, const Limits &limits) {

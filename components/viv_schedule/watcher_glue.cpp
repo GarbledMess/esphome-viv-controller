@@ -54,7 +54,10 @@ void VivSchedule::watcher_tick_(uint32_t now) {
   this->watcher_tick_ms_ = now;
   const float box = this->watcher_box_cut_ != nullptr ? this->watcher_box_cut_->state : NAN;
   const bool fitted = this->watcher_fitted_ != nullptr && this->watcher_fitted_->state;
-  this->watcher_->update(fitted, watch::config_from_zones(this->zones_, this->scram_margin_now_(), box), now);
+  std::vector<uint8_t> stood_in;
+  for (const ZoneRuntime &rt : this->zrt_)
+    stood_in.insert(stood_in.end(), rt.stood_in.begin(), rt.stood_in.end());
+  this->watcher_->update(fitted, watch::config_from_zones(this->zones_, this->scram_margin_now_(), box, stood_in), now);
 }
 
 bool VivSchedule::watcher_behind() { return this->watcher_ != nullptr && this->watcher_->behind(millis()); }
@@ -102,23 +105,27 @@ std::string VivSchedule::watcher_reset() {
   return "";
 }
 
-/// One watched zone for the page: its probe, cut-off (its own or the default) and what the
-/// watcher last read.
+/// One watched zone for the page: its cut-off (its own or the default), and what the watcher last
+/// read from each of its probes.
 void VivSchedule::add_watcher_zone_json_(JsonObject o, const ZoneDef &z, const WatcherStatus &s) const {
   o["id"] = z.id;
   o["name"] = z.name;
-  o["address"] = z.address;
   set_tenths(o, "cut_off", watch::zone_cut_off(z, this->scram_margin_now_()));
   set_tenths(o, "default", watch::default_cut_off(z.max, this->scram_margin_now_()));
   o["own"] = !std::isnan(z.watch_cut);
   set_tenths(o, "max", z.max);
-  const WatcherProbe *p = reported(s, z.address);
-  set_tenths(o, "temp", p != nullptr ? p->temp : NAN);
-  set_tenths(o, "applied", p != nullptr ? p->cut_off : NAN);
-  if (p != nullptr && p->age_s >= 0)
-    o["age"] = p->age_s;
-  else
-    o["age"] = nullptr;
+  JsonArray probes = o["probes"].to<JsonArray>();
+  for (const uint8_t a : z.probes) {
+    const WatcherProbe *p = reported(s, a);
+    JsonObject po = probes.add<JsonObject>();
+    po["address"] = a;
+    set_tenths(po, "temp", p != nullptr ? p->temp : NAN);
+    set_tenths(po, "applied", p != nullptr ? p->cut_off : NAN);
+    if (p != nullptr && p->age_s >= 0)
+      po["age"] = p->age_s;
+    else
+      po["age"] = nullptr;
+  }
 }
 
 /// /api/state "watcher": {"fitted", "sync", "state", "allows", "tripped", "wire", "wifi", "zones": [...],

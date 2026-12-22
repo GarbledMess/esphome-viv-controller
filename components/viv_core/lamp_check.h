@@ -36,7 +36,7 @@ class LampCheck {
     float applied;  ///< power it's getting (0..1)
   };
 
-  explicit LampCheck(int heater) : name_("Heater " + std::to_string(heater + 1)) {}
+  explicit LampCheck(int heater) : name_("Dimmer " + std::to_string(heater + 1)) {}
   /// What its messages call the heater.
   void set_name(const std::string &name) { this->name_ = name; }
   void update(const Input &in, uint32_t now, const Timing &t, const Log &log);

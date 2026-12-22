@@ -74,7 +74,7 @@ struct RelayStats {
 };
 
 struct RelayConfig {
-  std::string name;                   ///< its own, fixed ("Heater 2", "Aux 1")
+  std::string name;                   ///< its own, fixed ("Dimmer 2", "Relay 1")
   std::string label;                  ///< what it's called on the page and in the log: its own name, or `name`
   std::string entity_prefix;          ///< its entities' names start with this (set at build)
   std::vector<std::string> entities;  ///< its entities' names (an aux relay's; set at build)
@@ -86,11 +86,20 @@ struct RelayConfig {
 /// A zone as this component keeps it beside its definition (viv_core::ZoneList): its latest
 /// readings, its schedule and its column in the 24 h history. Same order as the list.
 struct ZoneRuntime {
+  /// One of its probes, as the controller last saw it.
+  struct Probe {
+    uint8_t address;
+    float temp;  ///< NAN if it isn't reporting (or is stuck)
+    float humidity;
+  };
   uint16_t id{0};
-  float temp{NAN};
+  float temp{NAN};  ///< what its heating follows
   float humidity{NAN};
   float target{NAN};
-  bool fresh{false};  ///< reporting and not stuck (from the controller)
+  bool fresh{false};        ///< its probes report, or others stand in for a lost one
+  bool standing_in{false};  ///< the second of those
+  std::vector<Probe> probes;
+  std::vector<uint8_t> stood_in;  ///< the lost probes others stand in for
   ZoneScheduleStore sched{};
   int slot{-1};  ///< its pair of columns in the history ring
 };
@@ -99,7 +108,7 @@ struct ZoneRuntime {
 /// (from YAML: first_boot).
 struct StartingZone {
   std::string name;
-  uint8_t address{0};
+  std::vector<uint8_t> probes;
   float min{20.0f};
   float max{40.0f};
   std::string schedule;
@@ -107,7 +116,7 @@ struct StartingZone {
 };
 
 struct HeaterConfig {
-  std::string name;                   ///< its own, fixed ("Heater 2", "Aux 1")
+  std::string name;                   ///< its own, fixed ("Dimmer 2", "Relay 1")
   std::string label;                  ///< what it's called on the page and in the log: its own name, or `name`
   std::string entity_prefix;          ///< its entities' names start with this (set at build)
   std::vector<std::string> entities;  ///< its entities' names (set at build)
@@ -153,7 +162,7 @@ class ScheduleWebHandler : public AsyncWebHandler {
 };
 
 /// Serves the controller's page: index.html at /, its files at /ui/<name>. /schedule (the page's old
-/// address) redirects to /. ESPHome's own entity page stays at /?entities.
+/// address) redirects to /. ESPHome's own entity page stays at /?entities=1.
 class PageHandler : public AsyncWebHandler {
  public:
   explicit PageHandler(const VivSchedule *parent) : parent_(parent) {}
@@ -292,10 +301,8 @@ class VivSchedule : public PollingComponent
   // --- Zones (the user's list; viv_control reads it every 100 ms) ---
   const viv_core::ZoneList &zone_list() const { return this->zones_; }
   const ZoneRuntime &zone_runtime(int index) const { return this->zrt_[index]; }
-  /// A probe's reading for zone `id` (from viv_control, which polls the probes).
-  void set_zone_reading(uint16_t id, float temp, float humidity);
-  /// Zone at `index` as the controller sees it now: reporting (and not stuck), and its target.
-  void set_zone_state(int index, bool fresh, float target);
+  /// Zone at `index` as the controller sees it now: its probes, and its target.
+  void set_zone_state(int index, const viv_core::ZoneProbes &probes, float target);
   /// Called just before a zone is removed (viv_control sets its heaters to 0).
   void set_zone_removing_handler(std::function<void(uint16_t)> &&f) { this->zone_removing_ = std::move(f); }
 
@@ -488,6 +495,7 @@ class VivSchedule : public PollingComponent
   bool read_zone_list_();
   void read_zone_(uint16_t id);
   bool load_zone_record_(uint16_t id, ZoneRecord &rec);
+  bool load_older_zone_record_(uint16_t id, ZoneRecord &rec);
   void read_links_(int h);
   /// Zone `id`'s runtime entry, or nullptr; fresh_zone_: only if its probe is reporting.
   const ZoneRuntime *zone_rt_(uint16_t id) const;
@@ -577,6 +585,7 @@ class VivSchedule : public PollingComponent
   void setup_relay_stats_();
   void record_history_();
   void add_zone_json_(JsonObject o, int z) const;
+  void add_zone_probes_json_(JsonObject o, const viv_core::ZoneDef &d, const ZoneRuntime &rt) const;
   void add_heaters_json_(JsonArray heaters) const;
   void watcher_tick_(uint32_t now);
   void probes_tick_();

@@ -14,10 +14,17 @@ let shown = { zone: -1, id: 0, tab: 'schedule' };
 function summary(z) {
   const temp = isNum(z.temp) ? `${z.temp.toFixed(1)} °C` : 'No reading';
   const rh = isNum(z.humidity) ? ` · ${z.humidity.toFixed(0)} % RH` : '';
-  return `${temp} · target ${fmtTemp(z.target)}${rh} · probe ${z.address}`;
+  const probes = z.probes.length === 1 ? '1 probe' : `${z.probes.length} probes`;
+  return `${temp} · target ${fmtTemp(z.target)}${rh} · ${probes}`;
 }
 
-const faultChip = (z) => (z.fresh === false ? h('span', { class: 'chip fault' }, 'Probe not reporting') : null);
+/** What's wrong with its probes: the zone can't be controlled, or it's carrying on without one. */
+function faultChip(z) {
+  if (z.fresh === false) return h('span', { class: 'chip fault' }, 'Probe not reporting');
+  if (!z.standing_in) return null;
+  const lost = z.probes.filter((p) => !isNum(p.temp)).map((p) => p.name || `Probe ${p.address}`);
+  return h('span', { class: 'chip warn' }, `Carrying on without ${lost.join(', ')}`);
+}
 
 /** A zone just added, opened once it's in the list. */
 function openAdded() {

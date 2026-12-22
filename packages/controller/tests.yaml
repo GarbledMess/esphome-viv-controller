@@ -18,7 +18,7 @@ select:
     name: "Welded SCRAM relay"
     icon: mdi:electric-switch-closed
     entity_category: config
-    options: ["Keep heating, raise an alarm", "Stop heating and aux, raise an alarm"]
+    options: ["Keep heating, raise an alarm", "Stop dimmers and relays, raise an alarm"]
     initial_option: "Keep heating, raise an alarm"
     optimistic: true
     restore_value: true
@@ -86,7 +86,7 @@ number:
     restore_value: true
   - platform: template
     id: runaway_time
-    name: "Stuck-on check: heaters off for"
+    name: "Stuck-on check: dimmers off for"
     icon: mdi:timer-outline
     entity_category: config
     unit_of_measurement: "min"

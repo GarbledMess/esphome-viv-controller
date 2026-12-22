@@ -26,7 +26,7 @@ void LampCheck::update(const Input &in, uint32_t now, const Timing &t, const Log
 
   if (!in.usable || std::isnan(in.temp) || std::isnan(in.target)) {
     if (this->phase_ == Phase::OFF_CHECK)
-      log("Lamp check stopped (heater left Auto, self-tune or SCRAM)");
+      log("Lamp check stopped (dimmer left Auto, self-tune or SCRAM)");
     this->phase_ = Phase::WATCHING;
     return;
   }

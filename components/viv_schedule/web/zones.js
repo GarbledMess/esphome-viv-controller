@@ -2,7 +2,7 @@
 
 import { postForm } from './api.js';
 import { bounds, clearChart, drawChart, hourTicks } from './chart.js';
-import { $, cssVar, fill, h, hm, legendItem } from './dom.js';
+import { $, cssVar, fill, h, hm, icon, legendItem } from './dom.js';
 import { clampTarget, scheduleAt, scheduleText, sortedPoints } from './schedule-math.js';
 import { app, seriesClass, seriesVar } from './state.js';
 
@@ -63,9 +63,16 @@ function lampRow(ht, i) {
     h('span', { class: 'bar-track', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': out ?? 0, 'aria-label': `${ht.label || ht.name} output` }, bar));
 }
 
+/** One of the zone's probes and its reading. */
+function probeRow(p) {
+  const humidity = isNum(p.humidity) ? ` · ${p.humidity.toFixed(0)} % RH` : '';
+  return h('div', { class: 'ov-line' }, h('span', {}, p.name || `Probe ${p.address}`),
+    isNum(p.temp) ? h('span', { class: 'on' }, fmtTemp(p.temp) + humidity) : h('span', { class: 'bad' }, 'Not reporting'));
+}
+
 const figure = (value, label) => h('div', { class: 'figure' }, h('b', {}, value), h('span', {}, label));
 
-/** Whether heater `ht` heats zone `z`. */
+/** Whether dimmer `ht` heats zone `z`. */
 const heats = (ht, z) => (ht.links || []).includes(z.id);
 
 export function renderKpis() {
@@ -73,8 +80,9 @@ export function renderKpis() {
   const z = app.state.zones[app.zone];
   if (!z) return;
   fill($('#figures'), figure(fmtTemp(z.min), 'Zone min'), figure(fmtTemp(z.max), 'Zone max'));
+  fill($('#zreadings'), z.probes.map(probeRow));
   const mine = app.state.heaters.map((ht, i) => [ht, i]).filter(([ht]) => heats(ht, z));
-  fill($('#zheaters'), mine.length ? mine.map(([ht, i]) => lampRow(ht, i)) : h('p', { class: 'msg' }, 'No heater is linked to this zone.'));
+  fill($('#zheaters'), mine.length ? mine.map(([ht, i]) => lampRow(ht, i)) : h('p', { class: 'msg' }, 'Nothing heats this zone yet. Choose its dimmers under Dimmers.'));
 }
 
 function changed() {
@@ -114,7 +122,7 @@ function pointRow(p, i) {
       changed();
       renderRows();
     },
-  }, '✕');
+  }, icon('close'));
   const labels = ['From', 'Move to (°C)', 'Ramp style', 'Ramp (min)', ''];
   return h('tr', {}, [time, temp, style, ramp, remove].map((c, k) =>
     h('td', labels[k] ? { dataset: { label: labels[k] } } : { class: 'actions' }, c)));

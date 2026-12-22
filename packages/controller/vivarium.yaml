@@ -1,4 +1,4 @@
-# What this controller has: 4 heaters (one per dimmer channel) and 4 aux relays, fixed by the
+# What this controller has: 4 dimmer channels and 4 relays, fixed by the
 # board. Zones (one per probe) and jobs are set up on the controller's page and kept on the
 # device: add, change and remove them there, with no rebuild. Hardware-independent: the hardware
 # package supplies the dimmer channels (dim<n>), relays, clocks and the probes' RS485 bus.

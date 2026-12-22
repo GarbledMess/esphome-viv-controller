@@ -34,6 +34,8 @@
 #include "esphome/components/viv_core/controller.h"
 #include "esphome/components/viv_core/probe_poll.h"
 #include "probe_bus.h"
+#include "kept_settings.h"
+#include "probe_gaps.h"
 #include "zero_cross.h"
 
 namespace esphome {
@@ -220,8 +222,9 @@ class VivControl : public Component,
  protected:
   // Home Assistant actions
   void api_play_tune(std::string tune);
-  void api_set_heater_links(int32_t heater, std::vector<int32_t> zones);
+  void api_set_dimmer_links(int32_t heater, std::vector<int32_t> zones);
 
+  void restore_settings_();
   void read_inputs_(uint32_t now);
   void update_probe_use_(const Inputs &in);
   void read_zones_(Inputs &in);
@@ -248,11 +251,14 @@ class VivControl : public Component,
   ESPPreferenceObject pref_;                     // StoredFlags
   std::vector<ESPPreferenceObject> tune_prefs_;  // one TuneRecord per heater
 
+  KeptSettings kept_;
+  ProbeGaps gaps_;
+
   viv_schedule::VivSchedule *sched_{nullptr};
   time::RealTimeClock *clock_{nullptr};
   time::RealTimeClock *network_time_{nullptr};
   std::vector<HeaterEntities> heaters_;
-  std::vector<uint8_t> probe_addresses_;  // polled now, one per zone
+  std::vector<uint8_t> probe_addresses_;  // polled now: every zone's
   std::vector<uint8_t> probe_used_;       // of those, the ones a heater uses
   std::map<uint16_t, bool> zone_fault_;   // by zone id: its probe fault, as last logged
 #ifdef VIV_PROBE_BUS

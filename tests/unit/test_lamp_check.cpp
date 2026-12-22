@@ -56,7 +56,7 @@ TEST_CASE("lamp check: a working lamp that can't keep up is 'can't reach target'
   const uint32_t off = reach_off_check(c, t, log, 0);
   c.update(in(27.0f, 0.0f), off + 1 + t.lamp_off, t, log.fn());  // fell 1 C with it off
   CHECK(c.fault() == LampFault::CANT_REACH);
-  CHECK(log.lines.back().find("Heater 2 works") != std::string::npos);
+  CHECK(log.lines.back().find("Dimmer 2 works") != std::string::npos);
   c.update(in(29.6f), off + 2 + t.lamp_off, t, log.fn());  // within 0.5 C: cleared
   CHECK(c.fault() == LampFault::NONE);
 }
@@ -88,7 +88,7 @@ TEST_CASE("lamp check: 'no heat' clears when the zone warms again with it on") {
   CHECK(c.fault() == LampFault::NO_HEAT);  // warmer, but at too little output to count
   c.update(in(28.6f, 0.5f, false), off + 5 + t.lamp_off, t, log.fn());
   CHECK(c.fault() == LampFault::NONE);
-  CHECK(log.lines.back() == "Heater 1 heating again");
+  CHECK(log.lines.back() == "Dimmer 1 heating again");
 }
 
 TEST_CASE("lamp check: warming, low output or leaving Auto restart the watch") {

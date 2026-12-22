@@ -157,7 +157,12 @@ jobs:
       - name: Validate
         run: esphome config ${{ matrix.config }} > /dev/null
       - name: Compile
-        run: esphome compile ${{ matrix.config }} && ccache --show-stats
+        shell: bash  # with pipefail, so a failed build still fails
+        run: |
+          esphome compile ${{ matrix.config }} 2>&1 | tee build.log
+          ccache --show-stats
+      - name: No compiler warnings in our own code
+        run: python3 tools/dev/check_build_warnings.py build.log
       - uses: actions/cache/save@v6
         if: github.ref == 'refs/heads/main'
         with:
@@ -175,7 +180,7 @@ jobs:
       matrix:
         esphome: ["2026.11.0", latest]
         part:
-          - {name: controller, builds: host, file: test_host.py, tests: not blown_lamp}
+          - {name: controller, builds: host, file: test_host.py test_kept_settings.py, tests: not blown_lamp}
           - {name: lamp-check, builds: host, file: test_host.py, tests: boots_and_heats or blown_lamp}
           - {name: link-wi-fi, builds: link-controller link-watcher, file: test_watcher_link.py, tests: not both and not mended}
           - {name: link-mended, builds: link-controller link-watcher, file: test_watcher_link.py, tests: by_wire or both or mended}
@@ -190,12 +195,14 @@ jobs:
           if [ "${{ matrix.esphome }}" = latest ]; then pip install --upgrade esphome pytest; else pip install "esphome==${{ matrix.esphome }}" pytest; fi
           esphome version
       - name: Build for the PC, with a simulated vivarium
+        shell: bash  # with pipefail, so a failed build still fails
         run: |
           for build in ${{ matrix.part.builds }}; do
-            esphome compile "tests/integration/$build.yaml"
+            esphome compile "tests/integration/$build.yaml" 2>&1 | tee -a build.log
           done
+          python3 tools/dev/check_build_warnings.py build.log
       - name: Scenarios
-        run: pytest "tests/integration/${{ matrix.part.file }}" -v --durations=5 -k "${{ matrix.part.tests }}"
+        run: cd tests/integration && pytest ${{ matrix.part.file }} -v --durations=5 -k "${{ matrix.part.tests }}"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

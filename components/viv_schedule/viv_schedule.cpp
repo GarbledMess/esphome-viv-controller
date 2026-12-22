@@ -136,13 +136,20 @@ void VivSchedule::setup() {
 #endif
 }
 
+/// The name relay `own`'s statistics are stored under: "Aux 1" for "Relay 1", as they always were.
+static std::string stats_name(const std::string &own) {
+  static const std::string RELAY = "Relay ";
+  return own.rfind(RELAY, 0) == 0 ? "Aux " + own.substr(RELAY.size()) : own;
+}
+
 /// Relay statistics: restore, then count every switch-on and the time on.
 void VivSchedule::setup_relay_stats_() {
   this->relay_stats_.assign(this->relays_.size(), RelayStats{RELAY_MAGIC, 0, 0});
   for (size_t i = 0; i < this->relays_.size(); i++) {
     auto &r = this->relays_[i];
     // Keyed by name, so a relay keeps its statistics if others are added or reordered.
-    this->relay_prefs_.push_back(global_preferences->make_preference<RelayStats>(fnv1_hash("viv_relay_v2_" + r.name)));
+    this->relay_prefs_.push_back(
+        global_preferences->make_preference<RelayStats>(fnv1_hash("viv_relay_v2_" + stats_name(r.name))));
     if (!this->relay_prefs_[i].load(&this->relay_stats_[i]) || this->relay_stats_[i].magic != RELAY_MAGIC)
       this->relay_stats_[i] = RelayStats{RELAY_MAGIC, 0, 0};
     r.last = r.sw->state;
@@ -204,12 +211,12 @@ void VivSchedule::save_(int zone) {
 }
 
 void VivSchedule::dump_config() {
-  ESP_LOGCONFIG(TAG, "Vivarium schedule: %d zones, %d heaters, %d jobs", this->zones_.size(),
+  ESP_LOGCONFIG(TAG, "Vivarium schedule: %d zones, %d dimmers, %d jobs", this->zones_.size(),
                 (int) this->heaters_.size(), this->jobs_list_.size());
   for (int z = 0; z < this->zone_count(); z++) {
     const viv_core::ZoneDef &d = this->zones_.zones()[z];
-    ESP_LOGCONFIG(TAG, "  Zone %u %s: probe %u, min %.1f, max %.1f, schedule %s", d.id, d.name.c_str(), d.address,
-                  d.min, d.max, this->get_schedule_string(z).c_str());
+    ESP_LOGCONFIG(TAG, "  Zone %u %s: %s, min %.1f, max %.1f, schedule %s", d.id, d.name.c_str(),
+                  viv_core::probes_text(d.probes).c_str(), d.min, d.max, this->get_schedule_string(z).c_str());
   }
   for (int h = 0; h < this->zones_.heaters(); h++) {
     std::string ids;
@@ -220,7 +227,7 @@ void VivSchedule::dump_config() {
   for (const viv_core::JobDef &j : this->jobs_list_.jobs())
     ESP_LOGCONFIG(TAG, "  Job %u (%s): %s", j.id, j.enabled ? "on" : "off", j.text.c_str());
 #ifdef VIV_SCHEDULE_WEB
-  ESP_LOGCONFIG(TAG, "  Web UI: / (ESPHome's page at /?entities)");
+  ESP_LOGCONFIG(TAG, "  Web UI: / (ESPHome's page at /?entities=1)");
 #endif
 }
 
@@ -426,15 +433,49 @@ void VivSchedule::log_event(const std::string &text) {
 // ---------------------------------------------------------------------------
 // JSON for the web page
 // ---------------------------------------------------------------------------
-/// A zone for /api/state: its id, name and probe, readings, limits and schedule (as text and as
-/// points). A probe that isn't reporting shows no reading.
+/// "hottest", "coolest", "average", or a probe's address.
+static std::string choice_text(const viv_core::ProbeChoice &c) {
+  switch (c.pick) {
+    case viv_core::ProbePick::COOLEST:
+      return "coolest";
+    case viv_core::ProbePick::AVERAGE:
+      return "average";
+    case viv_core::ProbePick::ONE:
+      return std::to_string(c.address);
+    case viv_core::ProbePick::HOTTEST:
+    default:
+      return "hottest";
+  }
+}
+
+/// A zone's probes, each with its reading, and how it uses them.
+void VivSchedule::add_zone_probes_json_(JsonObject o, const viv_core::ZoneDef &d, const ZoneRuntime &rt) const {
+  JsonArray probes = o["probes"].to<JsonArray>();
+  for (const uint8_t a : d.probes) {
+    const auto it =
+        std::find_if(rt.probes.begin(), rt.probes.end(), [a](const ZoneRuntime::Probe &p) { return p.address == a; });
+    JsonObject po = probes.add<JsonObject>();
+    po["address"] = a;
+    po["name"] = this->probe_name(a);
+    set_number(po, "temp", it != rt.probes.end() ? it->temp : NAN, 1);
+    set_number(po, "humidity", it != rt.probes.end() ? it->humidity : NAN, 1);
+  }
+  o["heat_on"] = choice_text(d.rules.heat);
+  o["scram_on"] = choice_text(d.rules.scram);
+  o["lost"] = d.rules.lost == viv_core::LostOne::STOP ? "stop" : "stand_in";
+  set_number(o, "gap", d.rules.gap, 1);
+}
+
+/// A zone for /api/state: its id, name and probes, readings, limits and schedule (as text and as
+/// points). A probe that isn't reporting shows no reading, and nor does a zone that's lost.
 void VivSchedule::add_zone_json_(JsonObject o, int z) const {
   const viv_core::ZoneDef &d = this->zones_.zones()[z];
   const ZoneRuntime &rt = this->zrt_[z];
   o["id"] = d.id;
   o["name"] = d.name;
-  o["address"] = d.address;
   o["fresh"] = rt.fresh;
+  o["standing_in"] = rt.standing_in;
+  this->add_zone_probes_json_(o, d, rt);
   set_number(o, "temp", rt.fresh ? rt.temp : NAN, 1);
   set_number(o, "humidity", rt.fresh ? rt.humidity : NAN, 1);
   set_number(o, "target", rt.target, 1);
@@ -771,6 +812,19 @@ std::vector<uint16_t> id_list(const std::string &text) {
   return ids;
 }
 
+/// heat_on= or scram_on=.
+viv_core::ProbeChoice choice_arg(AsyncWebServerRequest *request, const char *name) {
+  const std::string text = arg(request, name);
+  if (text == "coolest")
+    return {viv_core::ProbePick::COOLEST, 0};
+  if (text == "average")
+    return {viv_core::ProbePick::AVERAGE, 0};
+  const long address = atol(text.c_str());
+  if (address > 0 && address <= viv_core::PROBE_ADDRESS_MAX)
+    return {viv_core::ProbePick::ONE, static_cast<uint8_t>(address)};
+  return {};
+}
+
 void reply(AsyncWebServerRequest *request, const std::string &err) {
   if (err.empty())
     send_ok(request);
@@ -795,15 +849,22 @@ void ScheduleWebHandler::post_job_(AsyncWebServerRequest *request) {
   reply(request, this->parent_->queue_job_change(c));
 }
 
-// POST /api/zones: op=add & name=... & address=N & min=x & max=y
-//                  op=edit & id=N & name=... & address=N & min=x & max=y
+// POST /api/zones: op=add & name=... & probes=N,N & min=x & max=y [& heat_on & scram_on & lost & gap]
+//                  op=edit & id=N & the same
+//                  heat_on, scram_on: hottest (the default), coolest, average, or one of its probes
+//                  lost: stand_in (the default) or stop; gap: °C (5)
 //                  op=remove & id=N
 void ScheduleWebHandler::post_zone_(AsyncWebServerRequest *request) {
   viv_core::ZoneDef z;
   z.id = id_arg(request, "id");
   z.name = arg(request, "name");
-  const long address = atol(arg(request, "address").c_str());
-  z.address = address > 0 && address <= 255 ? static_cast<uint8_t>(address) : 0;
+  for (const uint16_t a : id_list(arg(request, "probes")))
+    z.probes.push_back(a <= viv_core::PROBE_ADDRESS_MAX ? static_cast<uint8_t>(a) : 0);
+  z.rules.heat = choice_arg(request, "heat_on");
+  z.rules.scram = choice_arg(request, "scram_on");
+  z.rules.lost = arg(request, "lost") == "stop" ? viv_core::LostOne::STOP : viv_core::LostOne::STAND_IN;
+  if (request->hasArg("gap"))
+    z.rules.gap = strtof(arg(request, "gap").c_str(), nullptr);
   z.min = request->hasArg("min") ? strtof(arg(request, "min").c_str(), nullptr) : NAN;
   z.max = request->hasArg("max") ? strtof(arg(request, "max").c_str(), nullptr) : NAN;
   reply(request, this->parent_->queue_zone_change(arg(request, "op"), z));

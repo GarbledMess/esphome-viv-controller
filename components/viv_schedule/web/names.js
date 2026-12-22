@@ -1,5 +1,5 @@
-// The "Name" setting on a heater, aux relay or probe (POST /api/names). Zones and jobs have their
-// own. An empty name puts a heater or relay back to its own ("Heater 2") and takes a probe's away.
+// The "Name" setting on a dimmer, relay or probe (POST /api/names). Zones and jobs have their
+// own. An empty name puts a dimmer or relay back to its own ("Dimmer 2") and takes a probe's away.
 
 import { postForm } from './api.js';
 import { h } from './dom.js';
@@ -7,7 +7,7 @@ import { h } from './dom.js';
 const NAME_MAX = 24;
 
 /**
- * A Name row for `kind` ("heater", "relay" or "probe") number `n` (a probe: its address).
+ * A Name row for `kind` ("dimmer", "relay" or "probe") number `n` (a probe: its address).
  * `saved(name)` is called once the controller has taken it, to show it at once.
  */
 export function nameRow(id, kind, n, saved) {

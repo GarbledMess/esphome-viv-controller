@@ -4,7 +4,7 @@
 // the next free address by itself (probe_poll.h), which it uses from its next power-up.
 
 import { getJson, postForm } from './api.js';
-import { $, h, show } from './dom.js';
+import { $, h, icon, show, tip } from './dom.js';
 import { makeItem, syncList } from './lists.js';
 import { nameRow, showName } from './names.js';
 import { addZoneFor } from './zoneedit.js';
@@ -57,20 +57,21 @@ function makeProbe([key]) {
   item.to = h('input', { type: 'number', min: NEW_ADDRESS + 1, max: ADDRESS_MAX, step: 1, id: `probe-${key}-to`, inputmode: 'numeric' });
   item.to.addEventListener('input', () => { item.typed = item.to.value !== ''; });
   item.msg = h('p', { class: 'msg', 'aria-live': 'polite' });
-  item.add = h('button', { class: 'btn', onclick: () => addZoneFor(Number(key), item.probeName || '') }, 'Add as zone');
+  item.add = h('button', { class: 'btn', onclick: () => addZoneFor(Number(key), item.probeName || '') }, icon('plus'), 'New zone with this probe');
+  item.addHelp = tip('To use it in a zone you already have, open that zone, then Settings, and tick it there.');
   item.nameRow = nameRow(`probe-${key}-name`, 'probe', Number(key), (name) => {
     item.probeName = name;
     poll();
   });
 
   item.changeRow = h('div', { class: 'setting' },
-    h('label', { class: 'label', for: item.to.id }, 'Change its address to'),
-    h('span', { class: 'hint' }, 'It uses the new address from its next power-up.'),
+    h('span', { class: 'label lbl' }, h('label', { for: item.to.id }, 'Change its address to'),
+      tip('The number this probe answers to, from 2 to 247. No two can share one. It starts using the new one after you unplug it and plug it back in.')),
     h('div', { class: 'control' }, item.to,
       h('button', { class: 'btn', onclick: () => changeAddress(item, Number(key)) }, 'Change')));
   item.body.append(
     h('div', { class: 'settings' }, item.nameRow, item.changeRow),
-    h('div', { class: 'actions' }, item.add),
+    h('div', { class: 'actions lbl' }, item.add, item.addHelp),
     item.msg,
   );
   return item;
@@ -101,6 +102,7 @@ function updateProbe(item, [key, p]) {
   show(item.nameRow, !isNew);  // named once it has an address of its own
   showName(item.nameRow, p.name || '', `Probe ${key}`);
   show(item.add, !p.zone && !isNew);
+  show(item.addHelp, !p.zone && !isNew);
   show(item.changeRow, !isNew);
   item.zone = p.zone;
   if (!item.typed) item.to.value = probes.next || '';
@@ -111,7 +113,7 @@ function updateProbe(item, [key, p]) {
 function readdressText(r) {
   if (r.from === NEW_ADDRESS) {
     const fresh = {
-      done: `The new probe is now probe ${r.to}: open it below to add it as a zone.`,
+      done: `The new probe is now probe ${r.to}: open it below to put it in a zone.`,
       // the rest is said on the new probe's own line, while it's plugged in
       power_cycle: probes.found.some((p) => p.address === NEW_ADDRESS) ? ''
         : `The last new probe was set to address ${r.to}: write that on it.`,

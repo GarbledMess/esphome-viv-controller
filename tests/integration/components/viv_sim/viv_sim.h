@@ -7,6 +7,7 @@
 
 #include <array>
 #include <string>
+#include <set>
 #include <vector>
 
 #include "esphome/components/api/custom_api_device.h"
@@ -39,6 +40,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
  public:
   void set_controller(viv_control::VivControl *c) { this->controller_ = c; }
   void add_probe(uint8_t address) { this->probes_.push_back(address); }
+  void add_near(uint8_t address, size_t probe, float offset) { this->near_.push_back({address, probe, offset}); }
   void add_dimmer(SimOutput *o) { this->dimmers_.push_back(o); }
   void set_relays(switch_::Switch *scram, switch_::Switch *watcher_test, binary_sensor::BinarySensor *watcher_ok) {
     this->scram_ = scram;
@@ -59,6 +61,14 @@ class VivSim : public Component, public api::CustomAPIDevice {
 
   viv_control::VivControl *controller_{nullptr};
   std::vector<uint8_t> probes_;
+  struct Near {
+    uint8_t address;
+    size_t probe;
+    float offset;
+  };
+  std::vector<Near> near_;
+  std::set<uint8_t> silent_;  // unplugged: fake("silent", address)
+  void report_(uint8_t address, float temp, uint32_t now);
   std::vector<SimOutput *> dimmers_;
   switch_::Switch *scram_{nullptr};
   switch_::Switch *watcher_test_{nullptr};

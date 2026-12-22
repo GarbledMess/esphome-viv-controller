@@ -33,7 +33,7 @@
   --acc: var(--heat);
   --warn: var(--danger);
 
-  /* Lamp output lines, in heater order */
+  /* Lamp output lines, in dimmer order */
   --s1: #f0a04b;
   --s2: #7cb7c4;
   --s3: #c79be0;
@@ -257,7 +257,7 @@ a { color: var(--heat); text-underline-offset: 2px; }
    --------------------------------------------------------------------------------------- */
 main { max-width: 1240px; margin: 0 auto; padding: 20px; }
 
-.view-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 0 0 16px; }
+.view-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 16px; }
 .view-head h2 { margin: 0; font-size: 24px; font-weight: 700; }
 .view-head p { margin: 0; color: var(--mute); max-width: 70ch; }
 
@@ -461,7 +461,7 @@ th.num, td.num { text-align: right; }
 }
 
 /* ---------------------------------------------------------------------------------------
-   Lists of items (jobs, zones, heaters, …): a row that opens to show or edit the item
+   Lists of items (jobs, zones, dimmers, …): a row that opens to show or edit the item
    --------------------------------------------------------------------------------------- */
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .kept-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
@@ -507,7 +507,6 @@ th.num, td.num { text-align: right; }
 .setting .value { font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 .item-on { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--mute); }
 .item-body { padding: 4px 16px 16px; border-top: 1px solid var(--line); }
-#testcards > .item.open > .item-head .item-sub { display: none; }  /* the body starts with the whole explanation */
 .item-body > #jed { margin-top: 0; border-top: 0; padding-top: 12px; }
 
 /* ---------------------------------------------------------------------------------------
@@ -518,14 +517,13 @@ legend { font-size: 14px; font-weight: 700; padding: 0 6px; }
 
 .jg { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px 18px; }
 .jg label, .jg .field, label.raw { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--mute); min-width: 0; }
-.jg label > span:not(.tip), .jg .field > span:not(.tip) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--ink); }
+.jg label > span:not(.lbl), .jg .field > span:not(.lbl) { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; color: var(--ink); }
 .jg label.wide, .jg .field.wide { grid-column: 1 / -1; }
-.jg .tip { align-self: flex-start; }
 
 /* A zone's four settings side by side on a wide screen, two or one on a narrow one. */
 .jg.zone-form { grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); }
 .zone-form input { width: 100%; }
-#zhanote, #jhanote { margin: 0 0 12px; }
+#zhanote, #jhanote, #dhanote, #rhanote { margin: 0 0 12px; }
 #jha { width: 15em; }
 #jthr { width: 12em; }
 label.raw { margin-top: 12px; }
@@ -588,6 +586,7 @@ label.raw { margin-top: 12px; }
 .chip.ok { color: var(--ok); }
 .chip.fault { color: var(--danger); background: var(--danger-bg); }
 .chip.off { color: var(--mute); }
+.chip.warn { color: var(--heat); }
 
 .result { margin-top: 12px; font-size: 14px; color: var(--mute); overflow-wrap: anywhere; }
 .note { position: relative; margin: 12px 0 0; font-size: 14px; color: var(--mute); }
@@ -615,8 +614,8 @@ label.raw { margin-top: 12px; }
 /* ---------------------------------------------------------------------------------------
    Logs
    --------------------------------------------------------------------------------------- */
-.files { display: grid; gap: 6px; }
-.files .file { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; overflow-wrap: anywhere; }
+.files { margin-top: 18px; }
+.files td { overflow-wrap: anywhere; }
 
 /* Events and the device log: a box of their own that scrolls, newest first */
 .logbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
@@ -657,36 +656,118 @@ label.raw { margin-top: 12px; }
 #qres, #qspan { margin-top: 8px; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------------------------------
-   Tooltips: anything with data-tip shows it on hover, or when tapped or tabbed to
+   The "?" beside a label, and the bubble with what it says (tips.js moves it)
    --------------------------------------------------------------------------------------- */
-.tip { position: relative; cursor: help; border-bottom: 1px dotted var(--mute); }
-.tip[data-tip=""] { cursor: inherit; border-bottom: none; }
+.q {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--mute);
+  border-radius: 50%;
+  color: var(--mute);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
+  vertical-align: middle;
+  position: relative;
+}
 
-.tip:not([data-tip=""]):hover::after,
-.tip:not([data-tip=""]):focus::after {
-  content: attr(data-tip);
-  position: absolute;
-  left: 0;
-  top: calc(100% + 6px);
-  z-index: 30;
+.q::before { content: "?"; }
+.q:hover, .q:focus { border-color: var(--heat); color: var(--heat); }
+
+/* A bigger target for a finger than the circle itself */
+.q::after { content: ""; position: absolute; inset: -8px; }
+h2 + .q, h3 + .q, h4 + .q { margin-left: 2px; }
+.lbl { display: inline-flex; align-items: center; gap: 6px; }
+.actions.lbl { display: flex; }
+.actions.lbl .btn { white-space: normal; }
+.card > h3:has(+ .q), .card > h4:has(+ .q), .files > h4:has(+ .q), #lp-sd h4:has(+ .q) { display: inline-block; margin-right: 6px; }
+
+.tip-bubble {
+  position: fixed;
+  left: var(--left, 0);
+  top: var(--top, 0);
+  z-index: 40;
   width: max-content;
-  max-width: min(320px, calc(100vw - 48px));
+  max-width: min(320px, calc(100vw - 24px));
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--tip-bg);
   color: var(--tip-ink);
-  font-size: 13px;
-  font-weight: 400;
+  font-size: 14px;
   line-height: 1.4;
-  white-space: normal;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+  pointer-events: none;
 }
 
-/* A note's tip ("Why") is often at the end of a line: it opens under the note, as wide as the note,
-   so it can't run off the side of the screen. */
-.note .tip { position: static; }
+.tip-bubble[hidden] { display: none; }
 
-.note .tip:not([data-tip=""]):hover::after,
-.note .tip:not([data-tip=""]):focus::after { left: 0; right: 0; width: auto; max-width: none; }
+/* ---------------------------------------------------------------------------------------
+   Icons (icons.svg)
+   --------------------------------------------------------------------------------------- */
+.i {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.btn:has(> .i) { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.btn.small { min-height: 32px; padding: 3px 10px; font-size: 14px; }
+.views a:has(> .i) { display: inline-flex; align-items: center; gap: 6px; }
+
+/* ---------------------------------------------------------------------------------------
+   The safety warning, in full until it's read, then a line at the foot
+   --------------------------------------------------------------------------------------- */
+.danger-note { padding: 0 20px; }
+
+.danger-note > div {
+  display: flex;
+  gap: 14px;
+  max-width: 1240px;
+  margin: 16px auto 0;
+  padding: 16px;
+  border: 2px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger-bg);
+}
+
+.danger-note .i { width: 32px; height: 32px; color: var(--danger); }
+.danger-note h2 { margin: 0 0 6px; font-size: 20px; }
+.danger-note p { margin: 0 0 10px; max-width: 80ch; }
+.danger-note .btn { background: var(--surface); }
+
+.foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 20px 24px;
+  font-size: 14px;
+  color: var(--mute);
+}
+
+.foot .i { color: var(--danger); }
+.foot p { margin: 0; }
+.link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* ---------------------------------------------------------------------------------------
+   A zone's probes: buttons to pick them, and how they're used
+   --------------------------------------------------------------------------------------- */
+.probe-rules { margin-top: 16px; }
+.probe-typed { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.probe-typed input { width: 7em; }
+#zsrules { margin-top: 14px; }
+.zone-form .field.wide { grid-column: 1 / -1; }
+.zone-form .probe-typed input { width: 7em; }
+.wread { display: block; }
 
 /* ---------------------------------------------------------------------------------------
    Narrow screens

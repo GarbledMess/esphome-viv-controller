@@ -9,7 +9,7 @@ import { initHistory, invalidateLongTerm, loadLongTerm } from './history.js';
 import { initJobs } from './jobs.js';
 import { startLive, onEntities } from './live.js';
 import { initLogs, loadFiles, renderLog } from './logs.js';
-import { renderAux, renderHeaters } from './outputs.js';
+import { renderDimmers, renderRelays } from './outputs.js';
 import { renderOverview } from './overview.js';
 import { initProbes, showProbes } from './probes.js';
 import { initSelfTest, renderSelfTest } from './selftest.js';
@@ -20,6 +20,8 @@ import { initTestList, openTest } from './testlist.js';
 import { initTests, showTests } from './tests.js';
 import { initWatcher, renderWatcher } from './watcher.js';
 import { initTheme } from './theme.js';
+import { initTips } from './tips.js';
+import { initWarning } from './warning.js';
 import { initZoneEditor } from './zoneedit.js';
 import { renderZones, showZones, zoneTab } from './zoneview.js';
 import { drawDay, drawLast24h, initScheduleEditor, renderRows } from './zones.js';
@@ -28,7 +30,9 @@ const STATE_EVERY = 10000;
 const HISTORY_EVERY = 60000;
 const FILES_EVERY = 120000;
 const LONG_TERM_EVERY = 300000;
-const VIEWS = ['overview', 'zones', 'probes', 'heaters', 'aux', 'jobs', 'tests', 'settings', 'logs'];
+const VIEWS = ['overview', 'zones', 'probes', 'dimmers', 'relays', 'jobs', 'tests', 'settings', 'logs'];
+/** Addresses from before the dimmers and relays were called that: bookmarks still work. */
+const OLD_VIEWS = { heaters: 'dimmers', aux: 'relays' };
 const LOG_TABS = ['events', 'device', 'sd', 'relays'];
 
 let parts = [];  // the address: [view, …]
@@ -49,24 +53,24 @@ function drawCharts() {
   if (tab === 'history') drawLast24h();
 }
 
-/** The views that list things, brought up to date (state, entities or jobs changed). */
 /** The quiet notice that Home Assistant's entities are behind the lists or the names (they're
  *  made, or named, when the firmware is built). */
 function renderHaNotice() {
   const behind = app.state.ha?.behind === true;
   show($('#zhanote'), behind);
   show($('#jhanote'), behind);
-  show($('#hhanote'), behind);
-  show($('#ahanote'), behind);
+  show($('#dhanote'), behind);
+  show($('#rhanote'), behind);
 }
 
+/** The views that list things, brought up to date (state, entities or jobs changed). */
 function renderLists() {
   if (!app.state) return;
   renderHaNotice();
   renderOverview();
   renderZones();
-  renderHeaters(view() === 'heaters' ? parts[1] : '');
-  renderAux(view() === 'aux' ? parts[1] : '');
+  renderDimmers(view() === 'dimmers' ? parts[1] : '');
+  renderRelays(view() === 'relays' ? parts[1] : '');
   renderSettings(view() === 'settings' ? parts[1] : '');
   renderWatcher(view() === 'tests' && parts[1] === 'test-watcher' ? parts[2] || '' : '');
 }
@@ -178,6 +182,7 @@ const ROUTES = {
 
 function showRoute() {
   const found = route();
+  found[0] = OLD_VIEWS[found[0]] || found[0];
   const name = VIEWS.includes(found[0]) ? found[0] : 'overview';
   parts = [name, ...found.slice(1)];
   selectTab($('#viewtabs'), name);
@@ -194,6 +199,8 @@ function redraw() {
   if (app.state) refreshLongTerm();
 }
 
+initTips();
+initWarning();
 initTheme(redraw);
 initScheduleEditor({ render, reload: loadState });
 initZoneEditor({ reload: loadState });

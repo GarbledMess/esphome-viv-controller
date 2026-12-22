@@ -48,7 +48,7 @@ ZONES = ["Hot end", "Cool end", "Basking"]
 NAMES = [f"{z} {what}" for z in ZONES for what in ("temperature", "humidity", "target")]
 NAMES += [f"Lamp {i} output" for i in range(1, 5)]
 NV = len(NAMES)
-RELAYS = ["SCRAM", "Aux 1", "Aux 2", "Aux 3", "Aux 4"]
+RELAYS = ["SCRAM", "Relay 1", "Relay 2", "Relay 3", "Relay 4"]
 
 
 def value(t: int, i: int) -> float:
@@ -122,7 +122,7 @@ def initial_jobs() -> list[dict]:
         {
             "id": 5,
             "name": "Job 5",
-            "def": "run=when;if=z9t>3;do=aux1",
+            "def": "run=when;if=z9t>3;do=relay1",
             "en": False,
             "on": False,
             "status": "Error: if: e.g. z1h<60, z2t>32, alarm, !job2, ha:sensor.room_temperature<18",
@@ -135,12 +135,25 @@ def job_name(text: str, job_id: int) -> str:
     return found.group(1).strip() if found and found.group(1).strip() else f"Job {job_id}"
 
 
+def zone_probe(address: int, temp: float | None = 30.1) -> dict:
+    return {"address": address, "name": "", "temp": temp, "humidity": None if temp is None else 60.0}
+
+
+def addresses(zone: dict) -> list[int]:
+    return [p["address"] for p in zone["probes"]]
+
+
 def initial_zones() -> list[dict]:
     return [
         {
             "id": n,
             "name": z,
-            "address": n + 1,  # 1 is where new probes arrive: never a zone's
+            "probes": [zone_probe(n + 1)],  # 1 is where new probes arrive: never a zone's
+            "heat_on": "hottest",
+            "scram_on": "hottest",
+            "lost": "stand_in",
+            "gap": 5,
+            "standing_in": False,
             "fresh": True,
             "temp": 30.1,
             "humidity": 60.0,
@@ -166,38 +179,38 @@ def sel(value: str, *options: str) -> dict:
     return {"value": value, "option": list(options)}
 
 
-def _heater_entities(n: int) -> dict[tuple[str, str], dict]:
+def _dimmer_entities(n: int) -> dict[tuple[str, str], dict]:
     return {
-        ("sensor", f"Heater {n} output"): {"value": 40.0, "uom": "%"},
-        ("select", f"Heater {n} mode"): sel("Auto", "Auto", "Manual", "Off"),
-        ("number", f"Heater {n} manual output"): num(0, 0, 100, 1, "%"),
-        ("select", f"Heater {n} regulates on"): sel("Hottest linked zone", "Hottest linked zone", "Average"),
-        ("sensor", f"Heater {n} regulated temperature"): {"value": 30.1, "uom": "°C"},
-        ("number", f"Heater {n} PID Kp"): num(8, 0, 100, 0.1, ""),
-        ("number", f"Heater {n} PID Ki"): num(0.02, 0, 1, 0.001, ""),
-        ("binary_sensor", f"Heater {n} autotune running"): {"value": False},
-        ("binary_sensor", f"Heater {n} lamp or dimmer fault"): {"value": False},
-        ("binary_sensor", f"Heater {n} can't reach target"): {"value": False},
-        ("binary_sensor", f"Heater {n} has no zone linked"): {"value": False},
-        ("button", f"Heater {n} retune now"): {},
+        ("sensor", f"Dimmer {n} output"): {"value": 40.0, "uom": "%"},
+        ("select", f"Dimmer {n} mode"): sel("Auto", "Auto", "Manual", "Off"),
+        ("number", f"Dimmer {n} manual output"): num(0, 0, 100, 1, "%"),
+        ("select", f"Dimmer {n} regulates on"): sel("Hottest linked zone", "Hottest linked zone", "Average"),
+        ("sensor", f"Dimmer {n} regulated temperature"): {"value": 30.1, "uom": "°C"},
+        ("number", f"Dimmer {n} PID Kp"): num(8, 0, 100, 0.1, ""),
+        ("number", f"Dimmer {n} PID Ki"): num(0.02, 0, 1, 0.001, ""),
+        ("binary_sensor", f"Dimmer {n} autotune running"): {"value": False},
+        ("binary_sensor", f"Dimmer {n} lamp or channel fault"): {"value": False},
+        ("binary_sensor", f"Dimmer {n} can't reach target"): {"value": False},
+        ("binary_sensor", f"Dimmer {n} has no zone linked"): {"value": False},
+        ("button", f"Dimmer {n} retune now"): {},
     }
 
 
-def _aux_entities(n: int) -> dict[tuple[str, str], dict]:
+def _relay_entities(n: int) -> dict[tuple[str, str], dict]:
     return {
-        ("select", f"Aux {n} mode"): sel("Jobs", "Jobs", "On", "Off"),
-        ("switch", f"Aux {n} relay"): {"value": False},
+        ("select", f"Relay {n} mode"): sel("Jobs", "Jobs", "On", "Off"),
+        ("binary_sensor", f"Relay {n} state"): {"value": False},
     }
 
 
 def relay_state(name: str) -> dict:
-    """/api/state's relay: an aux relay's entities by name (the controller is told them at build)."""
-    aux = [n for _, n in _aux_entities(int(name[4:]))] if name.startswith("Aux ") else []
+    """/api/state's relay: a relay's entities by name (the controller is told them at build)."""
+    mine = [n for _, n in _relay_entities(int(name[6:]))] if name.startswith("Relay ") else []
     return {
         "name": name,
         "label": name,
         "entity": name,
-        "entities": aux,
+        "entities": mine,
         "on": name == "SCRAM",
         "count": 3,
         "hours": 120.5,
@@ -216,8 +229,8 @@ def grouped_entities() -> dict[tuple[str, str], dict]:
             ("button", "Silence buzzer"): {},
             ("binary_sensor", "Any alarm"): {"value": False},
         },
-        **{f"Heater {n}": _heater_entities(n) for n in range(1, 5)},
-        "Aux relays": {k: v for n in range(1, 5) for k, v in _aux_entities(n).items()},
+        **{f"Dimmer {n}": _dimmer_entities(n) for n in range(1, 5)},
+        "Relays": {k: v for n in range(1, 5) for k, v in _relay_entities(n).items()},
         "Settings": {
             ("number", "SCRAM margin above zone max"): num(3, 1, 10, 0.5, "°C"),
             ("switch", "Buzzer"): {"value": True},
@@ -259,27 +272,27 @@ def initial_entities() -> dict[tuple[str, str], dict]:
             "value": "Automatic",
             "option": ["Automatic", "Hold SCRAM relay open", "Hold SCRAM relay closed (outputs at 0)"],
         },
-        ("binary_sensor", "Heater power (SCRAM closed)"): {"value": True},
+        ("binary_sensor", "Output power (SCRAM closed)"): {"value": True},
         ("sensor", "Dimmer mains (zero-cross)"): {"value": 100},
         ("select", "Welded SCRAM relay"): {
             "value": "Keep heating, raise an alarm",
-            "option": ["Keep heating, raise an alarm", "Stop heating and aux, raise an alarm"],
+            "option": ["Keep heating, raise an alarm", "Stop dimmers and relays, raise an alarm"],
         },
         ("switch", "Lamp check"): {"value": True},
         ("number", "Lamp check: full power for"): num(20, 5, 120, 1, "min"),
         ("number", "Lamp check: under target by"): num(1, 0.5, 3, 0.5, "°C"),
         ("number", "Lamp check: off for"): num(5, 2, 15, 1, "min"),
         ("number", "Lamp check: at most every"): num(2, 1, 24, 1, "h"),
-        ("number", "Stuck-on check: heaters off for"): num(5, 2, 30, 1, "min"),
+        ("number", "Stuck-on check: dimmers off for"): num(5, 2, 30, 1, "min"),
         ("number", "Stuck-on check: rise of"): num(2, 1, 5, 0.5, "°C"),
         ("number", "Stuck probe check: unchanged for"): num(60, 15, 240, 5, "min"),
         ("number", "Lost probe: respond after"): num(5, 1, 30, 1, "min"),
         ("select", "Lost probe response"): {
-            "value": "SCRAM (all heaters off)",
+            "value": "SCRAM (everything off)",
             "option": [
-                "SCRAM (all heaters off)",
-                "Stepped (its heaters off, SCRAM if unconfirmed)",
-                "Only its own heaters off",
+                "SCRAM (everything off)",
+                "Stepped (its dimmers off, SCRAM if unconfirmed)",
+                "Only its own dimmers off",
             ],
         },
         ("switch", "Independent watcher fitted"): {"value": True},
@@ -333,7 +346,7 @@ LOG_LINES = [
     f"{ESC}[0;33m[W][modbus:1276]: Clearing buffer of 2 bytes - timeout after partial response{ESC}[0m",
     f"{ESC}[0;32m[I][viv_schedule:390]: Event: Relay check OK again{ESC}[0m",
     f"{ESC}[1;31m[20:33:15][E][viv_control:430]: SELF-TEST FAULT: SCRAM relay stuck closed{ESC}[0m",
-    f"{ESC}[0;36m[D][sensor:131]: 'Heater 1 regulated temperature' >> 30.1 °C{ESC}[0m",
+    f"{ESC}[0;36m[D][sensor:131]: 'Dimmer 1 regulated temperature' >> 30.1 °C{ESC}[0m",
 ]
 
 
@@ -396,10 +409,10 @@ class Device:
             "ha": {"items": True, "behind": False},
             "heaters": [
                 {
-                    "name": f"Heater {i}",
+                    "name": f"Dimmer {i}",
                     "label": f"Lamp {i}",
-                    "entity": f"Heater {i}",
-                    "entities": [name for _, name in _heater_entities(i)],
+                    "entity": f"Dimmer {i}",
+                    "entities": [name for _, name in _dimmer_entities(i)],
                     "output": 40.0,
                     "links": [i] if i <= len(ZONES) else [],
                 }
@@ -445,23 +458,23 @@ def default_cut_off(zone_max: float) -> float:
 def watcher_zone(device: Device, z: dict) -> dict:
     own = device.watch_cuts.get(z["id"])
     cut = own if own is not None else default_cut_off(z["max"])
-    reading = z["temp"] if z["fresh"] else None
+    probes = [
+        {"address": p["address"], "temp": p["temp"], "applied": p["temp"] and cut, "age": p["temp"] and 3}
+        for p in z["probes"]
+    ]
     return {
         "id": z["id"],
         "name": z["name"],
-        "address": z["address"],
+        "probes": probes,
         "cut_off": cut,
         "default": default_cut_off(z["max"]),
         "own": own is not None,
         "max": z["max"],
-        "temp": reading,
-        "applied": cut if reading is not None else None,
-        "age": 3 if reading is not None else None,
     }
 
 
 def watcher_state(device: Device) -> dict:
-    """/api/state "watcher": the probes of zones a heater heats (watcher_glue.cpp)."""
+    """/api/state "watcher": the probes of zones a dimmer heats (watcher_glue.cpp)."""
     heated = {i for h in device.state["heaters"] for i in h["links"]}
     zones = [watcher_zone(device, z) for z in device.state["zones"] if z["id"] in heated]
     return {**device.watcher, "zones": zones, "cut_off_min": WATCH_CUT_MIN, "cut_off_max": WATCH_CUT_MAX}
@@ -481,7 +494,7 @@ PROBE_ADDRESS_MAX = 247
 
 def probes_json(device: Device) -> dict:
     """GET /api/probes: the last scan's finds, with the zone using each."""
-    zones = {z["address"]: z["name"] for z in device.state["zones"]}
+    zones = {a: z["name"] for z in device.state["zones"] for a in addresses(z)}
     found = [
         {"answering": True, **p, "zone": zones.get(p["address"]), "name": device.probe_names.get(p["address"])}
         for p in device.probes["found"]
@@ -501,7 +514,7 @@ def finish_scan(device: Device) -> None:
 def readdress_problem(device: Device, q: dict) -> str:
     """probes_glue.cpp readdress_problem_() (and, for op=move, the zone it needs)."""
     src, dst = int(q.get("from", 0)), int(q.get("to", 0))
-    zones = {z["address"] for z in device.state["zones"]}
+    zones = {a for z in device.state["zones"] for a in addresses(z)}
     problems = [
         (not 1 <= dst <= PROBE_ADDRESS_MAX or src == dst, "addresses are 1 to 247"),
         (dst == 1, "address 1 is where new probes arrive"),
@@ -524,7 +537,7 @@ def post_probes(device: Device, q: dict) -> tuple[dict, int]:
         return {"ok": True}, 200
     if q.get("op") == "free":
         address = int(q.get("from", 0))
-        if address in {z["address"] for z in device.state["zones"]}:
+        if any(address in addresses(z) for z in device.state["zones"]):
             return {"error": f"a zone uses probe {address}"}, 400
         device.probes["kept"] = [k for k in device.probes["kept"] if k["address"] != address]
         return {"ok": True}, 200
@@ -534,8 +547,9 @@ def post_probes(device: Device, q: dict) -> tuple[dict, int]:
         return {"error": problem}, 400
     src, dst = int(q["from"]), int(q["to"])
     for z in device.state["zones"]:
-        if q["op"] == "move" and z["address"] == src:
-            z["address"] = dst
+        for p in z["probes"]:
+            if q["op"] == "move" and p["address"] == src:
+                p["address"] = dst
     device.bus[dst] = device.bus.pop(src)
     device.probes["readdress"] = {"state": "done", "from": src, "to": dst}
     finish_scan(device)
@@ -543,7 +557,7 @@ def post_probes(device: Device, q: dict) -> tuple[dict, int]:
 
 
 def post_names(device: Device, q: dict) -> tuple[dict, int]:
-    """POST /api/names: kind=heater|relay (n 1-based) or probe (n its address), name ("" resets)."""
+    """POST /api/names: kind=dimmer|relay (n 1-based) or probe (n its address), name ("" resets)."""
     kind, n, name = q.get("kind"), int(q.get("n") or 0), q.get("name", "").strip()
     if len(name) > 24:
         return {"error": "the name must be 1–24 ordinary characters"}, 400
@@ -555,7 +569,7 @@ def post_names(device: Device, q: dict) -> tuple[dict, int]:
         else:
             device.probe_names.pop(n, None)
         return {"ok": True}, 200
-    items = device.state.get({"heater": "heaters", "relay": "relays"}.get(kind, ""), [])
+    items = device.state.get({"dimmer": "heaters", "relay": "relays"}.get(kind, ""), [])
     if not 1 <= n <= len(items):
         return {"error": f"there's no such {kind}"}, 400
     items[n - 1]["label"] = name or items[n - 1]["name"]
@@ -584,7 +598,7 @@ def post_watcher(device: Device, q: dict) -> tuple[dict, int]:
 
 
 def history(device: Device) -> dict:
-    """The last 24 h: each zone in the list's temperature and target, then the heaters."""
+    """The last 24 h: each zone in the list's temperature and target, then the dimmers."""
     zones = len(device.state["zones"])
     rows = [
         [t]
@@ -597,7 +611,8 @@ def history(device: Device) -> dict:
 
 def log_files() -> dict:
     files = [{"name": ymd(d) + ".rlg", "size": 47104} for d in range(TODAY - 3, TODAY + 1)]
-    return {"files": [*files, {"name": "events-202611.txt", "size": 1200}]}
+    names = ["20261120-1.rlg", "undated.rlg", "events-202611.txt", "events-202612.txt", "events.txt", "photo.jpg"]
+    return {"files": [*files, *({"name": n, "size": 12000} for n in names)]}
 
 
 def day_range(q: dict) -> range:
@@ -725,14 +740,15 @@ def zone_problem(device: Device, q: dict, self_id: int) -> str:
     """What the controller would refuse in a zone (zone_list.cpp, zones_glue.cpp), roughly."""
     others = [z for z in device.state["zones"] if z["id"] != self_id]
     name = q.get("name", "").strip()
-    address = int(q.get("address") or 0)
-    owner = next((z for z in others if z["address"] == address), None)
+    wanted = [int(a) for a in q.get("probes", "").split(",") if a]
+    owner = next(((z, a) for z in others for a in wanted if a in addresses(z)), None)
     problems = [
         (not name, "a zone needs a name"),
         (any(z["name"].lower() == name.lower() for z in others), f"there's already a zone called {name}"),
-        (not 1 <= address <= 247, "the probe address must be 1–247"),
-        (address == 1, NEW_ADDRESS_REFUSED),
-        (owner is not None, f"probe {address} is already {owner['name'] if owner else ''}'s"),
+        (not wanted, "a zone needs a probe"),
+        (any(not 1 <= a <= 247 for a in wanted), "the probe address must be 1–247"),
+        (1 in wanted, NEW_ADDRESS_REFUSED),
+        (owner is not None, f"probe {owner[1]} is already {owner[0]['name']}'s" if owner else ""),
         (float(q.get("max") or 0) - float(q.get("min") or 0) < 1, "max must be at least 1 °C above min"),
     ]
     return next((text for bad, text in problems if bad), "")
@@ -749,7 +765,7 @@ def add_zone(device: Device, q: dict) -> tuple[dict, int]:
         **first,
         "id": device.next_zone,
         "name": q["name"].strip(),
-        "address": int(q["address"]),
+        "probes": [zone_probe(int(a), None) for a in q["probes"].split(",")],
         "min": float(q["min"]),
         "max": float(q["max"]),
         "fresh": False,
@@ -762,7 +778,7 @@ def add_zone(device: Device, q: dict) -> tuple[dict, int]:
 
 
 def post_zone(device: Device, q: dict) -> tuple[dict, int]:
-    """POST /api/zones: op=add (name, address, min, max), op=edit (id and those) or op=remove (id)."""
+    """POST /api/zones: op=add (name, probes, min, max), op=edit (id and those) or op=remove (id)."""
     if q.get("op") == "add":
         return add_zone(device, q)
     zone = next((z for z in device.state["zones"] if str(z["id"]) == q.get("id")), None)
@@ -776,7 +792,10 @@ def post_zone(device: Device, q: dict) -> tuple[dict, int]:
     problem = zone_problem(device, q, zone["id"])
     if problem:
         return {"error": problem}, 400
-    zone.update(name=q["name"].strip(), address=int(q["address"]), min=float(q["min"]), max=float(q["max"]))
+    had = {p["address"]: p for p in zone["probes"]}
+    zone["probes"] = [had.get(int(a), zone_probe(int(a))) for a in q["probes"].split(",")]
+    zone.update(name=q["name"].strip(), min=float(q["min"]), max=float(q["max"]))
+    zone.update({k: q[k] for k in ("heat_on", "scram_on", "lost") if k in q}, gap=float(q.get("gap", 5)))
     return {"ok": True}, 200
 
 
@@ -787,7 +806,7 @@ def post_links(device: Device, q: dict) -> tuple[dict, int]:
     ids = [int(x) for x in q.get("zones", "").split(",") if x]
     known = {z["id"] for z in device.state["zones"]}
     if not 1 <= n <= len(heaters) or not set(ids) <= known:
-        return {"error": "there's no such heater or zone"}, 400
+        return {"error": "there's no such dimmer or zone"}, 400
     heaters[n - 1]["links"] = ids
     return {"ok": True}, 200
 
@@ -809,6 +828,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
+        # As the ESP-IDF: a name without "=" isn't there at all.
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         if url.path == "/schedule":
             return self.redirect("/")

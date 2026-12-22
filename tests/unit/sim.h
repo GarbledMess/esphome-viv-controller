@@ -107,7 +107,7 @@ class Vivarium : public ControllerIo {
     this->in.aux_job_demand.assign(aux_relays, false);
     for (int z = 0; z < zones; z++) {
       this->in.zones[z].id = static_cast<uint16_t>(z + 1);
-      this->in.zones[z].probe = static_cast<uint8_t>(z + 1);
+      this->in.zones[z].probes = {static_cast<uint8_t>(z + 1)};
       this->in.zones[z].name = "Zone " + std::to_string(z + 1);
       this->in.zones[z].min = 18.0f;
       this->in.zones[z].max = 45.0f;
@@ -142,12 +142,12 @@ class Vivarium : public ControllerIo {
       this->in.mains_hz = this->mains_hz_();
       this->in.watcher_ok = this->watcher_closed_();
       for (int z = 0; z < this->nz_; z++) {
-        this->in.zones[z].temp = this->probe_ok[z] ? roundf(this->temp[z] * 10.0f) / 10.0f : NAN;
         if (this->probe_ok[z] && this->now % 5000 == 0)
-          this->ctl->probe_reading(z, this->stuck_probe[z] ? 30.0f : this->in.zones[z].temp, this->now);
-        if (this->stuck_probe[z])
-          this->in.zones[z].temp = 30.0f;
+          this->report_(this->in.zones[z].probes[0], this->stuck_probe[z] ? 30.0f : this->temp[z]);
       }
+      for (const ExtraProbe &p : this->extra)
+        if (p.ok && this->now % 5000 == 0)
+          this->report_(p.address, this->temp[p.zone] + p.offset);
       this->ctl->loop(this->in);
     }
   }
@@ -156,7 +156,7 @@ class Vivarium : public ControllerIo {
   void add_zone(uint16_t id, const std::string &name, uint8_t probe) {
     ZoneInput z;
     z.id = id;
-    z.probe = probe;
+    z.probes = {probe};
     z.name = name;
     z.min = 18.0f;
     z.max = 45.0f;
@@ -166,6 +166,18 @@ class Vivarium : public ControllerIo {
     this->probe_ok.push_back(true);
     this->stuck_probe.push_back(false);
     this->nz_++;
+  }
+
+  /// Another probe in zone `z`, always `offset` °C away from the first one's spot.
+  struct ExtraProbe {
+    int zone;
+    uint8_t address;
+    float offset;
+    bool ok{true};
+  };
+  void add_probe(int z, uint8_t address, float offset) {
+    this->in.zones[z].probes.push_back(address);
+    this->extra.push_back({z, address, offset});
   }
 
   /// Removes the zone at position `z`, as the page does: the controller is told first, then the
@@ -231,6 +243,7 @@ class Vivarium : public ControllerIo {
   Persistent stored;
   uint32_t now{0};
   std::vector<float> temp;
+  std::vector<ExtraProbe> extra;
   std::vector<bool> probe_ok;
   std::vector<bool> stuck_probe;
   std::vector<float> setting;
@@ -251,6 +264,9 @@ class Vivarium : public ControllerIo {
   int saves{0};
 
  protected:
+  void report_(uint8_t address, float t) {
+    this->ctl->probe_reading(address, roundf(t * 10.0f) / 10.0f, 60.0f, this->now);
+  }
   bool watcher_closed_() const {
     if (!this->watcher_fitted_hw)
       return false;

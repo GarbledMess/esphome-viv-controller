@@ -49,6 +49,7 @@ add_library(viv_core STATIC
   ${COMPONENTS}/viv_core/zone_guard.cpp
   ${COMPONENTS}/viv_core/zone_list.cpp
   ${COMPONENTS}/viv_core/zone_math.cpp
+  ${COMPONENTS}/viv_core/zone_probes.cpp
 )
 target_include_directories(viv_core PUBLIC ${COMPONENTS}/viv_core)
 target_compile_options(viv_core PUBLIC -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
@@ -92,6 +93,7 @@ add_executable(unit_tests
   test_zone_guard.cpp
   test_zone_list.cpp
   test_zone_math.cpp
+  test_zone_probes.cpp
 )
 target_link_libraries(unit_tests PRIVATE viv_core doctest::doctest)
 

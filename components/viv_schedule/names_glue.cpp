@@ -41,6 +41,13 @@ struct ProbeNamesRecord {
 
 std::string key(const char *prefix, unsigned n) { return prefix + std::to_string(n); }
 
+/// A stored name, or `own` if it's only what earlier firmware called it ("Heater 2", "Aux 1").
+std::string stored_label(const NameRecord &rec, const std::string &own) {
+  std::string name(rec.name, strnlen(rec.name, viv_core::ZONE_NAME_MAX));
+  const std::string number = own.substr(own.find_last_of(' ') + 1);
+  return name == "Heater " + number || name == "Aux " + number ? own : name;
+}
+
 NameRecord record_of(const std::string &name) {
   NameRecord rec{};
   rec.magic = NAME_MAGIC;
@@ -71,10 +78,10 @@ void VivSchedule::load_names_() {
   NameRecord rec{};
   for (size_t h = 0; h < this->heaters_.size(); h++)
     if (this->pref_(key(HEATER_NAME_KEY, h + 1), sizeof(rec)).load(&rec) && rec.magic == NAME_MAGIC)
-      this->heaters_[h].label.assign(rec.name, strnlen(rec.name, viv_core::ZONE_NAME_MAX));
+      this->heaters_[h].label = stored_label(rec, this->heaters_[h].name);
   for (size_t i = 0; i < this->relays_.size(); i++)
     if (this->pref_(key(RELAY_NAME_KEY, i + 1), sizeof(rec)).load(&rec) && rec.magic == NAME_MAGIC)
-      this->relays_[i].label.assign(rec.name, strnlen(rec.name, viv_core::ZONE_NAME_MAX));
+      this->relays_[i].label = stored_label(rec, this->relays_[i].name);
   ProbeNamesRecord index{};
   if (!this->pref_(PROBE_NAMES_KEY, sizeof(index)).load(&index) || index.magic != PROBE_NAMES_MAGIC)
     return;
@@ -128,7 +135,7 @@ std::string VivSchedule::name_taken_(const std::string &self, const std::string 
 
 /// The own name of heater or relay `which` (1-based) of `kind`, or "" if there's no such one.
 std::string VivSchedule::own_name_(const std::string &kind, long which) const {
-  if (kind == "heater" && which >= 1 && which <= static_cast<long>(this->heaters_.size()))
+  if (kind == "dimmer" && which >= 1 && which <= static_cast<long>(this->heaters_.size()))
     return this->heaters_[which - 1].name;
   if (kind == "relay" && which >= 1 && which <= static_cast<long>(this->relays_.size()))
     return this->relays_[which - 1].name;
@@ -143,9 +150,9 @@ std::string VivSchedule::queue_name(const std::string &kind, long which, const s
     return this->queue_probe_name_(which, t);
   const std::string own = this->own_name_(kind, which);
   if (own.empty())
-    return kind == "heater" || kind == "relay" ? "there's no such " + kind : "kind must be heater, relay or probe";
-  if (kind == "relay" && own.rfind("Aux ", 0) != 0)
-    return "only the aux relays are named";
+    return kind == "dimmer" || kind == "relay" ? "there's no such " + kind : "kind must be dimmer, relay or probe";
+  if (kind == "relay" && own.rfind("Relay ", 0) != 0)
+    return "only the relays are named";
   const std::string taken = t.empty() ? "" : this->name_taken_(own, t);
   if (!taken.empty())
     return taken;
@@ -171,7 +178,7 @@ std::string VivSchedule::queue_probe_name_(long address, const std::string &t) {
 void VivSchedule::apply_name_(const std::string &kind, int which, const std::string &name) {
   const std::pair<std::string, std::string> change = kind == "probe"
                                                          ? this->rename_probe_(static_cast<uint8_t>(which), name)
-                                                         : this->rename_output_(kind == "heater", which - 1, name);
+                                                         : this->rename_output_(kind == "dimmer", which - 1, name);
   this->jobs_limits_changed_();
   if (change.first != change.second)
     this->log_event("Renamed: " + change.first + " is now " + change.second);

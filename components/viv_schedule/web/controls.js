@@ -1,7 +1,7 @@
 // A row per entity (label, then its value or a control that changes it), for the settings lists.
 // Rows are kept and updated in place, and a control being used isn't overwritten.
 
-import { fill, h } from './dom.js';
+import { fill, h, tip } from './dom.js';
 import { getEntity, press, setNumber, setSelect, setSwitch, setText } from './entities.js';
 import { updateEntity } from './live.js';
 
@@ -83,18 +83,25 @@ function readOnly(row) {
 
 const CONTROLS = { number: numberControl, select: selectControl, switch: switchControl, button: buttonControl, text: textControl };
 
-function makeRow(e, label) {
+/** What entity `e` is, from `tips`: { its name, or the end of it: text }. */
+function tipFor(e, tips) {
+  if (tips[e.name]) return tips[e.name];
+  const found = Object.keys(tips).filter((end) => e.name.endsWith(` ${end}`)).sort((a, b) => b.length - a.length);
+  return found.length ? tips[found[0]] : '';
+}
+
+function makeRow(e, label, help) {
   const row = { label, saved: h('span', { class: 'saved', role: 'status' }), show: () => {} };
   const make = CONTROLS[e.domain];
   const controls = (make || readOnly)(row, e);
   const compact = !make || e.domain === 'button' || e.domain === 'switch';
   row.el = h('div', { class: compact ? 'setting ro' : 'setting', dataset: { entity: e.id } },
-    h('span', { class: 'label' }, label), h('span', { class: 'control' }, controls, row.saved));
+    h('span', { class: 'label lbl' }, label, help && tip(help)), h('span', { class: 'control' }, controls, row.saved));
   return row;
 }
 
-/** Fills `box` with a row per entity, in order; `labelOf(e)` names each row. */
-export function syncRows(box, list, labelOf) {
+/** Fills `box` with a row per entity, in order; `labelOf(e)` names each row and `tips` explains it. */
+export function syncRows(box, list, labelOf, tips = {}) {
   const rows = box.rows || new Map();
   box.rows = rows;
   const ids = new Set(list.map((e) => e.id));
@@ -105,14 +112,14 @@ export function syncRows(box, list, labelOf) {
     }
   }
   list.forEach((e, i) => {
-    if (!rows.has(e.id)) rows.set(e.id, makeRow(e, labelOf(e)));
+    if (!rows.has(e.id)) rows.set(e.id, makeRow(e, labelOf(e), tipFor(e, tips)));
     const row = rows.get(e.id);
     row.show(e);
     if (box.children[i] !== row.el) box.insertBefore(row.el, box.children[i] || null);
   });
 }
 
-/** "Heater 2 PID Kp" in "Heater 2" -> "PID Kp" (the item already says which heater). */
+/** "Dimmer 2 PID Kp" in "Dimmer 2" -> "PID Kp" (the item already says which dimmer). */
 export function shortLabel(prefix) {
   return (e) => {
     const rest = e.name.startsWith(`${prefix} `) ? e.name.slice(prefix.length + 1) : e.name;

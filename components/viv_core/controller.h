@@ -1,8 +1,9 @@
 #pragma once
 // The vivarium controller: zones (probes) and heaters (dimmer channels), linked any-to-any.
 //
-//   Zone     = a probe (temperature/humidity), with a scheduled target, min and max. Zones are
-//              the user's list: added and removed at run time, each with a stable id (Inputs).
+//   Zone     = one or more probes (temperature/humidity), with a scheduled target, min and max.
+//              zone_probes.h makes one zone of them. Zones are the user's list: added and removed
+//              at run time, each with a stable id (Inputs).
 //   Heater M = dimmer channel M. Each heater can be linked to any set of zones.
 //   A heater in Auto regulates on the average / coolest / hottest of its linked zones.
 //   Max limit: linked heaters throttle to 0 over the last 1 C below max.
@@ -34,12 +35,9 @@
 #include "types.h"
 #include "zone_guard.h"
 #include "zone_math.h"
+#include "zone_probes.h"
 
 namespace esphome::viv_core {
-
-/// Probe readings outside this range are ignored (a probe that's misread, not a temperature).
-static constexpr float PROBE_VALID_MIN = -20.0f;
-static constexpr float PROBE_VALID_MAX = 90.0f;
 
 /// Kept across reboots.
 struct Persistent {
@@ -49,10 +47,10 @@ struct Persistent {
 };
 
 struct ZoneInput {
-  uint16_t id{0};    ///< stable id; 0 = position + 1 (a fixed list)
-  uint8_t probe{0};  ///< the probe's Modbus address: a change means a new probe, lost until it reports
-  std::string name;  ///< for messages; "" = "Zone <id>"
-  float temp{NAN};
+  uint16_t id{0};               ///< stable id; 0 = position + 1 (a fixed list)
+  std::vector<uint8_t> probes;  ///< its probes' Modbus addresses: one added is lost until it reports
+  ProbeRules rules;             ///< what the heating and SCRAM follow, and what losing one does
+  std::string name;             ///< for messages; "" = "Zone <id>"
   float min{NAN};
   float max{NAN};
   float scheduled{NAN};  ///< target from the schedule now, NAN if none
@@ -124,12 +122,8 @@ class Controller {
   void begin(uint32_t now, const Persistent &stored);
   const Persistent &persistent() const { return this->persist_; }
 
-  /// A probe reported (on every reading, valid or not): zone by position.
-  void probe_reading(int zone, float value, uint32_t now);
-  /// The same, zone by id (ignored if there's no such zone).
-  void probe_reading_id(uint16_t id, float value, uint32_t now) {
-    this->probe_reading(this->zone_index(id), value, now);
-  }
+  /// The probe at `address` answered. Ignored if it's no zone's.
+  void probe_reading(uint8_t address, float temp, float humidity, uint32_t now);
   /// Zone `id` is about to be removed: every heater linked to it goes to 0 now, before its links
   /// are dropped. (The next loop forgets the zone once Inputs no longer has it.)
   void removing_zone(uint16_t id);
@@ -174,8 +168,14 @@ class Controller {
   uint16_t zone_id(int zone) const { return this->zs_[zone].id; }
   /// Position of zone `id`, or -1.
   int zone_index(uint16_t id) const;
-  bool zone_fresh(int zone, uint32_t now) const;
-  bool zone_stuck(int zone) const { return this->zs_[zone].stuck.stuck(); }
+  /// Zone `zone` can be controlled: its probes report, or others stand in for a lost one.
+  bool zone_fresh(int zone) const { return this->zs_[zone].probes.now().fresh; }
+  /// Any of its probes is stuck at one value.
+  bool zone_stuck(int zone) const;
+  /// The zone's probes: each one's reading, and what they add up to.
+  const ZoneProbes &zone_probes(int zone) const { return this->zs_[zone].probes; }
+  /// How far apart zone `id`'s probes have been, from before a restart.
+  ZoneProbes *zone_probes_by_id(uint16_t id);
   bool zone_below_min(int zone) const;
   bool zone_at_max(int zone) const;
   float zone_target(int zone) const { return this->zs_[zone].target; }
@@ -206,10 +206,9 @@ class Controller {
   /// One zone's state, kept by id while the list changes.
   struct Zone {
     uint16_t id{0};
-    uint8_t probe{0};
     std::string name;
-    uint32_t last_ok{0};
-    StuckProbe stuck;
+    ZoneProbes probes;
+    uint32_t live_checked{0};  ///< its live probes when the lamps were last checked
     ZoneGuard guard;
     float target{NAN};
     ZoneInput last_in;
@@ -217,7 +216,9 @@ class Controller {
   void sync_zones_(const Inputs &in);
   bool zones_match_(const Inputs &in) const;
   static std::string zone_label_(uint16_t id, const std::string &name);
-  void follow_probe_(Zone &z, const ZoneInput &zi);
+  void follow_probes_(Zone &z, const ZoneInput &zi);
+  void refresh_zones_(const Inputs &in);
+  bool probes_changed_(const Inputs &in, int h) const;
   static uint16_t input_id_(const Inputs &in, int z);
   /// Heater h's links as a fingerprint of zone ids (TuneRecord::links): it changes only when the
   /// zones it heats do. For zones 1..N it's the number firmware with fixed zones stored.
@@ -250,7 +251,7 @@ class Controller {
   void update_alarms_(const Inputs &in);
   void device_alarms_(const Inputs &in, std::vector<std::string> &items) const;
   void watcher_alarms_(const Inputs &in, std::vector<std::string> &items) const;
-  std::string zone_alarm_(const Inputs &in, int z) const;
+  void zone_alarms_(const Inputs &in, int z, std::vector<std::string> &items) const;
   bool lost_zone_witnessed_(const Inputs &in, int zone) const;
   bool zone_heaters_off_(const Inputs &in, int z) const;
   bool links_reporting_(const Inputs &in, int h) const;

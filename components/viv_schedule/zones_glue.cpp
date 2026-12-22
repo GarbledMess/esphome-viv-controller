@@ -20,7 +20,8 @@ using viv_core::ZoneDef;
 
 static constexpr uint32_t ZONE_INDEX_MAGIC = 0x565A4931;  // "VZI1"
 static constexpr uint32_t ZONE_MAGIC_V1 = 0x565A5231;     // "VZR1"
-static constexpr uint32_t ZONE_MAGIC = 0x565A5232;        // "VZR2"
+static constexpr uint32_t ZONE_MAGIC_V2 = 0x565A5232;     // "VZR2"
+static constexpr uint32_t ZONE_MAGIC = 0x565A5233;        // "VZR3"
 static constexpr uint32_t LINKS_MAGIC = 0x564C4B31;       // "VLK1"
 static const char *const ZONE_INDEX_KEY = "viv_zones_v1";
 static const char *const CLEANED_KEY = "viv_cleaned_v1";  // the starters below were removed
@@ -28,7 +29,8 @@ static const char *const CLEANED_KEY = "viv_cleaned_v1";  // the starters below 
 static constexpr uint16_t OLD_STARTING_ZONES = 3;
 static const char *const OLD_STARTING_JOB = "name=Lights;run=window;from=08:00;to=20:00;do=aux1";
 static const char *const ZONE_KEY_V1 = "viv_zone_v1_";        // + zone id: before the watcher cut-off
-static const char *const ZONE_KEY = "viv_zone_v2_";           // + zone id
+static const char *const ZONE_KEY_V2 = "viv_zone_v2_";        // + zone id: before several probes
+static const char *const ZONE_KEY = "viv_zone_v3_";           // + zone id
 static const char *const LINKS_KEY = "viv_links_v1_h";        // + heater number
 static const char *const SCHEDULE_KEY = "viv_schedule_v3_z";  // + zone id (the zone number, before)
 static const char *const FALLBACK_SCHEDULE = "08:00=30/smooth/60;20:00=24/smooth/60";
@@ -50,14 +52,31 @@ struct __attribute__((packed)) ZoneRecordV1 {
   char name[ZONE_NAME_MAX + 1];
 };
 
-/// One zone, under its own key.
-struct __attribute__((packed)) ZoneRecord {
+/// One zone, as the firmware with one probe for each kept it.
+struct __attribute__((packed)) ZoneRecordV2 {
   uint32_t magic;
   uint8_t address;
   float min;
   float max;
   char name[ZONE_NAME_MAX + 1];
+  float watch_cut;
+};
+
+/// One zone, under its own key.
+struct __attribute__((packed)) ZoneRecord {
+  uint32_t magic;
+  float min;
+  float max;
+  char name[ZONE_NAME_MAX + 1];
   float watch_cut;  ///< NAN: the default
+  uint8_t count;
+  uint8_t probes[viv_core::MAX_ZONE_PROBES];
+  uint8_t heat_pick;  ///< viv_core::ProbePick, and for ONE, which
+  uint8_t heat_probe;
+  uint8_t scram_pick;
+  uint8_t scram_probe;
+  uint8_t lost;  ///< viv_core::LostOne
+  float gap;
 };
 
 /// The zones one heater heats.
@@ -70,6 +89,46 @@ struct __attribute__((packed)) LinksRecord {
 namespace {
 
 std::string id_key(const char *prefix, unsigned n) { return prefix + std::to_string(n); }
+
+void put_rules(ZoneRecord &rec, const viv_core::ProbeRules &r) {
+  rec.heat_pick = static_cast<uint8_t>(r.heat.pick);
+  rec.heat_probe = r.heat.address;
+  rec.scram_pick = static_cast<uint8_t>(r.scram.pick);
+  rec.scram_probe = r.scram.address;
+  rec.lost = static_cast<uint8_t>(r.lost);
+  rec.gap = r.gap;
+}
+
+viv_core::ProbeChoice choice(uint8_t pick, uint8_t probe) {
+  return {pick <= static_cast<uint8_t>(viv_core::ProbePick::ONE) ? static_cast<viv_core::ProbePick>(pick)
+                                                                 : viv_core::ProbePick::HOTTEST,
+          probe};
+}
+
+/// The stored rules, or the defaults if they no longer fit the zone's probes.
+viv_core::ProbeRules rules_of(const ZoneRecord &rec, const std::vector<uint8_t> &probes) {
+  viv_core::ProbeRules r;
+  r.heat = choice(rec.heat_pick, rec.heat_probe);
+  r.scram = choice(rec.scram_pick, rec.scram_probe);
+  r.lost =
+      rec.lost == static_cast<uint8_t>(viv_core::LostOne::STOP) ? viv_core::LostOne::STOP : viv_core::LostOne::STAND_IN;
+  r.gap = rec.gap;
+  return viv_core::check_probe_rules(r, probes).empty() ? r : viv_core::ProbeRules{};
+}
+
+/// A record from a zone with one probe, and the default rules.
+template <typename Old>
+void from_one_probe(const Old &old, ZoneRecord &rec) {
+  rec = ZoneRecord{};
+  rec.magic = ZONE_MAGIC;
+  rec.min = old.min;
+  rec.max = old.max;
+  memcpy(rec.name, old.name, sizeof(rec.name));
+  rec.watch_cut = NAN;
+  rec.count = 1;
+  rec.probes[0] = old.address;
+  put_rules(rec, viv_core::ProbeRules{});
+}
 
 // ---------------------------------------------------------------------------
 // What the firmware before this one stored for its fixed zone and job entities. ESPHome keys an
@@ -148,22 +207,30 @@ bool VivSchedule::read_zone_list_() {
   return true;
 }
 
-/// Zone `id`'s record, or (once, after an update) the one the firmware before kept, with the
-/// default watcher cut-off; that's then stored as a new record and the old one freed.
+/// Zone `id`'s record, or (once, after an update) the one earlier firmware kept: that's then stored
+/// as a new record and the old one freed.
 bool VivSchedule::load_zone_record_(uint16_t id, ZoneRecord &rec) {
   if (this->pref_(id_key(ZONE_KEY, id), sizeof(rec)).load(&rec) && rec.magic == ZONE_MAGIC)
     return true;
-  ZoneRecordV1 old{};
-  if (!this->pref_(id_key(ZONE_KEY_V1, id), sizeof(old)).load(&old) || old.magic != ZONE_MAGIC_V1)
+  if (!this->load_older_zone_record_(id, rec))
     return false;
-  rec.magic = ZONE_MAGIC;
-  rec.address = old.address;
-  rec.min = old.min;
-  rec.max = old.max;
-  memcpy(rec.name, old.name, sizeof(rec.name));
-  rec.watch_cut = NAN;
   this->pref_(id_key(ZONE_KEY, id), sizeof(rec)).save(&rec);
+  this->forget_record_(id_key(ZONE_KEY_V2, id));
   this->forget_record_(id_key(ZONE_KEY_V1, id));
+  return true;
+}
+
+bool VivSchedule::load_older_zone_record_(uint16_t id, ZoneRecord &rec) {
+  ZoneRecordV2 v2{};
+  if (this->pref_(id_key(ZONE_KEY_V2, id), sizeof(v2)).load(&v2) && v2.magic == ZONE_MAGIC_V2) {
+    from_one_probe(v2, rec);
+    rec.watch_cut = v2.watch_cut;
+    return true;
+  }
+  ZoneRecordV1 v1{};
+  if (!this->pref_(id_key(ZONE_KEY_V1, id), sizeof(v1)).load(&v1) || v1.magic != ZONE_MAGIC_V1)
+    return false;
+  from_one_probe(v1, rec);
   return true;
 }
 
@@ -177,7 +244,8 @@ void VivSchedule::read_zone_(uint16_t id) {
   ZoneDef z;
   z.id = id;
   z.name = rec.name;
-  z.address = rec.address;
+  z.probes.assign(rec.probes, rec.probes + std::min<size_t>(rec.count, viv_core::MAX_ZONE_PROBES));
+  z.rules = rules_of(rec, z.probes);
   z.min = rec.min;
   z.max = rec.max;
   z.watch_cut = rec.watch_cut;
@@ -226,7 +294,7 @@ bool VivSchedule::add_starting_zone_(size_t k) {
   ZoneDef z;
   z.id = static_cast<uint16_t>(k + 1);
   z.name = sz.name;
-  z.address = sz.address;
+  z.probes = sz.probes;
   z.min = sz.min;
   z.max = sz.max;
   ZoneDef old = z;
@@ -265,7 +333,9 @@ void VivSchedule::save_zone_(uint16_t id) {
     return;
   ZoneRecord rec{};
   rec.magic = ZONE_MAGIC;
-  rec.address = z->address;
+  rec.count = static_cast<uint8_t>(std::min(z->probes.size(), viv_core::MAX_ZONE_PROBES));
+  std::copy_n(z->probes.begin(), rec.count, rec.probes);
+  put_rules(rec, z->rules);
   rec.min = z->min;
   rec.max = z->max;
   strncpy(rec.name, z->name.c_str(), ZONE_NAME_MAX);
@@ -353,19 +423,20 @@ const ZoneRuntime *VivSchedule::fresh_zone_(uint16_t id) const {
   return rt != nullptr && rt->fresh ? rt : nullptr;
 }
 
-void VivSchedule::set_zone_reading(uint16_t id, float temp, float humidity) {
-  const int i = this->zones_.index_of(id);
-  if (i < 0)
-    return;
-  this->zrt_[i].temp = temp;
-  this->zrt_[i].humidity = humidity;
-}
-
-void VivSchedule::set_zone_state(int index, bool fresh, float target) {
+void VivSchedule::set_zone_state(int index, const viv_core::ZoneProbes &probes, float target) {
   if (index < 0 || index >= static_cast<int>(this->zrt_.size()))
     return;
-  this->zrt_[index].fresh = fresh;
-  this->zrt_[index].target = target;
+  std::lock_guard<std::mutex> lock(this->lists_mutex_);  // the web server's task reads them
+  ZoneRuntime &rt = this->zrt_[index];
+  rt.temp = probes.now().heat;
+  rt.humidity = probes.now().humidity;
+  rt.fresh = probes.now().fresh;
+  rt.standing_in = probes.now().standing_in;
+  rt.stood_in = probes.stood_in();
+  rt.target = target;
+  rt.probes.clear();
+  for (size_t i = 0; i < probes.size(); i++)
+    rt.probes.push_back({probes.address(i), probes.temp(i), probes.humidity(i)});
 }
 
 bool VivSchedule::has_zone(uint16_t id) {
@@ -378,7 +449,7 @@ bool VivSchedule::has_zone(uint16_t id) {
 // ---------------------------------------------------------------------------
 std::string VivSchedule::queue_zone_change(const std::string &op, const ZoneDef &z) {
   std::string err;
-  if (op != "remove" && z.address == viv_core::PROBE_NEW_ADDRESS)
+  if (op != "remove" && z.has_probe(viv_core::PROBE_NEW_ADDRESS))
     return "address 1 is where new probes arrive (the controller gives each one an address of its own): "
            "pick the probe's own address";
   {
@@ -410,6 +481,14 @@ std::string VivSchedule::apply_zone_change(const std::string &op, const ZoneDef 
   return err;
 }
 
+/// "probes 2 / 5": the event log has no commas.
+static std::string spoken(const std::vector<uint8_t> &probes) {
+  std::string text = viv_core::probes_text(probes);
+  for (size_t at = text.find(','); at != std::string::npos; at = text.find(','))
+    text.replace(at, 1, " /");
+  return text;
+}
+
 std::string VivSchedule::apply_zone_add_(const ZoneDef &z) {
   uint16_t id = 0;
   // A new zone starts with the first zone's schedule, so it isn't left cold or at a stranger's.
@@ -425,7 +504,7 @@ std::string VivSchedule::apply_zone_add_(const ZoneDef &z) {
   this->save_zone_index_();
   this->jobs_limits_changed_();
   const ZoneDef *made = this->zones_.find(id);
-  this->log_event("Zone added: " + made->name + ", probe " + std::to_string(made->address) +
+  this->log_event("Zone added: " + made->name + ", " + spoken(made->probes) +
                   (this->sd_zone_ids_.empty() ? "" : " (in the SD card log from the next restart)"));
   return "";
 }
@@ -434,7 +513,7 @@ std::string VivSchedule::apply_zone_edit_(const ZoneDef &z) {
   const ZoneDef *now = this->zones_.find(z.id);
   if (now == nullptr)
     return "there's no such zone";
-  const ZoneDef before = *now;
+  const std::string before = now->name;
   std::string err;
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
@@ -445,15 +524,9 @@ std::string VivSchedule::apply_zone_edit_(const ZoneDef &z) {
   this->save_zone_(z.id);
   this->jobs_limits_changed_();
   const ZoneDef &after = *this->zones_.find(z.id);
-  if (after.address != before.address) {
-    ZoneRuntime &rt = this->zrt_[this->zones_.index_of(z.id)];
-    rt.temp = NAN;  // the old probe's reading isn't this one's
-    rt.humidity = NAN;
-  }
   char limits[48];
   snprintf(limits, sizeof(limits), ", min %.1f C, max %.1f C", after.min, after.max);
-  this->log_event("Zone " + before.name + " set to: " + after.name + ", probe " + std::to_string(after.address) +
-                  limits);
+  this->log_event("Zone " + before + " set to: " + after.name + ", " + spoken(after.probes) + limits);
   return "";
 }
 
@@ -487,7 +560,7 @@ std::string VivSchedule::queue_links(int h, const std::vector<uint16_t> &ids) {
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
     if (h < 0 || h >= this->zones_.heaters())
-      return "there's no such heater";
+      return "there's no such dimmer";
     for (const uint16_t id : ids)
       if (this->zones_.find(id) == nullptr)
         return "there's no zone " + std::to_string(id);

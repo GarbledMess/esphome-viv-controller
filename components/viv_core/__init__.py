@@ -25,17 +25,17 @@ from esphome.core import CORE, ID
 
 # From 2026.12, ESPHome builds web_server's sorting groups into fixed tables from its own YAML,
 # so a component can no longer add sections while generating code. The controller's own page (at
-# /) doesn't use them; ESPHome's entity list (/?entities) is then simply unsectioned.
+# /) doesn't use them; ESPHome's entity list (/?entities=1) is then simply unsectioned.
 _RUNTIME_SECTIONS = tuple(int(p) for p in esphome_version.split(".")[:2]) < (2026, 12)
 
 CODEOWNERS = ["@GarbledMess"]
 
-# Sections of the device's web page (web_server version 3), in page order. "Heater" gets one
-# section per heater, numbered. (Zones and jobs are the user's lists, on the controller's page.)
+# Sections of the device's web page (web_server version 3), in page order. "Dimmer" gets one
+# section per dimmer, numbered. (Zones and jobs are the user's lists, on the controller's page.)
 SECTION_ORDER = [
     "Status",
-    "Heater",
-    "Aux relays",
+    "Dimmer",
+    "Relays",
     "Zone entities",
     "Job entities",
     "Controller box",
