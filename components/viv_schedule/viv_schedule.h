@@ -24,6 +24,7 @@
 #include "esphome/components/api/custom_api_device.h"
 #endif
 #include "json_out.h"
+#include "esphome/components/viv_core/calibration.h"
 #include "esphome/components/viv_core/rlog.h"
 #include "esphome/components/viv_core/schedule.h"
 #include "esphome/components/viv_core/cron.h"
@@ -385,6 +386,10 @@ class VivSchedule : public PollingComponent
   /// The wire to it is down (Wi-Fi stands in), or nothing gets through at all: alarms too.
   bool watcher_wire_warning();
   bool watcher_lost();
+  /// The controller box's temperature, for a watcher with no working box sensor of its own (NAN: none
+  /// here either), and what the watcher's own says (NAN if it has none, or isn't answering).
+  void share_box_temperature(float temp);
+  float watcher_box_temperature();
   /// Thread-safe: zone `id`'s watcher cut-off (NAN: the default), set on the main loop. Returns
   /// "" or why not.
   std::string queue_watch_cut(uint16_t id, float cut);
@@ -406,6 +411,13 @@ class VivSchedule : public PollingComponent
   /// Thread-safe: let another probe have `address` (one kept for a probe that isn't plugged in).
   /// Returns "" or why not.
   std::string queue_probe_free(long address);
+
+  // --- Probe calibration (calibration_glue.cpp) ---
+  /// Called with each probe's correction now, and again whenever one changes (viv_control passes it on
+  /// to the controller, which corrects the readings).
+  void set_probe_offset_handler(std::function<void(uint8_t, const viv_core::ProbeOffset &)> &&f);
+  /// Thread-safe: what's added to the readings of the probe at `address`. Returns "" or why not.
+  std::string queue_probe_offset(long address, const viv_core::ProbeOffset &offset);
 
   // Before viv_control (LATE), which reads the zone list at its setup.
   float get_setup_priority() const override { return setup_priority::LATE + 1.0f; }
@@ -604,6 +616,11 @@ class VivSchedule : public PollingComponent
   void save_kept_probes_();
   void log_new_probe_();
   std::string readdress_problem_(long from, long to);
+  void load_probe_offsets_();
+  void save_probe_offsets_();
+  viv_core::ProbeOffset probe_offset_(uint8_t address) const;
+  void apply_probe_offset_(uint8_t address, const viv_core::ProbeOffset &offset);
+  void move_probe_offset_(uint8_t from, uint8_t to);
   void load_names_();
   void apply_name_(const std::string &kind, int which, const std::string &name);
   std::string own_name_(const std::string &kind, long which) const;
@@ -640,6 +657,8 @@ class VivSchedule : public PollingComponent
   std::map<std::string, ESPPreferenceObject> prefs_;  // by key, made once each
   std::vector<HeaterConfig> heaters_;
   std::function<void(int, const std::string &)> heater_named_;
+  std::function<void(uint8_t, const viv_core::ProbeOffset &)> probe_offset_changed_;
+  std::map<uint8_t, viv_core::ProbeOffset> probe_offsets_;                  // under lists_mutex_
   std::map<uint8_t, std::string> probe_names_;                              // under lists_mutex_
   std::vector<std::pair<std::string, std::vector<std::string>>> sections_;  // set at build
   std::vector<RelayConfig> relays_;

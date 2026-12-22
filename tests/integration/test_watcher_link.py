@@ -4,6 +4,7 @@ in either direction, with Wi-Fi (this PC's loopback) to fall back on."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import pty
@@ -62,8 +63,9 @@ class Wire:
                     os.write(self.controller, data)
 
 
-@pytest.fixture(scope="module")
-def wire(tmp_path_factory):
+@contextmanager
+def both_boards(tmp_path_factory):
+    """Both programs running from empty settings, and the wire between them."""
     programs = [(built("viv-link-controller"), CONTROLLER_PORT), (built("viv-link-watcher"), WATCHER_PORT)]
     w = Wire()
     running = []
@@ -75,6 +77,12 @@ def wire(tmp_path_factory):
         proc.terminate()
         proc.wait(timeout=10)
     w.done = True
+
+
+@pytest.fixture(scope="module")
+def wire(tmp_path_factory):
+    with both_boards(tmp_path_factory) as w:
+        yield w
 
 
 async def wait_link(ha: FakeHomeAssistant, timeout: float = 40, **want) -> dict:

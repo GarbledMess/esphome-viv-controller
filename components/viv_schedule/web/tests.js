@@ -96,7 +96,7 @@ export const TESTS = [
   {
     id: 'box',
     title: 'Controller box temperature',
-    what: 'Keeps the controller\'s own box from overheating. A sensor inside runs the fans, and SCRAM cuts the power if the box still gets too hot. If the sensor stops working, the fans run all the time.',
+    what: 'Keeps the controller\'s own box from overheating. A sensor inside runs the fans, and SCRAM cuts the power if the box still gets too hot. If there\'s one on the watcher too, it takes over if this one stops. With neither working, the fans run all the time.',
     fault: /Controller box/,
     optional: true,
     settings: [
@@ -112,7 +112,7 @@ export const TESTS = [
     fault: /watcher/i,
     settings: [
       toggle('Independent watcher fitted', 'Fitted', 'Only turn this on if you\'ve built one in. Without it, nothing will heat.'),
-      number('Watcher box cut-off', 'Controller box cut-off', 'if the watcher has its own box sensor'),
+      number('Watcher box cut-off', 'Controller box cut-off', 'needs a box sensor on either board'),
     ],
     extra: watcherPanel,
   },

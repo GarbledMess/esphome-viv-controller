@@ -14,6 +14,7 @@
 
 #include "esphome/core/defines.h"
 
+#include <cmath>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -51,6 +52,11 @@ class WatcherLink {
   bool request_reset();
   /// The scheduled proof test wants the watcher open (or closed again).
   void set_proof_open(bool open);
+  /// Main loop: the controller box's temperature by this board's own sensor (NAN if it isn't reading).
+  /// It goes with the next question to a watcher that needs it.
+  void share_box_temperature(float temp) { this->box_temp_ = temp; }
+  /// By the watcher's own sensor: NAN if it isn't reading, or no watcher is fitted or answering.
+  float box_temperature();
   /// It hasn't taken the latest settings for 10 min (while fitted).
   bool behind(uint32_t now);
   /// "in_step", "waiting", "unreachable" (no answer, by wire or Wi-Fi) or "off" (not fitted).
@@ -85,6 +91,7 @@ class WatcherLink {
   viv_core::watch::WireType radio_sent_{viv_core::watch::WireType::NONE};  // the last one over Wi-Fi
   viv_core::watch::WireReader reader_;
   std::vector<uint8_t> config_;  // CONFIG's payload: what it should watch now
+  float box_temp_{NAN};
   bool proof_open_{false};
   bool proof_changed_{false};
   uint32_t proof_sent_ms_{0};

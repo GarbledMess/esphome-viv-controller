@@ -44,11 +44,13 @@ void VivSim::fake(std::string what, int32_t heater, bool flag) {
   else if (what == "wtrip")
     this->watcher_trip_ = flag;
   else if (what == "box")
-    this->box_temp_ = static_cast<float>(heater);
+    this->box_temp_ = flag ? static_cast<float>(heater) : NAN;
   else if (what == "json")
     this->log_json_(heater);
   else if (what == "name" && this->schedule_ != nullptr)  // as the page's Dimmers tab names one
     ESP_LOGI(TAG, "name: [%s]", this->schedule_->queue_name("dimmer", heater, flag ? "Basking lamp" : "").c_str());
+  else if (what == "calibrate" && this->schedule_ != nullptr)  // as the page's Probes tab does
+    ESP_LOGI(TAG, "calibrate: [%s]", this->schedule_->queue_probe_offset(heater, {flag ? 3.0f : 0.0f, 0.0f}).c_str());
   else if (what == "watcher_reset" && this->schedule_ != nullptr)  // the page's Reset watcher button
     ESP_LOGI(TAG, "watcher reset: [%s]", this->schedule_->watcher_reset().c_str());
   ESP_LOGW(TAG, ">>> fake %s %d = %d", what.c_str(), (int) heater, (int) flag);

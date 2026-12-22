@@ -140,6 +140,13 @@ TEST_CASE("watcher: the controller box sensor is optional, and cuts only at its 
   CHECK(p.update(unheard, 500, false, nullptr).status == "Waiting for Hot end probe");
   w.update(with_box(60.0f, 1000), 500, false, &cut);
   CHECK(cut == "Controller box at 60.0 C (watcher cut-off 60.0 C)");
+  // By the controller's sensor it counts the same, and the state says whose it is.
+  WatchLogic borrowed;
+  std::vector<WatchedZone> z = with_box(35.0f, 1000);
+  z.back().borrowed = true;
+  CHECK(borrowed.update(z, 500, false, nullptr).status == "Allowing heating (box reading from the controller)");
+  z.back().temp = 60.0f;
+  CHECK_FALSE(borrowed.update(z, 500, false, nullptr).allow);
   // The box alone needs no bus.
   WatchLogic alone;
   WatchedZone box = probe("Controller box", 35.0f);
@@ -265,11 +272,11 @@ TEST_CASE("watched set: a probe added at start-up must be heard first") {
 
 TEST_CASE("watched set: cut-offs over 58 °C are clamped, bad entries dropped") {
   WatchSet set;
-  set.apply(config({{1, "Hot end", 70.0f}, {1, "Again", 40.0f}, {0, "No address", 40.0f}, {3, "Low", 10.0f}}), 1000,
+  set.apply(config({{1, "Hot end", 70.0f}, {1, "Again", 40.0f}, {0, "No address", 40.0f}, {3, "Low", 1.0f}}), 1000,
             true);
   REQUIRE(set.config().probes.size() == 2);
   CHECK(set.config().probes[0].cut_off == CUT_OFF_MAX);
-  CHECK(set.config().probes[1].cut_off == CUT_OFF_MIN);
+  CHECK(set.config().probes[1].cut_off == CUT_OFF_RAW_MIN);
   CHECK(CUT_OFF_MAX == 58.0f);
 }
 

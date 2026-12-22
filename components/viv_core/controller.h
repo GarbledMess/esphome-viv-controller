@@ -21,10 +21,12 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "buzzer_policy.h"
+#include "calibration.h"
 #include "cron.h"
 #include "lamp_check.h"
 #include "output_stage.h"
@@ -120,8 +122,10 @@ class Controller {
   void begin(uint32_t now, const Persistent &stored);
   const Persistent &persistent() const { return this->persist_; }
 
-  /// The probe at `address` answered. Ignored if it's no zone's.
+  /// The probe at `address` answered (what it read, before its correction). Ignored if it's no zone's.
   void probe_reading(uint8_t address, float temp, float humidity, uint32_t now);
+  /// What's added to every reading of the probe at `address` from now on.
+  void set_probe_offset(uint8_t address, const ProbeOffset &offset);
   /// Zone `id` is about to be removed: every heater linked to it goes to 0 now, before its links
   /// are dropped. (The next loop forgets the zone once Inputs no longer has it.)
   void removing_zone(uint16_t id);
@@ -267,6 +271,7 @@ class Controller {
   void end_tune_(int h);
   bool held_target_moved_() const;
   void stop_tune_if_overtaken_(const Inputs &in, int h);
+  void stop_tune_(int h, const char *why);
   void cut_power_();
   void set_reason_(const std::string &reason);
   void follow_watcher_(const Inputs &in, bool manual);
@@ -318,6 +323,7 @@ class Controller {
 
   // Zones, in the order of Inputs::zones
   std::vector<Zone> zs_;
+  std::map<uint8_t, ProbeOffset> offsets_;  ///< by probe address; none: 0
 
   // Heaters
   std::vector<Heater> hs_;

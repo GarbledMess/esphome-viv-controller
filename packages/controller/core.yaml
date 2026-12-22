@@ -91,7 +91,7 @@ number:
     initial_value: 100
     optimistic: true
     restore_value: true
-  # The independent watcher's own controller box sensor (if it has one) cuts dimmer power at this.
+  # The independent watcher cuts dimmer power at this controller box temperature (by its own box sensor, or this board's).
   # Sent to the watcher with the rest of its settings; set it on the page (Tests).
   - platform: template
     id: watcher_box_cut

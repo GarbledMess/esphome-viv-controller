@@ -2,10 +2,12 @@
 // Test-only: a simulated vivarium for the host build (tests/integration). Lamps heat zones,
 // probes answer as they would on the RS485 bus, the relays and the watcher behave like the real ones, and Home
 // Assistant (the test) can break things through the "fake" action. fake("box", <°C>, true) sets the controller box
-// temperature; fake("name", h, on) names heater h "Basking lamp" (off: its own name again) as the page does;
-// fake("json") logs the page's /api/state in numbered pieces ("json <i>/<n> <text>").
+// temperature (false: its sensor stops reading); fake("name", h, on) names heater h "Basking lamp" (off: its own name
+// again) as the page does; fake("calibrate", address, on) adds 3 °C to what that probe reads (off: nothing), as the
+// page does; fake("json") logs the page's /api/state in numbered pieces ("json <i>/<n> <text>").
 
 #include <array>
+#include <cmath>
 #include <string>
 #include <set>
 #include <vector>
@@ -79,7 +81,7 @@ class VivSim : public Component, public api::CustomAPIDevice {
   bool watcher_trip_{false};
   sensor::Sensor *box_sensor_{nullptr};
   viv_schedule::VivSchedule *schedule_{nullptr};
-  float box_temp_{25.0f};
+  float box_temp_{NAN};  // no box sensor until fake("box")
   uint32_t last_step_{0};
   uint32_t last_report_{0};
 };

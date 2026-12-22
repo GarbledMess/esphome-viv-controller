@@ -28,6 +28,7 @@ void WatcherLink::update(bool fitted, const WatchConfig &c, uint32_t now) {
   if (fitted && !this->fitted_) {
     this->sync_.begin(now);  // the 10 min allowance starts again
     this->health_.begin(now);
+    this->status_.reset();  // from before it was taken out
   }
   this->fitted_ = fitted;
   if (this->config_.empty() || fp != this->sync_.wanted()) {
@@ -98,6 +99,11 @@ bool WatcherLink::wire_warning() {
 bool WatcherLink::lost(uint32_t now) {
   std::lock_guard<std::mutex> lock(this->mutex_);
   return this->fitted_ && this->health_.lost(now);
+}
+
+float WatcherLink::box_temperature() {
+  std::lock_guard<std::mutex> lock(this->mutex_);
+  return this->fitted_ && this->status_ ? this->status_->box_temp : NAN;
 }
 
 std::optional<WireStatus> WatcherLink::status() {
@@ -233,6 +239,8 @@ void WatcherLink::send_due_(uint32_t now) {
   this->sync_.started(action, now);
   if (action == SyncAction::SEND)
     this->send_(WireType::CONFIG, this->config_);
+  else if (this->status_ && this->status_->wants_box && !std::isnan(this->box_temp_))
+    this->send_(WireType::POLL, viv_core::watch::box_payload(this->box_temp_));
   else
     this->send_(WireType::POLL);
   this->waiting_ = true;

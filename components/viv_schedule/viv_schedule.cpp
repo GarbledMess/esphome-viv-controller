@@ -85,6 +85,7 @@ void VivSchedule::setup() {
   }
 
   this->load_zones_();
+  this->load_probe_offsets_();
   this->load_names_();  // before the jobs: their labels use the heaters' names
   this->load_jobs_();
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
@@ -808,6 +809,12 @@ uint16_t id_arg(AsyncWebServerRequest *request, const char *name) {
   return v > 0 && v <= UINT16_MAX ? static_cast<uint16_t>(v) : 0;
 }
 
+/// A number from the request, NAN if it's missing.
+float number_arg(AsyncWebServerRequest *request, const char *name) {
+  const std::string v = arg(request, name);
+  return v.empty() ? NAN : strtof(v.c_str(), nullptr);
+}
+
 /// "1,4,7" -> {1, 4, 7}.
 std::vector<uint16_t> id_list(const std::string &text) {
   std::vector<uint16_t> ids;
@@ -875,8 +882,8 @@ void ScheduleWebHandler::post_zone_(AsyncWebServerRequest *request) {
   z.rules.lost = arg(request, "lost") == "stop" ? viv_core::LostOne::STOP : viv_core::LostOne::STAND_IN;
   if (request->hasArg("gap"))
     z.rules.gap = strtof(arg(request, "gap").c_str(), nullptr);
-  z.min = request->hasArg("min") ? strtof(arg(request, "min").c_str(), nullptr) : NAN;
-  z.max = request->hasArg("max") ? strtof(arg(request, "max").c_str(), nullptr) : NAN;
+  z.min = number_arg(request, "min");
+  z.max = number_arg(request, "max");
   reply(request, this->parent_->queue_zone_change(arg(request, "op"), z));
 }
 
@@ -898,9 +905,7 @@ void ScheduleWebHandler::post_watcher_(AsyncWebServerRequest *request) {
     send_error(request, "op must be cut or reset");
     return;
   }
-  const std::string cut = arg(request, "cut");
-  const float value = cut.empty() ? NAN : strtof(cut.c_str(), nullptr);
-  reply(request, this->parent_->queue_watch_cut(id_arg(request, "zone"), value));
+  reply(request, this->parent_->queue_watch_cut(id_arg(request, "zone"), number_arg(request, "cut")));
 }
 
 // POST /api/names: kind=heater|relay (n=1-based) or kind=probe (n=its address) & name=... ("" for
@@ -914,6 +919,7 @@ void ScheduleWebHandler::post_names_(AsyncWebServerRequest *request) {
 //                  op=readdress & from=N & to=M (the probe at N takes address M)
 //                  op=move & from=N & to=M (the same, and the zone using N follows it to M)
 //                  op=free & from=N (address N, kept for a probe that isn't plugged in, is free again)
+//                  op=calibrate & from=N & temp=T & rh=H (added to what the probe at N reads; 0: nothing)
 void ScheduleWebHandler::post_probes_(AsyncWebServerRequest *request) {
   const std::string op = arg(request, "op");
   const long from = atol(arg(request, "from").c_str());
@@ -926,8 +932,10 @@ void ScheduleWebHandler::post_probes_(AsyncWebServerRequest *request) {
     reply(request, this->parent_->queue_probe_move(from, to));
   else if (op == "free")
     reply(request, this->parent_->queue_probe_free(from));
+  else if (op == "calibrate")
+    reply(request, this->parent_->queue_probe_offset(from, {number_arg(request, "temp"), number_arg(request, "rh")}));
   else
-    send_error(request, "op must be scan, readdress, move or free");
+    send_error(request, "op must be scan, readdress, move, free or calibrate");
 }
 
 // POST /api/selftest: s=cron text for "Self-test schedule"

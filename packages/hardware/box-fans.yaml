@@ -14,7 +14,11 @@
 # messages go out, so a fan on it may twitch while it boots; harmless. (Pin 18, once a third fan's,
 # now carries the watcher's answers.)
 #
-# The fans fail on: with no reading from the sensor for 2 minutes they run. The box SCRAM trips
+# One sensor is enough for both boards. If the watcher has one (watcher-box-sensor.yaml), this file works
+# without an AHT20 here: the fans and box SCRAM use the watcher's whenever this one isn't reading. The
+# log then says at start-up that this one failed, and its temperature is unavailable; that's harmless.
+#
+# The fans fail on: with no reading from either sensor for 2 minutes they run. The box SCRAM trips
 # the controller's SCRAM (latched, like any other) on a reading at or above "Box SCRAM at"; a
 # missing or silent sensor doesn't trip it: the fans just stay on.
 

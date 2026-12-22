@@ -769,6 +769,12 @@ h2 + .q, h3 + .q, h4 + .q { margin-left: 2px; }
 .probe-typed { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .probe-typed input { width: 7em; }
 #zsrules { margin-top: 14px; }
+.correction .control { flex-wrap: wrap; }
+.correction input { width: 5.5em; }
+.correction .raw { grid-column: 1 / -1; margin: 0; font-size: 14px; color: var(--mute); }
+.with-unit { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+#calprobes { margin: 12px 0; }
+#pcal .actions { margin-top: 14px; }
 .zone-form .field.wide { grid-column: 1 / -1; }
 .zone-form .probe-typed input { width: 7em; }
 .wread { display: block; }

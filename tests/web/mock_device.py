@@ -448,6 +448,7 @@ class Device:
         self.probes["readdress"] = {"state": "idle", "from": 0, "to": 0}
         # Addresses kept for probes that aren't plugged in ("had": a probe has answered there).
         self.probes["kept"] = []
+        self.offsets: dict[int, tuple[float, float]] = {}  # address -> what's added to its readings
         self.probe_names: dict[int, str] = {}  # names given to probes, by address
 
 
@@ -498,11 +499,39 @@ def watch_cut_problem(zone: dict, cut: float) -> str:
 PROBE_ADDRESS_MAX = 247
 
 
+def corrected(device: Device, p: dict) -> dict:
+    """A probe's readings with its correction added, and as it reads them (calibration.h)."""
+    temp, rh = device.offsets.get(p["address"], (0.0, 0.0))
+    return {
+        "temp": round(p["temp"] + temp, 1),
+        "rh": round(min(100.0, max(0.0, p["rh"] + rh)), 1),
+        "raw_temp": p["temp"],
+        "raw_rh": p["rh"],
+        "offset_temp": temp,
+        "offset_rh": rh,
+    }
+
+
+def calibrate(device: Device, q: dict) -> tuple[dict, int]:
+    """op=calibrate (from, temp, rh): added to everything the probe reads."""
+    temp, rh = float(q["temp"]), float(q["rh"])
+    if abs(temp) > 20 or abs(rh) > 50:
+        return {"error": "the temperature correction must be within 20 °C either way"}, 400
+    device.offsets[int(q["from"])] = (temp, rh)
+    return {"ok": True}, 200
+
+
 def probes_json(device: Device) -> dict:
     """GET /api/probes: the last scan's finds, with the zone using each."""
     zones = {a: z["name"] for z in device.state["zones"] for a in addresses(z)}
     found = [
-        {"answering": True, **p, "zone": zones.get(p["address"]), "name": device.probe_names.get(p["address"])}
+        {
+            "answering": True,
+            **p,
+            **corrected(device, p),
+            "zone": zones.get(p["address"]),
+            "name": device.probe_names.get(p["address"]),
+        }
         for p in device.probes["found"]
     ]
     used = set(zones) | {p["address"] for p in found} | {k["address"] for k in device.probes["kept"]}
@@ -548,7 +577,7 @@ def post_probes(device: Device, q: dict) -> tuple[dict, int]:
         device.probes["kept"] = [k for k in device.probes["kept"] if k["address"] != address]
         return {"ok": True}, 200
     if q.get("op") not in ("readdress", "move"):
-        return {"error": "op must be scan, readdress, move or free"}, 400
+        return {"error": "op must be scan, readdress, move, free or calibrate"}, 400
     if problem := readdress_problem(device, q):
         return {"error": problem}, 400
     src, dst = int(q["from"]), int(q["to"])
@@ -912,7 +941,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/zones": post_zone,
             "/api/links": post_links,
             "/api/watcher": post_watcher,
-            "/api/probes": post_probes,
+            "/api/probes": lambda device, q: (calibrate if q.get("op") == "calibrate" else post_probes)(device, q),
             "/api/names": post_names,
         }
         if url.path in posts:

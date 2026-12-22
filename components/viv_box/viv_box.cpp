@@ -13,13 +13,7 @@ static constexpr uint32_t DECIDE_EVERY_MS = 1000;
 
 void VivBox::setup() {
   if (this->temperature_ != nullptr) {
-    this->temperature_->add_on_state_callback([this](float t) {
-      if (std::isnan(t))
-        return;  // a failed read: let the last good one age
-      this->temp_ = t;
-      const uint32_t now = millis();
-      this->last_ms_ = now == 0 ? 1 : now;
-    });
+    this->temperature_->add_on_state_callback([this](float t) { this->readings_.own(t, millis()); });
   }
   this->decide_(millis());  // fans on from the start, until the sensor says otherwise
 }
@@ -33,11 +27,14 @@ void VivBox::loop() {
 }
 
 void VivBox::decide_(uint32_t now) {
-  const uint32_t age = this->last_ms_ == 0 ? NEVER : now - this->last_ms_;
+  if (this->schedule_ != nullptr) {
+    this->schedule_->share_box_temperature(this->readings_.to_share(now));
+    this->readings_.other(this->schedule_->watcher_box_temperature(), now);
+  }
   const float on_at = this->on_at_ != nullptr ? this->on_at_->state : NAN;
   const bool always_on = this->always_on_ != nullptr && this->always_on_->state;
   const float scram_at = this->scram_at_ != nullptr ? this->scram_at_->state : NAN;
-  const CoolingDecision d = this->logic_.update(this->temp_, age, on_at, always_on, scram_at);
+  const CoolingDecision d = this->logic_.update(this->readings_.current(now), on_at, always_on, scram_at);
   this->drive_(d.fans_on);
   if (!d.trip.empty() && this->controller_ != nullptr)
     this->controller_->trip(d.trip);  // latched by the controller: repeats are ignored

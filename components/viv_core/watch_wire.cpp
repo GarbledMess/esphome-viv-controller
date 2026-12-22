@@ -16,6 +16,8 @@ constexpr uint8_t FLAG_TRIPPED = 2;
 constexpr uint8_t FLAG_PROOF_OPEN = 4;
 constexpr uint8_t FLAG_BOX = 8;
 constexpr uint8_t FLAG_UNASKED = 16;
+constexpr uint8_t FLAG_WANTS_BOX = 32;
+constexpr size_t BOX_PAYLOAD = 2;
 constexpr uint8_t FLAG_HELD = 1;
 
 /// Little-endian writer.
@@ -89,8 +91,11 @@ bool known_type(uint8_t t) {
          t == static_cast<uint8_t>(WireType::STATUS);
 }
 
-bool carries_payload(uint8_t t) {
-  return t == static_cast<uint8_t>(WireType::CONFIG) || t == static_cast<uint8_t>(WireType::STATUS);
+/// The most a message of type `t` carries.
+size_t max_payload(uint8_t t) {
+  if (t == static_cast<uint8_t>(WireType::CONFIG) || t == static_cast<uint8_t>(WireType::STATUS))
+    return WIRE_MAX_PAYLOAD;
+  return t == static_cast<uint8_t>(WireType::POLL) ? BOX_PAYLOAD : 0;
 }
 
 void write_probe(Out &o, const WireProbe &p) {
@@ -152,8 +157,8 @@ bool WireReader::feed(uint8_t b) {
     case Step::LEN_HI:
       this->len_ = static_cast<uint16_t>(this->len_ | (b << 8));
       this->payload_.clear();
-      // Only these carry anything: a corrupted length on the rest would swallow the messages after it.
-      if (this->len_ > (carries_payload(this->type_byte_) ? WIRE_MAX_PAYLOAD : 0))
+      // No more than its type carries: a corrupted length would swallow the messages after it.
+      if (this->len_ > max_payload(this->type_byte_))
         this->drop_();
       else
         this->step_ = this->len_ == 0 ? Step::CRC_LO : Step::PAYLOAD;
@@ -209,12 +214,24 @@ bool read_config(const std::vector<uint8_t> &p, WatchConfig &c) {
   return from_record(r, c);
 }
 
+std::vector<uint8_t> box_payload(float temp) {
+  Out o;
+  o.tenths(temp);
+  return o.b;
+}
+
+float read_box(const std::vector<uint8_t> &p) {
+  In in(p);
+  const float temp = in.tenths();
+  return in.done() ? temp : NAN;
+}
+
 std::vector<uint8_t> status_payload(const WireStatus &s, size_t max) {
   Out o;
   o.u32(s.fingerprint);
   o.u8(static_cast<uint8_t>((s.allows ? FLAG_ALLOWS : 0) | (s.tripped ? FLAG_TRIPPED : 0) |
                             (s.proof_open ? FLAG_PROOF_OPEN : 0) | (s.has_box ? FLAG_BOX : 0) |
-                            (s.unasked ? FLAG_UNASKED : 0)));
+                            (s.unasked ? FLAG_UNASKED : 0) | (s.wants_box ? FLAG_WANTS_BOX : 0)));
   o.tenths(s.box_temp);
   o.tenths(s.box_cut_off);
   o.text(s.state, WIRE_STATE_MAX);
@@ -241,6 +258,7 @@ bool read_status(const std::vector<uint8_t> &p, WireStatus &s) {
   s.proof_open = (flags & FLAG_PROOF_OPEN) != 0;
   s.has_box = (flags & FLAG_BOX) != 0;
   s.unasked = (flags & FLAG_UNASKED) != 0;
+  s.wants_box = (flags & FLAG_WANTS_BOX) != 0;
   s.box_temp = in.tenths();
   s.box_cut_off = in.tenths();
   s.state = in.text();

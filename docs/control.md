@@ -169,6 +169,38 @@ but still works.
 A zone set up on address 1 by earlier firmware keeps working, but while one does, new probes aren't
 given addresses: move it (**Change its address to**) to turn that back on.
 
+## Calibrating the probes
+
+Probes don't all read the same. Each can have a **correction**, added to everything it reads: up to
+20 °C and 50 % RH either way, in tenths. There are two ways to set them, both on **Probes**:
+
+- **One at a time:** open the probe and change its **Correction**. One that reads 2 °C too hot needs
+  -2; 0 is no correction. What the probe itself reads is shown underneath.
+- **Match probes:** tick the probes and press **Match**. It works out each one's correction so they
+  all read the same: their average, or what a meter beside them shows. Temperature and humidity are
+  chosen separately, and humidity is left alone unless you ask. Ticking one probe and typing in the
+  meter's reading corrects just that one.
+
+To compare probes, put them right beside each other, away from lamps and draughts, and leave them
+for half an hour first. Matching them to each other makes them agree; only a meter you trust makes
+them right.
+
+- **It applies everywhere:** heating, min and max, SCRAM, jobs, graphs, the SD card and Home
+  Assistant all use the corrected reading. What was logged before stays as it was.
+- **It belongs to the probe:** kept by address over restarts, it goes with the probe to another
+  zone or a new address, and is dropped when its address is freed.
+- **Changing it isn't taken for heat.** The reading jumps, so the checks that compare it with an
+  earlier one (a dimmer stuck on, the lamp check, a self-tune) start again. If the corrected
+  temperature is really over the trip point, SCRAM trips at once.
+- **A probe that itself reads 58 °C always trips SCRAM,** whatever its correction, because the probes
+  are only rated to 60 °C. With a correction of -10 °C the power is therefore cut at 48 °C corrected at
+  the latest, even if the zone's max is higher. The page says so from -3 °C.
+- **It's one correction for every temperature.** If a probe is right when cool but wrong when hot,
+  set it at the temperature that matters most, near the zone's daytime target.
+
+A wrong correction makes a zone that much hotter or cooler than the page says, and moves SCRAM
+and the watcher's cut-off with it.
+
 ## Names
 
 Everything can be given a name of its own, up to 24 characters (40 for a job): zones and jobs (their own forms),

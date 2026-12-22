@@ -37,7 +37,7 @@ static constexpr size_t WIRE_STATE_MAX = 80;  ///< the watcher's state text is c
 enum class WireType : uint8_t {
   NONE = 0,
   CONFIG = 1,       ///< payload: a WatchRecord
-  POLL = 2,         ///< no payload
+  POLL = 2,         ///< no payload, or the controller box's temperature (box_payload) if STATUS wants it
   PROOF_OPEN = 3,   ///< no payload; repeated while the proof test wants it open
   PROOF_CLOSE = 4,  ///< no payload
   RESET = 5,        ///< no payload: "Reset watcher"
@@ -79,6 +79,11 @@ std::vector<uint8_t> config_payload(const WatchConfig &c);
 /// False (and `c` untouched) if `p` isn't a CONFIG payload.
 bool read_config(const std::vector<uint8_t> &p, WatchConfig &c);
 
+/// POLL's payload: the controller box's temperature by the controller's own sensor.
+std::vector<uint8_t> box_payload(float temp);
+/// NAN if `p` doesn't hold one.
+float read_box(const std::vector<uint8_t> &p);
+
 /// One watched probe, as the watcher reports it.
 struct WireProbe {
   uint8_t address{0};
@@ -95,9 +100,10 @@ struct WireStatus {
   bool allows{false};       ///< its "allows heating" line is high
   bool tripped{false};
   bool proof_open{false};  ///< open for the proof test
-  bool has_box{false};
-  bool unasked{false};  ///< not an answer: the watcher hears nothing from the controller
-  float box_temp{NAN};
+  bool has_box{false};     ///< it has a box sensor of its own set up
+  bool wants_box{false};   ///< it isn't reading one of its own: the controller's will do
+  bool unasked{false};     ///< not an answer: the watcher hears nothing from the controller
+  float box_temp{NAN};     ///< by its own sensor; NAN if that isn't reading
   float box_cut_off{NAN};
   std::string state;
   std::vector<WireProbe> probes;

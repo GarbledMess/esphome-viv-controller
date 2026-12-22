@@ -43,6 +43,8 @@ class ZoneGuard {
  public:
   explicit ZoneGuard(int zone = 0) : zone_(zone) {}
   Trip update(const ZoneState &s, uint32_t now, const Timing &t);
+  /// One of its probes was recalibrated: that isn't a rise, so the runaway rule starts again.
+  void recalibrated() { this->off_ = false; }
 
  protected:
   std::string label_(const ZoneState &s) const;
