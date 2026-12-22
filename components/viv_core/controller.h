@@ -177,12 +177,12 @@ class Controller {
   bool zone_below_min(int zone) const;
   bool zone_at_max(int zone) const;
   float zone_target(int zone) const { return this->zs_[zone].target; }
-  float applied(int heater) const { return this->out_[heater].applied(); }
-  bool tuning(int heater) const { return this->tuning_[heater]; }
-  LampFault lamp_fault(int heater) const { return this->lamp_[heater].fault(); }
+  float applied(int heater) const { return this->hs_[heater].out.applied(); }
+  bool tuning(int heater) const { return this->hs_[heater].tuning; }
+  LampFault lamp_fault(int heater) const { return this->hs_[heater].lamp.fault(); }
   /// The name heater `h` goes by in messages and alarms ("Heater <h + 1>" until it's given one).
   void set_heater_name(int h, const std::string &name);
-  const std::string &heater_name(int h) const { return this->heater_names_[h]; }
+  const std::string &heater_name(int h) const { return this->hs_[h].name; }
   bool no_zone_linked(int heater) const;
   RelayFault relay_fault() const { return this->relay_.fault(); }
   /// The manual relay test ran its maximum time and has stopped: set "Manual relay test" back
@@ -211,7 +211,30 @@ class Controller {
     float target{NAN};
     ZoneInput last_in;
   };
+  /// One heater's state.
+  struct Heater {
+    explicit Heater(int h) : lamp(h), name("Dimmer " + std::to_string(h + 1)) {}
+    OutputStage out;
+    LampCheck lamp;
+    std::string name;
+    float demand{0.0f};
+    float reg_target{NAN};  ///< what it regulates to
+    float reg_temp{NAN};
+    float applied_kp{-1.0f};  ///< gains last written to its PID, < 0 = not yet
+    float applied_ki{-1.0f};
+    float freeze{-1.0f};  ///< held output while a zone-sharing heater self-tunes, < 0 = no
+    bool tuning{false};
+    bool tune_request{false};
+    uint32_t tune_start_ms{0};
+    uint32_t tune_hold_since{0};
+    float tune_start_power{0.0f};
+    IndexSet tune_peers;  ///< held for its test
+    float hold_power{-1.0f};
+    HeaterMode last_mode{HeaterMode::OFF};
+    IndexSet last_links;
+  };
   void sync_zones_(const Inputs &in);
+  bool any_tuning_() const;
   bool zones_match_(const Inputs &in) const;
   static std::string zone_label_(uint16_t id, const std::string &name);
   void follow_probes_(Zone &z, const ZoneInput &zi);
@@ -289,24 +312,7 @@ class Controller {
   std::vector<Zone> zs_;
 
   // Heaters
-  std::vector<OutputStage> out_;
-  std::vector<LampCheck> lamp_;
-  std::vector<std::string> heater_names_;
-  std::vector<float> demand_;
-  std::vector<float> reg_target_;  ///< what each heater regulates to
-  std::vector<float> reg_temp_;
-  std::vector<float> applied_kp_;  ///< gains last written to each PID, < 0 = not yet
-  std::vector<float> applied_ki_;
-  std::vector<float> freeze_;  ///< held output while a zone-sharing heater self-tunes, < 0 = no
-  std::vector<bool> tuning_;
-  std::vector<bool> tune_request_;
-  std::vector<uint32_t> tune_start_ms_;
-  std::vector<uint32_t> tune_hold_since_;
-  std::vector<float> tune_start_power_;
-  std::vector<IndexSet> tune_peers_start_;
-  std::vector<float> hold_power_;
-  std::vector<HeaterMode> last_mode_;
-  std::vector<IndexSet> last_links_;
+  std::vector<Heater> hs_;
 
   // SCRAM and the relays
   bool scram_closed_{false};
