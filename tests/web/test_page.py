@@ -374,8 +374,8 @@ def test_a_zone_with_several_probes_and_how_it_uses_them(page, mock):
     page.reload()
     page.wait_for_selector("#zone-1 .chip:text('Carrying on without Probe 2')")
     visit(page, "zones/1/schedule", "#zreadings .ov-line")
-    lines = page.locator("#zreadings .ov-line").all_inner_texts()
-    assert lines == ["Probe 2\nNot reporting", "Probe 8\n30.1 °C · 60 % RH"]
+    lines = page.locator("#zreadings .ov-line").all_text_contents()  # redrawn as it's read: no layout
+    assert lines == ["Probe 2Not reporting", "Probe 830.1 °C · 60 % RH"]
     restore_zones(device)
 
 
