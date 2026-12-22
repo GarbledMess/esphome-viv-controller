@@ -151,6 +151,18 @@ def test_job_reads_a_home_assistant_entity(device):
             ha.set_ha_state("sensor.room_temperature", "17.5")
             await ha.wait_state("Relay 2 state", True, timeout=10)
 
+            # Changed to another entity's attribute: that's what it reads from then on.
+            ha.set_ha_state("climate.viv", "17.0")
+            await ha.action(
+                "set_job", name="Cold", definition="run=when;if=ha:climate.viv.temperature>18;do=relay2", enabled=True
+            )
+            await ha.wait_state("Relay 2 state", False, timeout=10)
+            await ha.wait_for(
+                lambda: ("climate.viv", "temperature") in ha.subscribed, 20, "the attribute's subscription"
+            )
+            ha.client.send_home_assistant_state("climate.viv", "temperature", "19.0")
+            await ha.wait_state("Relay 2 state", True, timeout=10)
+
     run(scenario())
 
 

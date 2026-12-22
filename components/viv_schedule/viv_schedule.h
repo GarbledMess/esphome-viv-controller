@@ -187,14 +187,12 @@ class WebEntry : public Component {
 };
 #endif
 
-/// One Home Assistant state a job listens to. The API keeps pointers to `entity` and
-/// `attribute`, and a subscription can't be undone, so once made it stays on this buffer.
+/// One Home Assistant state the jobs listen to. The API keeps pointers to `entity` and `attribute`, and
+/// a subscription can't be undone or pointed elsewhere, so once made it stays as it is.
 struct HaSubscription {
-  std::array<char, 72> entity{};
-  std::array<char, 72> attribute{};
-  bool registered{false};  ///< subscribed with the API
-  bool used{false};        ///< the job uses it now (a registered subscription stays put when it stops)
-  bool have{false};        ///< a state has arrived since it was (re)pointed
+  const std::string entity;
+  const std::string attribute;  // "" = the entity's state
+  bool have{false};             ///< a state has arrived
   std::string state;
 };
 
@@ -252,7 +250,7 @@ struct JobRuntime {
   uint16_t id{0};
   std::string ha_result;  // last Home Assistant answer for this job ("" = none / OK)
   std::string status;
-  HaSubscription *input{nullptr};     // what its if= / level= reads
+  HaSubscription *input{nullptr};     // what its if= / level= reads, if that's in HA
   HaSubscription *feedback{nullptr};  // for on/off actions: the target's own state, to confirm it switched
   enum class Expect : uint8_t { NONE, ON, OFF };
   Expect expect{Expect::NONE};  // what the feedback should show after the last on/off action
@@ -543,16 +541,11 @@ class VivSchedule : public PollingComponent
   uint32_t next_confirm_id_();
   void ask_ha_to_confirm_(uint32_t call_id, int i, const std::string &action, bool sent);
   std::string ha_data_value_(int i, const std::string &text) const;
-  void sync_subscription_(HaSubscription &sub, const std::string &entity, const std::string &attribute, bool is_input);
-  void register_subscription_(HaSubscription &sub, bool is_input);
-  HaSubscription *take_subscription_();
+  HaSubscription *ha_subscription_(const std::string &entity, const std::string &attribute);
   std::string job_key_(int i) const;
   viv_core::JobList jobs_list_;
-  std::vector<JobRuntime> jrt_;  // same order as jobs_list_
-  // Subscriptions are registered with the API for good (it keeps pointers into them), so they
-  // live here for the life of the program and a removed job's go back to be reused.
-  std::deque<HaSubscription> subs_;
-  std::vector<HaSubscription *> free_subs_;
+  std::vector<JobRuntime> jrt_;      // same order as jobs_list_
+  std::deque<HaSubscription> subs_;  // every one made since start-up (a deque: they never move)
   viv_core::jobs::Engine engine_;
   std::vector<std::string> starting_jobs_;
   int old_job_slots_{0};

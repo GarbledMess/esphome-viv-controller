@@ -186,42 +186,13 @@ void VivSchedule::save_job_index_() {
   global_preferences->sync();
 }
 
-HaSubscription *VivSchedule::take_subscription_() {
-  if (!this->free_subs_.empty()) {
-    HaSubscription *s = this->free_subs_.back();
-    this->free_subs_.pop_back();
-    return s;
-  }
-  this->subs_.emplace_back();
-  return &this->subs_.back();
-}
-
-/// The runtime entries and the engine follow the list: kept by id, a new job gets its two
-/// subscriptions, a removed job's go back for reuse.
+/// The runtime entries and the engine follow the list, kept by id.
 void VivSchedule::sync_job_runtime_() {
   std::vector<JobRuntime> next;
   for (const JobDef &j : this->jobs_list_.jobs()) {
     JobRuntime *had = this->job_runtime_(j.id);
-    if (had != nullptr) {
-      next.push_back(std::move(*had));
-      had->id = 0;  // moved
-      continue;
-    }
-    JobRuntime rt;
-    rt.id = j.id;
-    rt.input = this->take_subscription_();
-    rt.feedback = this->take_subscription_();
-    next.push_back(std::move(rt));
-  }
-  for (JobRuntime &gone : this->jrt_) {
-    if (gone.id == 0)
-      continue;
-    for (HaSubscription *sub : {gone.input, gone.feedback}) {
-      sub->used = false;
-      sub->state.clear();
-      sub->have = false;
-      this->free_subs_.push_back(sub);
-    }
+    next.push_back(had != nullptr ? std::move(*had) : JobRuntime{});
+    next.back().id = j.id;
   }
   {
     std::lock_guard<std::mutex> lock(this->lists_mutex_);
@@ -413,49 +384,27 @@ void VivSchedule::ha_stop_(const HaSent &sent) {
 // Home Assistant states the jobs read
 // ---------------------------------------------------------------------------
 #if defined(VIV_HA_ACTIONS) && defined(USE_API_HOMEASSISTANT_STATES)
-/// Points one of a job's subscriptions at `entity` (and `attribute`), or stops using it ("").
-void VivSchedule::sync_subscription_(HaSubscription &sub, const std::string &entity, const std::string &attribute,
-                                     bool is_input) {
-  if (entity.size() >= sub.entity.size() || attribute.size() >= sub.attribute.size())
-    return;
-  if (entity.empty()) {  // no longer needed: keep the buffer (HA must never be sent an empty id)
-    sub.used = false;
-    sub.state.clear();
-    sub.have = false;
-    return;
-  }
-  const bool same = entity == sub.entity.data() && attribute == sub.attribute.data();
-  if (sub.used && same)
-    return;
-  sub.used = true;
-  if (sub.registered && same)
-    return;  // re-used as it was
-  memcpy(sub.entity.data(), entity.c_str(), entity.size() + 1);
-  memcpy(sub.attribute.data(), attribute.c_str(), attribute.size() + 1);
-  sub.state.clear();
-  sub.have = false;
-  if (!sub.registered)
-    this->register_subscription_(sub, is_input);
+/// The subscription to `entity` (and `attribute`), made if there isn't one yet; nullptr for "".
+HaSubscription *VivSchedule::ha_subscription_(const std::string &entity, const std::string &attribute) {
+  if (entity.empty())
+    return nullptr;
+  for (HaSubscription &s : this->subs_)
+    if (s.entity == entity && s.attribute == attribute)
+      return &s;
+  this->subs_.push_back({entity, attribute, false, ""});
+  HaSubscription *s = &this->subs_.back();
+  api::global_api_server->subscribe_home_assistant_state(
+      s->entity.c_str(), attribute.empty() ? nullptr : s->attribute.c_str(), [s](StringRef st) {
+        s->state = std::string(st.c_str(), st.size());
+        s->have = true;
+      });
   this->resubscribe_ = true;
-}
-
-/// Registers the subscription with the API once; later changes only rewrite its buffers. It's
-/// told the subscription itself, which never moves (subs_ is a deque, and nothing is freed).
-void VivSchedule::register_subscription_(HaSubscription &sub, bool is_input) {
-  sub.registered = true;
-  HaSubscription *s = &sub;
-  api::global_api_server->subscribe_home_assistant_state(sub.entity.data(), is_input ? sub.attribute.data() : nullptr,
-                                                         [s](StringRef st) {
-                                                           if (!s->used)
-                                                             return;
-                                                           s->state = std::string(st.c_str(), st.size());
-                                                           s->have = true;
-                                                         });
+  return s;
 }
 #endif
 
 // Keep each job's Home Assistant subscriptions (its input, and its target's state) in step with
-// its definition. HA hears about a new or changed subscription when it next subscribes, so the
+// its definition. HA hears about a new subscription when it next subscribes, so the
 // controller drops the HA connection once (HA reconnects within seconds).
 void VivSchedule::jobs_subscriptions_(uint32_t now) {
 #if defined(VIV_HA_ACTIONS) && defined(USE_API_HOMEASSISTANT_STATES)
@@ -469,8 +418,8 @@ void VivSchedule::jobs_subscriptions_(uint32_t now) {
     const bool confirm = j.valid && j.target == Target::HA && !j.entity.empty() &&
                          j.entity.find(',') == std::string::npos &&
                          (ends_with(j.start, ".turn_on") || ends_with(j.stop, ".turn_off"));
-    this->sync_subscription_(*this->jrt_[i].input, j.valid ? j.ha_entity : "", j.valid ? j.ha_attr : "", true);
-    this->sync_subscription_(*this->jrt_[i].feedback, confirm ? j.entity : "", "", false);
+    this->jrt_[i].input = this->ha_subscription_(j.valid ? j.ha_entity : "", j.ha_attr);
+    this->jrt_[i].feedback = this->ha_subscription_(confirm ? j.entity : "", "");
   }
   if (this->resubscribe_ && api->is_connected() && now - this->resubscribe_ms_ > RESUBSCRIBE_GAP_MS) {
     this->resubscribe_ = false;
@@ -492,16 +441,16 @@ void VivSchedule::jobs_feedback_(uint32_t now) {
 
 void VivSchedule::check_feedback_(int i, uint32_t now) {
   auto &s = this->jrt_[i];
-  const HaSubscription &fb = *s.feedback;
-  if (s.expect == Expect::NONE || !fb.used) {
+  if (s.expect == Expect::NONE || s.feedback == nullptr) {
     s.expect = Expect::NONE;
     return;
   }
+  const HaSubscription &fb = *s.feedback;
   const std::string &st = fb.state;
   const bool on = s.expect == Expect::ON;
   if (fb.have && (on ? state_is_on(st) : state_is_off(st))) {
     if (!s.fault.empty())
-      this->log_event(this->job_label_(i) + ": " + fb.entity.data() + " responding again");
+      this->log_event(this->job_label_(i) + ": " + fb.entity + " responding again");
     s.fault.clear();
     s.expect = Expect::NONE;
   } else if (!ha_connected()) {
@@ -514,7 +463,7 @@ void VivSchedule::check_feedback_(int i, uint32_t now) {
     this->ha_send_(i, on);
   } else {
     const std::string seen = fb.have ? st : std::string("no state from Home Assistant");
-    s.fault = std::string(fb.entity.data()) + (on ? " didn't turn on (" : " didn't turn off (") + seen + ")";
+    s.fault = fb.entity + (on ? " didn't turn on (" : " didn't turn off (") + seen + ")";
     this->log_event(this->job_label_(i) + ": " + s.fault);
     s.expect = Expect::NONE;
   }
@@ -569,7 +518,8 @@ void VivSchedule::jobs_tick_() {
     this->ha_seen_ms_ = now;
   const bool ha_gone = now - this->ha_seen_ms_ > HA_GONE_MS;
   in.ha_state = [this, ha_gone](int i) -> const std::string * {
-    if (ha_gone || i < 0 || i >= static_cast<int>(this->jrt_.size()) || !this->jrt_[i].input->have)
+    if (ha_gone || i < 0 || i >= static_cast<int>(this->jrt_.size()) || this->jrt_[i].input == nullptr ||
+        !this->jrt_[i].input->have)
       return nullptr;
     return &this->jrt_[i].input->state;
   };
@@ -672,7 +622,7 @@ void VivSchedule::ha_sync_key_(const std::string &key, int running, int stopper,
 void VivSchedule::expect_feedback_(const std::string &key, bool on, uint32_t now) {
   for (int i = 0; i < static_cast<int>(this->jrt_.size()); i++) {
     auto &s = this->jrt_[i];
-    if (this->job_key_(i) != key || !s.feedback->used)
+    if (this->job_key_(i) != key || s.feedback == nullptr)
       continue;
     s.expect = on ? Expect::ON : Expect::OFF;
     s.expect_by = now + FEEDBACK_WAIT_MS;
@@ -693,8 +643,8 @@ std::string VivSchedule::job_status_(int i, uint32_t now) const {
     st += b;
   }
   if (j.valid && !j.ha_entity.empty() && this->engine_.enabled(i))
-    st += s.input->have ? " · " + j.ha_entity + " " + s.input->state
-                        : " · waiting for " + j.ha_entity + " from Home Assistant";
+    st += s.input != nullptr && s.input->have ? " · " + j.ha_entity + " " + s.input->state
+                                              : " · waiting for " + j.ha_entity + " from Home Assistant";
   if (!s.fault.empty())
     st += " (" + s.fault + ")";
   if (!s.ha_result.empty())
