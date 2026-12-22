@@ -37,41 +37,10 @@ void add_entities(JsonObject o, const std::string &prefix, const std::vector<std
     list.add(n);
 }
 
-/// A reading rounded to `decimals`.
-double rounded(float v, int decimals) {
-  const double scale = std::pow(10.0, decimals);
-  return std::round(static_cast<double>(v) * scale) / scale;
-}
-
-// The JSON helpers take the object and key (or the array), never a JsonVariant: o["key"] turned
-// into a JsonVariant before the key exists is a null variant, and setting it does nothing.
-
-/// o[key]: a reading rounded to `decimals`, null if there's none.
-void set_number(JsonObject o, const char *key, float v, int decimals) {
-  if (std::isfinite(v))
-    o[key] = rounded(v, decimals);
-  else
-    o[key] = nullptr;
-}
-
-/// The same, added to the end of an array.
-void add_number(JsonArray a, float v, int decimals) {
-  if (std::isfinite(v))
-    a.add(rounded(v, decimals));
-  else
-    a.add(nullptr);
-}
-
 /// An entity's state, NaN if it isn't configured.
 template <typename T>
 float state_of(const T *entity) {
   return entity != nullptr ? entity->state : NAN;
-}
-
-std::string serialize(const JsonDocument &doc) {
-  std::string out;
-  serializeJson(doc, out);
-  return out;
 }
 
 }  // namespace
@@ -83,11 +52,14 @@ void VivSchedule::loop() {
   const uint32_t now = millis();
 #ifdef USE_API
   // Home Assistant (re)connected: re-send what every job has switched, so nothing is missed while it
-  // was away (and anything a job left on before a restart is switched off).
-  const bool connected = this->is_connected();
-  if (connected && !this->api_connected_)
+  // was away (and anything a job left on before a restart is switched off). Any new client counts:
+  // a log viewer may have been connected first.
+  int clients = 0;
+  for ([[maybe_unused]] const auto &c : api::global_api_server->active_clients())
+    clients++;
+  if (clients > this->api_clients_)
     this->jobs_resync();
-  this->api_connected_ = connected;
+  this->api_clients_ = clients;
 #endif
   if (now - this->jobs_tick_ms_ >= 1000) {
     this->jobs_tick_ms_ = now;
@@ -102,8 +74,8 @@ void VivSchedule::loop() {
 void VivSchedule::setup() {
   this->heater_count_ = static_cast<int>(this->heaters_.size());
   this->zones_.set_heaters(this->heater_count_);
-  // Two columns (temperature, target) for every zone there could be, then one per heater.
-  this->hist_series_ = 2 * viv_core::MAX_ZONES + this->heater_count_;
+  // Two columns (temperature, target) for every zone there could be, one per heater, one per probe.
+  this->hist_series_ = 2 * viv_core::MAX_ZONES + this->heater_count_ + static_cast<int>(this->hist_probes_.size());
   RAMAllocator<float> falloc;
   RAMAllocator<uint32_t> ualloc;
   this->hist_ = falloc.allocate(static_cast<size_t>(HISTORY_SLOTS) * this->hist_series_);
@@ -115,9 +87,15 @@ void VivSchedule::setup() {
   this->load_zones_();
   this->load_names_();  // before the jobs: their labels use the heaters' names
   this->load_jobs_();
-  this->defer([this]() { this->remove_old_starters_(); });  // once everything is set up
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
 
+  if (this->test_schedule_ != nullptr) {
+    this->test_schedule_text_ = this->test_schedule_->state;
+    this->test_schedule_->add_on_state_callback([this](const std::string &cron) {
+      std::lock_guard<std::mutex> lock(this->lists_mutex_);
+      this->test_schedule_text_ = cron;
+    });
+  }
   this->setup_relay_stats_();
 #ifdef VIV_SD
   this->setup_sd_();
@@ -136,13 +114,20 @@ void VivSchedule::setup() {
 #endif
 }
 
+/// The name relay `own`'s statistics are stored under: "Aux 1" for "Relay 1", as they always were.
+static std::string stats_name(const std::string &own) {
+  static const std::string RELAY = "Relay ";
+  return own.rfind(RELAY, 0) == 0 ? "Aux " + own.substr(RELAY.size()) : own;
+}
+
 /// Relay statistics: restore, then count every switch-on and the time on.
 void VivSchedule::setup_relay_stats_() {
   this->relay_stats_.assign(this->relays_.size(), RelayStats{RELAY_MAGIC, 0, 0});
   for (size_t i = 0; i < this->relays_.size(); i++) {
     auto &r = this->relays_[i];
     // Keyed by name, so a relay keeps its statistics if others are added or reordered.
-    this->relay_prefs_.push_back(global_preferences->make_preference<RelayStats>(fnv1_hash("viv_relay_v2_" + r.name)));
+    this->relay_prefs_.push_back(
+        global_preferences->make_preference<RelayStats>(fnv1_hash("viv_relay_v2_" + stats_name(r.name))));
     if (!this->relay_prefs_[i].load(&this->relay_stats_[i]) || this->relay_stats_[i].magic != RELAY_MAGIC)
       this->relay_stats_[i] = RelayStats{RELAY_MAGIC, 0, 0};
     r.last = r.sw->state;
@@ -180,6 +165,11 @@ void VivSchedule::setup_sd_() {
   }
   for (auto &h : this->heaters_)
     l.names.push_back(h.label + " output");
+  this->sd_probes_ = this->zones_.probes_apart();
+  for (const uint8_t a : this->sd_probes_) {  // by address, so a new name doesn't split its history
+    l.names.push_back("Probe " + std::to_string(a) + " temperature");
+    l.names.push_back("Probe " + std::to_string(a) + " humidity");
+  }
   l.n_values = static_cast<uint16_t>(l.names.size());
   for (auto &r : this->relays_)
     l.names.push_back(r.label);
@@ -192,6 +182,7 @@ void VivSchedule::setup_sd_() {
   l.record_size = rlog::record_size_for(l.n_values, l.n_relays);
   this->sd_.set_layout(l);
   this->sd_.start();
+  this->sd_logging_ = true;
   ESP_LOGI(TAG, "SD log: %d values, %d relays, %d-byte records", l.n_values, l.n_relays, l.record_size);
 }
 #endif
@@ -204,12 +195,12 @@ void VivSchedule::save_(int zone) {
 }
 
 void VivSchedule::dump_config() {
-  ESP_LOGCONFIG(TAG, "Vivarium schedule: %d zones, %d heaters, %d jobs", this->zones_.size(),
+  ESP_LOGCONFIG(TAG, "Vivarium schedule: %d zones, %d dimmers, %d jobs", this->zones_.size(),
                 (int) this->heaters_.size(), this->jobs_list_.size());
   for (int z = 0; z < this->zone_count(); z++) {
     const viv_core::ZoneDef &d = this->zones_.zones()[z];
-    ESP_LOGCONFIG(TAG, "  Zone %u %s: probe %u, min %.1f, max %.1f, schedule %s", d.id, d.name.c_str(), d.address,
-                  d.min, d.max, this->get_schedule_string(z).c_str());
+    ESP_LOGCONFIG(TAG, "  Zone %u %s: %s, min %.1f, max %.1f, schedule %s", d.id, d.name.c_str(),
+                  viv_core::probes_text(d.probes).c_str(), d.min, d.max, this->get_schedule_string(z).c_str());
   }
   for (int h = 0; h < this->zones_.heaters(); h++) {
     std::string ids;
@@ -220,7 +211,7 @@ void VivSchedule::dump_config() {
   for (const viv_core::JobDef &j : this->jobs_list_.jobs())
     ESP_LOGCONFIG(TAG, "  Job %u (%s): %s", j.id, j.enabled ? "on" : "off", j.text.c_str());
 #ifdef VIV_SCHEDULE_WEB
-  ESP_LOGCONFIG(TAG, "  Web UI: / (ESPHome's page at /?entities)");
+  ESP_LOGCONFIG(TAG, "  Web UI: / (ESPHome's page at /?entities=1)");
 #endif
 }
 
@@ -308,13 +299,17 @@ void VivSchedule::update() {
 }
 
 /// One sample into the RAM history ring: each zone's temperature and target in its slot's two
-/// columns, then every heater's output (hist_series_ = 2 x MAX_ZONES + heaters).
+/// columns, then every heater's output, then the probes of zones with several.
 void VivSchedule::record_history_() {
   if (this->hist_ == nullptr || this->hist_time_ == nullptr)
     return;
+  std::lock_guard<std::mutex> lock(this->lists_mutex_);  // the web server's task reads whose columns they are
+  this->claim_probe_columns_();
   float *row = this->hist_ + static_cast<ptrdiff_t>(this->hist_head_) * this->hist_series_;
-  for (int c = 0; c < 2 * viv_core::MAX_ZONES; c++)
-    row[c] = NAN;
+  std::fill(row, row + this->hist_series_, NAN);
+  for (const uint8_t a : this->hist_probes_)
+    if (a != 0)
+      row[this->probe_column_(a)] = this->probe_now_(a).temp;
   for (const ZoneRuntime &z : this->zrt_) {
     if (z.slot < 0)
       continue;
@@ -362,6 +357,11 @@ void VivSchedule::log_minute_() {
   }
   for (const auto &h : this->heaters_)
     add(state_of(h.output));
+  for (const uint8_t a : this->sd_probes_) {
+    const ZoneRuntime::Probe p = this->probe_now_(a);
+    add(p.temp);
+    add(p.humidity);
+  }
   for (int k = 0; k < static_cast<int>(this->relays_.size()); k++)
     if (this->relays_[k].sw->state)
       rlog::set_relay(rec.data(), l.n_values, k);
@@ -370,8 +370,15 @@ void VivSchedule::log_minute_() {
 #endif
 
 void VivSchedule::save_relays_() {
-  for (size_t i = 0; i < this->relay_prefs_.size(); i++)
+  for (size_t i = 0; i < this->relay_prefs_.size(); i++) {
+    auto &r = this->relays_[i];
+    if (r.last) {  // the time so far, or a restart would lose it
+      const uint32_t secs = (millis() - r.on_since_ms) / 1000;
+      this->relay_stats_[i].on_s += secs;
+      r.on_since_ms += secs * 1000;
+    }
     this->relay_prefs_[i].save(&this->relay_stats_[i]);
+  }
 }
 
 uint32_t VivSchedule::relay_count(int i) const {
@@ -406,10 +413,13 @@ void VivSchedule::log_event(const std::string &text) {
     if (ch == ',' || ch == '\n' || ch == '\r')
       ch = ' ';
   const std::string line = this->timestamp_str_() + "," + clean;
-  this->events_[this->event_head_] = line;
-  this->event_head_ = (this->event_head_ + 1) % EVENT_RING;
-  if (this->event_count_ < EVENT_RING)
-    this->event_count_++;
+  {
+    std::lock_guard<std::mutex> lock(this->lists_mutex_);  // the web server's task reads them
+    this->events_[this->event_head_] = line;
+    this->event_head_ = (this->event_head_ + 1) % EVENT_RING;
+    if (this->event_count_ < EVENT_RING)
+      this->event_count_++;
+  }
   ESP_LOGI(TAG, "Event: %s", clean.c_str());
 #ifdef VIV_SD
   char file[32];
@@ -426,15 +436,49 @@ void VivSchedule::log_event(const std::string &text) {
 // ---------------------------------------------------------------------------
 // JSON for the web page
 // ---------------------------------------------------------------------------
-/// A zone for /api/state: its id, name and probe, readings, limits and schedule (as text and as
-/// points). A probe that isn't reporting shows no reading.
+/// "hottest", "coolest", "average", or a probe's address.
+static std::string choice_text(const viv_core::ProbeChoice &c) {
+  switch (c.pick) {
+    case viv_core::ProbePick::COOLEST:
+      return "coolest";
+    case viv_core::ProbePick::AVERAGE:
+      return "average";
+    case viv_core::ProbePick::ONE:
+      return std::to_string(c.address);
+    case viv_core::ProbePick::HOTTEST:
+    default:
+      return "hottest";
+  }
+}
+
+/// A zone's probes, each with its reading, and how it uses them.
+void VivSchedule::add_zone_probes_json_(JsonObject o, const viv_core::ZoneDef &d, const ZoneRuntime &rt) const {
+  JsonArray probes = o["probes"].to<JsonArray>();
+  for (const uint8_t a : d.probes) {
+    const auto it =
+        std::find_if(rt.probes.begin(), rt.probes.end(), [a](const ZoneRuntime::Probe &p) { return p.address == a; });
+    JsonObject po = probes.add<JsonObject>();
+    po["address"] = a;
+    po["name"] = this->probe_name(a);
+    set_number(po, "temp", it != rt.probes.end() ? it->temp : NAN, 1);
+    set_number(po, "humidity", it != rt.probes.end() ? it->humidity : NAN, 1);
+  }
+  o["heat_on"] = choice_text(d.rules.heat);
+  o["scram_on"] = choice_text(d.rules.scram);
+  o["lost"] = d.rules.lost == viv_core::LostOne::STOP ? "stop" : "stand_in";
+  set_number(o, "gap", d.rules.gap, 1);
+}
+
+/// A zone for /api/state: its id, name and probes, readings, limits and schedule (as text and as
+/// points). A probe that isn't reporting shows no reading, and nor does a zone that's lost.
 void VivSchedule::add_zone_json_(JsonObject o, int z) const {
   const viv_core::ZoneDef &d = this->zones_.zones()[z];
   const ZoneRuntime &rt = this->zrt_[z];
   o["id"] = d.id;
   o["name"] = d.name;
-  o["address"] = d.address;
   o["fresh"] = rt.fresh;
+  o["standing_in"] = rt.standing_in;
+  this->add_zone_probes_json_(o, d, rt);
   set_number(o, "temp", rt.fresh ? rt.temp : NAN, 1);
   set_number(o, "humidity", rt.fresh ? rt.humidity : NAN, 1);
   set_number(o, "target", rt.target, 1);
@@ -468,7 +512,7 @@ void VivSchedule::add_heaters_json_(JsonArray heaters) const {
 
 std::string VivSchedule::state_json() {
   std::lock_guard<std::mutex> lock(this->lists_mutex_);
-  JsonDocument doc;
+  JsonDocument doc(json::heap_json_allocator());  // PSRAM: it can be big
   const bool valid = this->time_valid();
   doc["valid"] = valid;
   set_number(doc.as<JsonObject>(), "now", valid ? this->minute_of_day() : NAN, 2);
@@ -499,7 +543,7 @@ std::string VivSchedule::state_json() {
   }
 
   if (this->test_schedule_ != nullptr)
-    doc["self_test"] = this->test_schedule_->state;
+    doc["self_test"] = this->test_schedule_text_;
   else
     doc["self_test"] = nullptr;
 
@@ -523,7 +567,7 @@ std::string VivSchedule::state_json() {
 }
 
 std::string VivSchedule::logs_json() {
-  JsonDocument doc;
+  JsonDocument doc(json::heap_json_allocator());                    // PSRAM: it can be big
   [[maybe_unused]] JsonArray files = doc["files"].to<JsonArray>();  // stays empty without an SD card
 #ifdef VIV_SD
   if (this->sd_.present() && this->sd_.lock()) {
@@ -549,8 +593,8 @@ std::string VivSchedule::logs_json() {
 
 std::string VivSchedule::history_json(int step) {
   std::lock_guard<std::mutex> lock(this->lists_mutex_);
-  step = std::max(step, 1);
-  JsonDocument doc;
+  step = std::clamp(step, 1, HISTORY_SLOTS);
+  JsonDocument doc(json::heap_json_allocator());  // PSRAM: it can be big
   JsonArray names = doc["names"].to<JsonArray>();
   for (const viv_core::ZoneDef &z : this->zones_.zones()) {
     names.add(z.name + " temperature");
@@ -558,6 +602,10 @@ std::string VivSchedule::history_json(int step) {
   }
   for (const HeaterConfig &h : this->heaters_)
     names.add(h.label + " output");
+  JsonArray probes = doc["probes"].to<JsonArray>();  // the addresses of the columns after those
+  for (const uint8_t a : this->hist_probes_)
+    if (a != 0)
+      probes.add(a);
   JsonArray rows = doc["rows"].to<JsonArray>();
   if (this->hist_ != nullptr && this->hist_count_ > 0) {
     // Oldest -> newest, always including the newest sample
@@ -573,15 +621,18 @@ std::string VivSchedule::history_json(int step) {
   return serialize(doc);
 }
 
-/// One history row for the page: the zones' columns in list order, then the heaters.
+/// One history row for the page: the zones' columns in list order, the heaters, then the probes.
 void VivSchedule::add_history_row_(JsonArray row, const float *values) const {
   for (const ZoneRuntime &z : this->zrt_) {
     const auto col = static_cast<size_t>(z.slot) * 2;
     add_number(row, z.slot >= 0 ? values[col] : NAN, 1);
     add_number(row, z.slot >= 0 ? values[col + 1] : NAN, 1);
   }
-  for (int h = 2 * viv_core::MAX_ZONES; h < this->hist_series_; h++)
-    add_number(row, values[h], 1);
+  for (int h = 0; h < this->heater_count_; h++)
+    add_number(row, values[2 * viv_core::MAX_ZONES + h], 1);
+  for (const uint8_t a : this->hist_probes_)
+    if (a != 0)
+      add_number(row, values[this->probe_column_(a)], 1);
 }
 
 const WebAsset *VivSchedule::find_web_asset(const char *path, size_t len) const {
@@ -771,6 +822,19 @@ std::vector<uint16_t> id_list(const std::string &text) {
   return ids;
 }
 
+/// heat_on= or scram_on=.
+viv_core::ProbeChoice choice_arg(AsyncWebServerRequest *request, const char *name) {
+  const std::string text = arg(request, name);
+  if (text == "coolest")
+    return {viv_core::ProbePick::COOLEST, 0};
+  if (text == "average")
+    return {viv_core::ProbePick::AVERAGE, 0};
+  const long address = atol(text.c_str());
+  if (address > 0 && address <= viv_core::PROBE_ADDRESS_MAX)
+    return {viv_core::ProbePick::ONE, static_cast<uint8_t>(address)};
+  return {};
+}
+
 void reply(AsyncWebServerRequest *request, const std::string &err) {
   if (err.empty())
     send_ok(request);
@@ -795,15 +859,22 @@ void ScheduleWebHandler::post_job_(AsyncWebServerRequest *request) {
   reply(request, this->parent_->queue_job_change(c));
 }
 
-// POST /api/zones: op=add & name=... & address=N & min=x & max=y
-//                  op=edit & id=N & name=... & address=N & min=x & max=y
+// POST /api/zones: op=add & name=... & probes=N,N & min=x & max=y [& heat_on & scram_on & lost & gap]
+//                  op=edit & id=N & the same
+//                  heat_on, scram_on: hottest (the default), coolest, average, or one of its probes
+//                  lost: stand_in (the default) or stop; gap: °C (5)
 //                  op=remove & id=N
 void ScheduleWebHandler::post_zone_(AsyncWebServerRequest *request) {
   viv_core::ZoneDef z;
   z.id = id_arg(request, "id");
   z.name = arg(request, "name");
-  const long address = atol(arg(request, "address").c_str());
-  z.address = address > 0 && address <= 255 ? static_cast<uint8_t>(address) : 0;
+  for (const uint16_t a : id_list(arg(request, "probes")))
+    z.probes.push_back(a <= viv_core::PROBE_ADDRESS_MAX ? static_cast<uint8_t>(a) : 0);
+  z.rules.heat = choice_arg(request, "heat_on");
+  z.rules.scram = choice_arg(request, "scram_on");
+  z.rules.lost = arg(request, "lost") == "stop" ? viv_core::LostOne::STOP : viv_core::LostOne::STAND_IN;
+  if (request->hasArg("gap"))
+    z.rules.gap = strtof(arg(request, "gap").c_str(), nullptr);
   z.min = request->hasArg("min") ? strtof(arg(request, "min").c_str(), nullptr) : NAN;
   z.max = request->hasArg("max") ? strtof(arg(request, "max").c_str(), nullptr) : NAN;
   reply(request, this->parent_->queue_zone_change(arg(request, "op"), z));
@@ -861,12 +932,7 @@ void ScheduleWebHandler::post_probes_(AsyncWebServerRequest *request) {
 
 // POST /api/selftest: s=cron text for "Self-test schedule"
 void ScheduleWebHandler::post_self_test_(AsyncWebServerRequest *request) {
-  const std::string s = request->hasArg("s") ? std::string(request->arg("s")) : std::string();
-  const std::string err = this->parent_->queue_test_schedule(s);
-  if (err.empty())
-    send_ok(request);
-  else
-    send_error(request, err);
+  reply(request, this->parent_->queue_test_schedule(arg(request, "s")));
 }
 
 std::string VivSchedule::queue_test_schedule(const std::string &cron) {
@@ -1225,7 +1291,7 @@ void ScheduleWebHandler::serve_logdata_(AsyncWebServerRequest *request) {
   }
   int step = request->hasArg("step") ? atoi(request->arg("step").c_str()) : 1;
   const int min_step = (days * rlog::SLOTS + MAX_POINTS_PER_REPLY - 1) / MAX_POINTS_PER_REPLY;
-  step = std::max({1, step, min_step});
+  step = std::clamp(step, std::max(1, min_step), static_cast<int>(rlog::SLOTS));
 
   JsonDocument doc(json::heap_json_allocator());
   doc["step"] = step;

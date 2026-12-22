@@ -15,19 +15,6 @@ constexpr int FLAT_STEP_MIN = 10;
 constexpr float FLAT_TOLERANCE = 0.05f;
 }  // namespace
 
-TuneRecord upgrade(const TuneRecordV1 &old) {
-  TuneRecord r;
-  if (old.links == 0xFF)
-    return r;  // never tuned
-  r.tuned = true;
-  r.links = IndexSet::from_mask(old.links).fingerprint();
-  r.peers = IndexSet::from_mask(old.peers).fingerprint();
-  r.hold = old.hold;
-  r.target = old.target;
-  r.day = old.day;
-  return r;
-}
-
 const char *tune_reason(const TuneRecord &rec, const TuneSituation &now, uint32_t retune_days) {
   if (!rec.tuned)
     return "first tune";

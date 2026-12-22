@@ -98,7 +98,11 @@ TEST_CASE("relay monitor: a verdict that flickers is not reported") {
 }
 
 namespace {
-const Cron NOON;  // the default, "0 12 * * *"
+const Cron NOON = [] {
+  Cron c;
+  c.parse("0 12 * * *");
+  return c;
+}();
 
 /// Thursday 10 April, at hh:mm.
 CalendarTime at(int hour, int minute = 0) {
@@ -187,7 +191,7 @@ TEST_CASE("proof test: failures are reported") {
   CHECK(log.lines.back() == "Relay self-test: watcher didn't allow heating again within 15 s");
 }
 
-TEST_CASE("proof test: on schedule (default noon), once per due minute; waits for a self-tune; stops if SCRAM opens") {
+TEST_CASE("proof test: on schedule (noon), once per due minute; waits for a self-tune; stops if SCRAM opens") {
   ProofTest p;
   Log log;
   auto in = closed();

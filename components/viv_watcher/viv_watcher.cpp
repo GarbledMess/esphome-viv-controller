@@ -2,7 +2,6 @@
 #include "esphome/core/defines.h"
 
 #include <cmath>
-#include <cstring>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -46,18 +45,6 @@ static void set_switch(switch_::Switch *sw, bool on) {
     sw->turn_off();
 }
 
-namespace {
-
-/// What the firmware before this one stored for a template entity of `name` (ESPHome keys an
-/// entity's stored value by a hash of its object id).
-template <typename T>
-bool load_old(const char *name, T &out) {
-  ESPPreferenceObject p = global_preferences->make_preference<T>(fnv1_hash_object_id(name, strlen(name)));
-  return p.load(&out);
-}
-
-}  // namespace
-
 void ResetButton::press_action() {
   if (this->parent_ != nullptr)
     this->parent_->reset();
@@ -83,7 +70,6 @@ void VivWatcher::setup() {
   }
 }
 
-/// The stored settings; on the first boot with this firmware, the old ones (or none).
 void VivWatcher::load_settings_() {
   this->settings_pref_ = global_preferences->make_preference<WatchRecord>(SETTINGS_HASH);
   WatchRecord rec{};
@@ -93,35 +79,8 @@ void VivWatcher::load_settings_() {
     ESP_LOGI(TAG, "Watching %u probes (stored settings)", (unsigned) c.probes.size());
     return;
   }
-  const bool old = this->import_old_settings_(c);
   this->set_.load(c);
-  rec = viv_core::watch::to_record(this->set_.config());
-  this->settings_pref_.save(&rec);
-  global_preferences->sync();
-  ESP_LOGW(TAG, "No stored settings: watching %u probes %s until the controller sends its own",
-           (unsigned) c.probes.size(), old ? "from the previous firmware's settings" : "(none)");
-}
-
-/// The previous firmware's "Zone N watcher cut-off" numbers and "Zone N watched" switches (with
-/// the addresses its YAML gave them), and "Controller box watcher cut-off". Returns whether any
-/// were found.
-bool VivWatcher::import_old_settings_(WatchConfig &c) const {
-  bool found = false;
-  for (size_t k = 0; k < this->old_addresses_.size(); k++) {
-    const std::string zone = "Zone " + std::to_string(k + 1);
-    float cut = NAN;
-    bool watched = true;  // its default
-    if (!load_old((zone + " watcher cut-off").c_str(), cut) || !std::isfinite(cut))
-      continue;
-    found = true;
-    load_old((zone + " watched").c_str(), watched);
-    if (watched)
-      c.probes.push_back({this->old_addresses_[k], zone, cut});
-  }
-  float box = NAN;
-  if (load_old("Controller box watcher cut-off", box) && std::isfinite(box))
-    c.box_cut_off = box;
-  return found;
+  ESP_LOGW(TAG, "No stored settings: watching no probes until the controller sends its own");
 }
 
 /// New settings from the controller (main loop): applied, then stored.
@@ -204,6 +163,8 @@ void VivWatcher::decide_(uint32_t now) {
   this->set_.expire(now);
   const uint32_t bus_age = this->bus_last_ms_ == 0 ? NEVER : now - this->bus_last_ms_;
   const bool test = this->proof_open_(now);
+  if (!test)
+    this->proof_until_ = 0;  // over: a time long past would read as still to come weeks later
   const bool was_tripped = this->logic_.tripped();
   std::string cut;
   const WatchDecision d = this->logic_.update(this->watched_(now), bus_age, test, &cut);
@@ -247,6 +208,7 @@ void VivWatcher::read_link_(uint32_t now) {
   int budget = READ_BUDGET;
   while (budget-- > 0 && this->link_->available() && this->link_->read_byte(&b)) {
     this->link_bytes_++;
+    this->reader_.arrived(now);
     if (this->reader_.feed(b)) {
       this->link_messages_++;
       this->link_heard_ = true;

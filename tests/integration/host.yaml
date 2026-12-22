@@ -30,4 +30,5 @@ viv_control:
     lamp_off: 40s
     lamp_retry: 180s
     runaway: 60s
+    watcher_back: 8s
     alarm_boot_grace: 20s

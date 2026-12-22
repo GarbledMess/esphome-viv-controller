@@ -28,7 +28,7 @@ static constexpr float CUT_OFF_ABOVE_SCRAM = 2.0f;
 static constexpr float BOX_CUT_OFF_MIN = 40.0f;
 static constexpr float BOX_CUT_OFF_MAX = 70.0f;
 static constexpr float BOX_CUT_OFF_DEFAULT = 65.0f;
-/// Most probes the watcher watches (the controller's most zones).
+/// Most probes the watcher watches (the controller's most probes in zones).
 static constexpr size_t MAX_WATCHED = 16;
 static constexpr size_t WATCH_NAME_MAX = 24;
 
@@ -36,6 +36,7 @@ struct WatchProbe {
   uint8_t address{0};  ///< the probe's Modbus address
   std::string zone;    ///< its zone's name, for messages
   float cut_off{CUT_OFF_MAX};
+  bool may_be_silent{false};  ///< watched for its cut-off, but its silence cuts nothing
 };
 
 struct WatchConfig {
@@ -45,7 +46,7 @@ struct WatchConfig {
 
 /// The settings as the watcher stores them in flash: a fixed size, cut-offs in tenths of a degree.
 struct __attribute__((packed)) WatchRecord {
-  static constexpr uint32_t MAGIC = 0x57435631;  // "WCV1"
+  static constexpr uint32_t MAGIC = 0x57435632;  // "WCV2"
   struct __attribute__((packed)) Probe {
     uint8_t address;
     int16_t cut_off10;
@@ -54,6 +55,7 @@ struct __attribute__((packed)) WatchRecord {
   uint32_t magic;
   uint8_t count;
   int16_t box_cut_off10;
+  uint16_t may_be_silent;  ///< bit i: probes[i]
   Probe probes[MAX_WATCHED];
 };
 WatchRecord to_record(const WatchConfig &c);
@@ -67,6 +69,9 @@ float clamp_cut_off(float c);
 float clamp_box_cut_off(float c);
 /// Zone `z`'s cut-off: its own if it has one, else the default.
 float zone_cut_off(const ZoneDef &z, float scram_margin);
+/// Probe `address`'s: the zone's, unless that's the default and the zone's SCRAM is set not to follow
+/// this probe when it's the hottest. Then it may be hotter than the SCRAM point: CUT_OFF_MAX.
+float probe_cut_off(const ZoneDef &z, uint8_t address, float scram_margin);
 
 /// `c` made safe to apply: cut-offs clamped, names shortened, bad or repeated addresses dropped,
 /// at most MAX_WATCHED probes.
@@ -75,7 +80,12 @@ WatchConfig sanitised(const WatchConfig &c);
 /// shows which settings it has. Cut-offs count to 0.1 °C.
 uint32_t fingerprint(const WatchConfig &c);
 
-/// What the watcher should watch: the probe of every zone at least one heater heats.
-WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off);
+/// What the watcher should watch: the probes of every zone at least one heater is linked to. The ones in
+/// `may_be_silent` count only for their cut-off: lost ones that others stand in for, and those of zones
+/// whose heaters are all Off (an unplugged vivarium).
+WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
+                              const std::vector<uint8_t> &may_be_silent = {});
+/// What the watcher calls probe `address` of zone `z`: the zone's name, with "#3" if it has several.
+std::string watch_name(const ZoneDef &z, uint8_t address);
 
 }  // namespace esphome::viv_core::watch

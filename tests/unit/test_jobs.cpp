@@ -29,6 +29,8 @@ TEST_CASE("jobs: invalid definitions are refused with a reason") {
       "run=always;level=z1d:0=30,3=100;do=aux1",  // level only for do=ha
       "run=times;at=18:00;for=1s;do=sound",       // sound job without a sound
       "run=always;do=aux1;sound=boop",            // unknown tune
+      "run=every;every=2880;for=20s;do=aux1",     // longer than a day
+      "run=always;rest=40000;do=aux1",            // over a week, once in minutes
   };
   for (const char *b : bad) {
     CAPTURE(b);
@@ -241,4 +243,70 @@ TEST_CASE("jobs: what a job may refer to follows the controller's own counts") {
   CHECK_FALSE(parse_job("run=always;do=aux5").valid);
   CHECK_FALSE(parse_job("run=when;if=job9;do=aux1").valid);
   CHECK(parse_job("run=when;if=z1h<60;do=aux1;data=x=1").error == "start, stop, entity and data are for do=ha");
+}
+
+TEST_CASE("jobs: relays and dimmers by their names now, and as earlier firmware wrote them") {
+  for (const char *text : {"run=when;if=d2>50;do=relay3", "run=when;if=h2>50;do=aux3"}) {
+    CAPTURE(text);
+    const Job j = parse_job(text);
+    REQUIRE(j.valid);
+    CHECK(j.target == Target::AUX);
+    CHECK(j.aux == 2);
+    CHECK(j.src.kind == Src::HEAT);
+    CHECK(j.src.idx == 1);
+  }
+  CHECK_FALSE(parse_job("run=always;do=relay9").valid);
+}
+
+TEST_CASE("engine: renaming a zone or job elsewhere doesn't disturb a job's state") {
+  Limits lim;
+  Engine e;
+  e.resize(1);
+  e.set_limits(lim);
+  const std::string def = "run=always;max=1;do=aux1";
+  const auto tick = [&](uint32_t s) {
+    e.set_def(0, def);
+    e.set_enabled(0, true);
+    Engine::Inputs in;
+    in.now_ms = s * 1000;
+    e.tick(in);
+  };
+  tick(1);
+  tick(62);
+  REQUIRE_FALSE(e.running(0));  // stopped at its longest run
+  lim.aux++;
+  e.set_limits(lim);
+  tick(63);
+  CHECK_FALSE(e.running(0));
+}
+
+TEST_CASE("jobs: 24:00 ends the day in a level, and is midnight elsewhere") {
+  const Job j = parse_job("run=always;level=time:12:00=100,24:00=0;do=ha;entity=light.x;data=b={level}");
+  REQUIRE(j.valid);
+  CHECK(j.level_pts.back().first == 1440.0f);
+  CHECK(parse_job("run=window;from=20:00;to=24:00;do=aux1").to == 0);
+}
+
+TEST_CASE("engine: run now keeps to max=, for= added to a running job counts, and a rest never eats a run") {
+  Runner r;
+  r.e.resize(1);
+  r.e.set_def(0, "run=when;if=z1h<10;max=30s;do=aux1");
+  r.e.set_enabled(0, true);
+  r.step(1);
+  r.e.run_now(0, r.t);
+  CHECK(r.e.running(0));
+  r.step(32);
+  CHECK_FALSE(r.e.running(0));
+
+  r.e.set_def(0, "run=always;do=aux1");
+  r.step(5);
+  REQUIRE(r.e.running(0));
+  r.e.set_def(0, "run=always;for=45s;rest=20;do=aux1");
+  r.step(60);
+  CHECK_FALSE(r.e.running(0));
+
+  r.e.set_enabled(0, false);
+  r.step(1);
+  r.e.run_now(0, r.t);  // disabled: stays off
+  CHECK_FALSE(r.e.running(0));
 }

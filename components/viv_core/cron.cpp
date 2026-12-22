@@ -40,7 +40,7 @@ std::vector<std::string> split(const std::string &s, char sep) {
 }
 
 /// One comma-separated item ("*", "5", "1-5", "*/15", "8-18/2"): sets its values in `bits`.
-bool parse_item(const std::string &item, const Field &f, std::vector<bool> &bits) {
+bool parse_item(const std::string &item, const Field &f, uint64_t &bits) {
   std::string range = item;
   int step = 1;
   const size_t slash = item.find('/');
@@ -60,12 +60,12 @@ bool parse_item(const std::string &item, const Field &f, std::vector<bool> &bits
   if (a < f.lo || b > f.hi || a > b)
     return false;
   for (int v = a; v <= b; v += step)
-    bits[static_cast<size_t>(v)] = true;
+    bits |= uint64_t{1} << v;
   return true;
 }
 
-bool parse_field(const std::string &text, const Field &f, std::vector<bool> &bits) {
-  bits.assign(static_cast<size_t>(f.hi) + 1, false);
+bool parse_field(const std::string &text, const Field &f, uint64_t &bits) {
+  bits = 0;
   for (const std::string &item : split(text, ',')) {
     if (!parse_item(item, f, bits))
       return false;
@@ -73,13 +73,7 @@ bool parse_field(const std::string &text, const Field &f, std::vector<bool> &bit
   return true;
 }
 
-template <size_t N>
-std::bitset<N> to_bits(const std::vector<bool> &v) {
-  std::bitset<N> b;
-  for (size_t i = 0; i < v.size() && i < N; i++)
-    b[i] = v[i];
-  return b;
-}
+bool has(uint64_t bits, int v) { return ((bits >> v) & 1U) != 0; }
 
 }  // namespace
 
@@ -93,7 +87,7 @@ bool Cron::parse(const std::string &text) {
     this->error_ = "needs 5 fields: minute hour day-of-month month day-of-week";
     return false;
   }
-  std::vector<bool> bits[5];
+  uint64_t bits[5];
   for (int i = 0; i < 5; i++) {
     if (!parse_field(parts[i], FIELDS[i], bits[i])) {
       this->error_ = std::string("bad ") + FIELDS[i].name + " \"" + parts[i] + "\"";
@@ -104,12 +98,13 @@ bool Cron::parse(const std::string &text) {
     this->error_ = "the minute must be a single number (at most one test an hour)";
     return false;
   }
-  bits[4][0] = bits[4][0] || bits[4][7];  // 7 is Sunday too
-  this->minute_ = to_bits<60>(bits[0]);
-  this->hour_ = to_bits<24>(bits[1]);
-  this->dom_ = to_bits<32>(bits[2]);
-  this->month_ = to_bits<13>(bits[3]);
-  this->dow_ = to_bits<8>(bits[4]);
+  if (has(bits[4], 7))
+    bits[4] |= 1;  // 7 is Sunday too
+  this->minute_ = bits[0];
+  this->hour_ = bits[1];
+  this->dom_ = bits[2];
+  this->month_ = bits[3];
+  this->dow_ = bits[4];
   this->dom_any_ = parts[2] == "*";
   this->dow_any_ = parts[4] == "*";
   this->text_ = text;
@@ -121,10 +116,10 @@ bool Cron::matches(const CalendarTime &t) const {
   if (t.minute < 0 || t.minute > 59 || t.hour < 0 || t.hour > 23 || t.day_of_month < 1 || t.day_of_month > 31 ||
       t.month < 1 || t.month > 12 || t.day_of_week < 0 || t.day_of_week > 6)
     return false;
-  if (!this->minute_[t.minute] || !this->hour_[t.hour] || !this->month_[t.month])
+  if (!has(this->minute_, t.minute) || !has(this->hour_, t.hour) || !has(this->month_, t.month))
     return false;
-  const bool dom = this->dom_[t.day_of_month];
-  const bool dow = this->dow_[t.day_of_week];
+  const bool dom = has(this->dom_, t.day_of_month);
+  const bool dow = has(this->dow_, t.day_of_week);
   if (!this->dom_any_ && !this->dow_any_)
     return dom || dow;
   return dom && dow;

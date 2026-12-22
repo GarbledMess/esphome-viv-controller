@@ -18,28 +18,9 @@ static constexpr int READ_BUDGET = 256;  // bytes per loop: never hog it
 using viv_core::watch::SyncAction;
 using viv_core::watch::SyncState;
 using viv_core::watch::WatchConfig;
-using viv_core::watch::WireProbe;
 using viv_core::watch::WireState;
 using viv_core::watch::WireStatus;
 using viv_core::watch::WireType;
-
-namespace {
-
-WatcherStatus from_wire(const WireStatus &s) {
-  WatcherStatus out;
-  out.known = true;
-  out.state = s.state;
-  out.allows = s.allows;
-  out.tripped = s.tripped;
-  out.box = s.has_box;
-  out.box_temp = s.box_temp;
-  out.box_cut_off = s.box_cut_off;
-  for (const WireProbe &p : s.probes)
-    out.probes.push_back({p.address, p.zone, p.cut_off, p.temp, p.age_s, p.held});
-  return out;
-}
-
-}  // namespace
 
 void WatcherLink::update(bool fitted, const WatchConfig &c, uint32_t now) {
   const uint32_t fp = viv_core::watch::fingerprint(c);
@@ -119,7 +100,7 @@ bool WatcherLink::lost(uint32_t now) {
   return this->fitted_ && this->health_.lost(now);
 }
 
-WatcherStatus WatcherLink::status() {
+std::optional<WireStatus> WatcherLink::status() {
   std::lock_guard<std::mutex> lock(this->mutex_);
   return this->status_;
 }
@@ -145,6 +126,7 @@ void WatcherLink::read_(uint32_t now) {
   while (budget-- > 0 && this->uart_->available() && this->uart_->read_byte(&b)) {
     any = true;
     WireStatus s;
+    this->reader_.arrived(now);
     if (this->reader_.feed(b) && this->reader_.type() == WireType::STATUS && read_status(this->reader_.payload(), s))
       this->on_status_(s, false, now);
   }
@@ -157,7 +139,7 @@ void WatcherLink::read_(uint32_t now) {
 
 void WatcherLink::on_status_(const WireStatus &s, bool by_wifi, uint32_t now) {
   std::lock_guard<std::mutex> lock(this->mutex_);
-  this->status_ = from_wire(s);
+  this->status_ = s;
   if (s.unasked) {
     this->health_.wire_unasked(now);
     return;
@@ -219,7 +201,8 @@ void WatcherLink::step_(uint32_t now) {
     if (this->waiting_ && now - this->asked_ms_ > ANSWER_WITHIN_MS) {
       this->waiting_ = false;
       this->sync_.failed(now);
-      this->status_.known = this->status_.known && this->health_.wire(now) == WireState::DEAF;
+      if (this->health_.wire(now) != WireState::DEAF)
+        this->status_.reset();
     }
   }
   if (!fitted)

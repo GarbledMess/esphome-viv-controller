@@ -119,6 +119,7 @@ TIMING_FIELDS = [
     "relay_judge",
     "relay_boot_judge",
     "watcher_grace",
+    "watcher_back",
     "proof_outputs_off",
     "proof_relay_open",
     "proof_relay_closed",
@@ -283,7 +284,7 @@ CONFIG_SCHEMA = cv.All(
 async def _new_button(parent, conf, kind, section, index=0):
     b = await button.new_button(conf)
     cg.add(b.set_parent(parent, kind, index))
-    await web_section(b, section, index + 1 if section == "Heater" else None)
+    await web_section(b, section, index + 1 if section == "Dimmer" else None)
 
 
 async def _add_probe_bus(var, conf):
@@ -297,7 +298,7 @@ async def _add_probe_bus(var, conf):
 
 async def _add_heaters(var, heaters):
     for i, h in enumerate(heaters):
-        section = ("Heater", i + 1)
+        section = ("Dimmer", i + 1)
         # Created before waiting on the PID, which needs both of them.
         regulated = await sensor.new_sensor(h[CONF_REGULATED])
         demand = cg.new_Pvariable(h[CONF_DEMAND])
@@ -311,7 +312,7 @@ async def _add_heaters(var, heaters):
         regulate = await ref(h, CONF_REGULATE, *section)
         tuning = await entity(binary_sensor.new_binary_sensor, h, CONF_TUNING, *section)
         if CONF_RETUNE in h:
-            await _new_button(var, h[CONF_RETUNE], ButtonKind.RETUNE, "Heater", i)
+            await _new_button(var, h[CONF_RETUNE], ButtonKind.RETUNE, "Dimmer", i)
         cg.add(
             var.add_heater(
                 cg.StructInitializer(
@@ -341,8 +342,8 @@ async def _add_aux(var, aux):
                 cg.StructInitializer(
                     AuxEntities,
                     ("relay", await cg.get_variable(a[CONF_RELAY])),
-                    ("mode", await ref(a, CONF_MODE, "Aux relays")),
-                    ("state", await entity(binary_sensor.new_binary_sensor, a, CONF_STATE, "Aux relays")),
+                    ("mode", await ref(a, CONF_MODE, "Relays")),
+                    ("state", await entity(binary_sensor.new_binary_sensor, a, CONF_STATE, "Relays")),
                 )
             )
         )

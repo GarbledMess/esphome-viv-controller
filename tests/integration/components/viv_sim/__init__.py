@@ -19,6 +19,16 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required("controller"): cv.use_id(VivControl),
         # Probe addresses that answer; probe n is heated by heater n.
         cv.Required("probes"): cv.ensure_list(cv.int_range(min=1, max=247)),
+        # More probes in a zone: each reads `offset` °C off another's (its position in `probes`).
+        cv.Optional("near", default=[]): cv.ensure_list(
+            cv.Schema(
+                {
+                    cv.Required("address"): cv.int_range(min=1, max=247),
+                    cv.Required("probe"): cv.int_range(min=0, max=7),
+                    cv.Required("offset"): cv.float_,
+                }
+            )
+        ),
         cv.Required("dimmers"): cv.ensure_list(cv.use_id(SimOutput)),
         cv.Required("scram_relay"): cv.use_id(switch.Switch),
         cv.Required("watcher_test"): cv.use_id(switch.Switch),
@@ -36,6 +46,8 @@ async def to_code(config):
     cg.add(var.set_controller(await cg.get_variable(config["controller"])))
     for address in config["probes"]:
         cg.add(var.add_probe(address))
+    for n in config["near"]:
+        cg.add(var.add_near(n["address"], n["probe"], n["offset"]))
     for d in config["dimmers"]:
         cg.add(var.add_dimmer(await cg.get_variable(d)))
     cg.add(

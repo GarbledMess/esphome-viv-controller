@@ -1,18 +1,18 @@
 // A row per entity (label, then its value or a control that changes it), for the settings lists.
 // Rows are kept and updated in place, and a control being used isn't overwritten.
 
-import { fill, h } from './dom.js';
+import { fill, h, showSaved, tip } from './dom.js';
 import { getEntity, press, setNumber, setSelect, setSwitch, setText } from './entities.js';
-import { updateEntity } from './live.js';
+import { syncList } from './lists.js';
+import { entity, updateEntity } from './live.js';
 
 const focused = (el) => document.activeElement === el;
 
-/** Shows whether a change was saved, then re-reads the entity. */
+/** Shows whether a change was saved, then what the entity is now (as it was, if it can't be read). */
 async function saved(row, ok, e) {
-  row.saved.textContent = ok ? 'Saved' : 'Not saved';
-  row.saved.className = ok ? 'saved' : 'saved err';
-  setTimeout(() => { row.saved.textContent = ''; }, 2500);
-  updateEntity(await getEntity(e.domain, e.name, true));
+  showSaved(row.saved, ok);
+  if (!ok) document.activeElement.blur();  // or the control would go on showing the change
+  updateEntity(await getEntity(e.domain, e.name, true) || entity(e.domain, e.name));
 }
 
 function numberControl(row, e) {
@@ -83,36 +83,31 @@ function readOnly(row) {
 
 const CONTROLS = { number: numberControl, select: selectControl, switch: switchControl, button: buttonControl, text: textControl };
 
-function makeRow(e, label) {
+/** What entity `e` is, from `tips`: { its name, or the end of it: text }. */
+function tipFor(e, tips) {
+  if (tips[e.name]) return tips[e.name];
+  const found = Object.keys(tips).filter((end) => e.name.endsWith(` ${end}`)).sort((a, b) => b.length - a.length);
+  return found.length ? tips[found[0]] : '';
+}
+
+function makeRow(e, label, help) {
   const row = { label, saved: h('span', { class: 'saved', role: 'status' }), show: () => {} };
   const make = CONTROLS[e.domain];
   const controls = (make || readOnly)(row, e);
   const compact = !make || e.domain === 'button' || e.domain === 'switch';
-  row.el = h('div', { class: compact ? 'setting ro' : 'setting', dataset: { entity: e.id } },
-    h('span', { class: 'label' }, label), h('span', { class: 'control' }, controls, row.saved));
+  row.li = h('div', { class: compact ? 'setting ro' : 'setting', dataset: { entity: e.id } },
+    h('span', { class: 'label lbl' }, label, help && tip(help)), h('span', { class: 'control' }, controls, row.saved));
   return row;
 }
 
-/** Fills `box` with a row per entity, in order; `labelOf(e)` names each row. */
-export function syncRows(box, list, labelOf) {
-  const rows = box.rows || new Map();
-  box.rows = rows;
-  const ids = new Set(list.map((e) => e.id));
-  for (const [id, row] of rows) {
-    if (!ids.has(id)) {
-      row.el.remove();
-      rows.delete(id);
-    }
-  }
-  list.forEach((e, i) => {
-    if (!rows.has(e.id)) rows.set(e.id, makeRow(e, labelOf(e)));
-    const row = rows.get(e.id);
-    row.show(e);
-    if (box.children[i] !== row.el) box.insertBefore(row.el, box.children[i] || null);
-  });
+/** Fills `box` with a row per entity, in order; `labelOf(e)` names each row and `tips` explains it. */
+export function syncRows(box, list, labelOf, tips = {}) {
+  syncList(box, list.map((e) => [e.id, e]),
+    ([, e]) => makeRow(e, labelOf(e), tipFor(e, tips)),
+    (row, [, e]) => row.show(e));
 }
 
-/** "Heater 2 PID Kp" in "Heater 2" -> "PID Kp" (the item already says which heater). */
+/** "Dimmer 2 PID Kp" in "Dimmer 2" -> "PID Kp" (the item already says which dimmer). */
 export function shortLabel(prefix) {
   return (e) => {
     const rest = e.name.startsWith(`${prefix} `) ? e.name.slice(prefix.length + 1) : e.name;

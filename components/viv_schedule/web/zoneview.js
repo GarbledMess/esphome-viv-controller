@@ -3,7 +3,7 @@
 
 import { $, fill, h, show } from './dom.js';
 import { makeItem, syncList } from './lists.js';
-import { app } from './state.js';
+import { app, probeLabel } from './state.js';
 import { go, route, selectTab } from './tabs.js';
 import { fillZoneSettings } from './zoneedit.js';
 import { confirmDiscard, fmtTemp, isNum } from './zones.js';
@@ -14,10 +14,17 @@ let shown = { zone: -1, id: 0, tab: 'schedule' };
 function summary(z) {
   const temp = isNum(z.temp) ? `${z.temp.toFixed(1)} °C` : 'No reading';
   const rh = isNum(z.humidity) ? ` · ${z.humidity.toFixed(0)} % RH` : '';
-  return `${temp} · target ${fmtTemp(z.target)}${rh} · probe ${z.address}`;
+  const probes = z.probes.length === 1 ? '1 probe' : `${z.probes.length} probes`;
+  return `${temp} · target ${fmtTemp(z.target)}${rh} · ${probes}`;
 }
 
-const faultChip = (z) => (z.fresh === false ? h('span', { class: 'chip fault' }, 'Probe not reporting') : null);
+/** What's wrong with its probes: the zone can't be controlled, or it's carrying on without one. */
+function faultChip(z) {
+  if (z.fresh === false) return h('span', { class: 'chip fault' }, 'Probe not reporting');
+  if (!z.standing_in) return null;
+  const lost = z.probes.filter((p) => !isNum(p.temp)).map(probeLabel);
+  return h('span', { class: 'chip warn' }, `Carrying on without ${lost.join(', ')}`);
+}
 
 /** A zone just added, opened once it's in the list. */
 function openAdded() {
@@ -70,6 +77,7 @@ function pickZone(zone, hooks) {
   if (zone !== app.zone && !confirmDiscard()) return false;
   app.zone = zone;
   app.edit = null;
+  app.editZone = 0;
   app.dirty = false;
   app.dayView = false;
   $('#msg').textContent = '';
@@ -89,7 +97,7 @@ export function showZones(parts, hooks) {
     return;
   }
   if (!pickZone(zone, hooks)) {
-    history.replaceState(null, '', `#zones/${app.state.zones[shown.zone]?.id}/${shown.tab}`);
+    history.replaceState(null, '', `#zones/${app.editZone}/${shown.tab}`);
     return;
   }
   const tab = TABS.includes(parts[1]) ? parts[1] : 'schedule';

@@ -19,13 +19,13 @@ CalendarTime when(int hour, int minute, int dow = 1, int dom = 1, int month = 12
 }
 }  // namespace
 
-TEST_CASE("cron: the default is 12:00 every day") {
+TEST_CASE("cron: the default is 12:07 every day") {
   const Cron c;
-  CHECK(c.text() == "0 12 * * *");
-  CHECK(c.matches(when(12, 0)));
-  CHECK_FALSE(c.matches(when(12, 1)));
-  CHECK_FALSE(c.matches(when(13, 0)));
-  CHECK(c.matches(when(12, 0, 0, 25, 6)));
+  CHECK(c.text() == "7 12 * * *");
+  CHECK(c.matches(when(12, 7)));
+  CHECK_FALSE(c.matches(when(12, 0)));
+  CHECK_FALSE(c.matches(when(13, 7)));
+  CHECK(c.matches(when(12, 7, 0, 25, 6)));
 }
 
 TEST_CASE("cron: weekly, lists, ranges and steps") {

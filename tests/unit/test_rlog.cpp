@@ -76,6 +76,9 @@ TEST_CASE("rlog: a slotted day file round trip, with its summary") {
   rewind(f);
   REQUIRE(read_info(f, info, true));
   CHECK(matches(info, l));
+  Layout other = l;  // a zone swapped for another: as many columns, but not the same ones
+  other.names[0] = "Another zone temperature";
+  CHECK_FALSE(matches(info, other));
   CHECK(info.slots == SLOTS);
   CHECK(info.day == 20000);
   CHECK(info.filled == 2);

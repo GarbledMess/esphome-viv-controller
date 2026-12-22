@@ -81,7 +81,6 @@ std::string JobList::add(JobDef j, uint16_t *id) {
   this->jobs_.push_back(j);
   if (id != nullptr)
     *id = j.id;
-  this->notify_(&ListPublisher::added, j.id);
   return "";
 }
 
@@ -91,7 +90,6 @@ std::string JobList::set_text(uint16_t id, const std::string &text) {
     return "there's no such job";
   if (j->text != text) {
     j->text = text;
-    this->notify_(&ListPublisher::changed, id);
   }
   return "";
 }
@@ -102,7 +100,6 @@ std::string JobList::set_enabled(uint16_t id, bool enabled) {
     return "there's no such job";
   if (j->enabled != enabled) {
     j->enabled = enabled;
-    this->notify_(&ListPublisher::changed, id);
   }
   return "";
 }
@@ -112,13 +109,7 @@ std::string JobList::remove(uint16_t id) {
   if (i < 0)
     return "there's no such job";
   this->jobs_.erase(this->jobs_.begin() + i);
-  this->notify_(&ListPublisher::removed, id);
   return "";
-}
-
-void JobList::notify_(void (ListPublisher::*what)(uint16_t), uint16_t id) const {
-  for (ListPublisher *p : this->publishers_)
-    (p->*what)(id);
 }
 
 namespace {
@@ -142,24 +133,6 @@ uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vec
                            const std::vector<jobs::Named> &named) {
   const uint32_t h = mix_items(mix_items(FNV_OFFSET, zones), jobs);
   return named.empty() ? h : mix_items(h, named);
-}
-
-int import_job_slots(JobList &list, const std::vector<JobSlot> &slots) {
-  int added = 0;
-  for (size_t n = 0; n < slots.size(); n++) {
-    if (slots[n].text.find_first_not_of(' ') == std::string::npos)
-      continue;
-    JobDef j;
-    j.id = static_cast<uint16_t>(n + 1);
-    j.text = slots[n].text;
-    j.enabled = slots[n].enabled;
-    if (list.add(j).empty())
-      added++;
-  }
-  // Ids carry on after the last slot, so a job added later never takes a slot number a job
-  // text might still name.
-  list.set_next_id(std::max<uint16_t>(list.next_id(), static_cast<uint16_t>(slots.size() + 1)));
-  return added;
 }
 
 }  // namespace esphome::viv_core

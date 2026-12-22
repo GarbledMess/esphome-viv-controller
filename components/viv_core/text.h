@@ -16,7 +16,7 @@ std::string duration(uint32_t ms);
 /// Items joined with "; ", the separator used by the "Alarms" and "Self-test" entities.
 std::string join(const std::vector<std::string> &items);
 
-/// True if `current` (a "; "-joined list) has an item that isn't in `seen`.
-bool has_new_item(const std::string &current, const std::string &seen);
+/// The items of `list` ("; "-joined) that are in `other` too, or (`in` false) that aren't.
+std::string items_in(const std::string &list, const std::string &other, bool in);
 
 }  // namespace esphome::viv_core

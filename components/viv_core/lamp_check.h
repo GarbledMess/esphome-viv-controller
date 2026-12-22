@@ -36,7 +36,7 @@ class LampCheck {
     float applied;  ///< power it's getting (0..1)
   };
 
-  explicit LampCheck(int heater) : name_("Heater " + std::to_string(heater + 1)) {}
+  explicit LampCheck(int heater) : name_("Dimmer " + std::to_string(heater + 1)) {}
   /// What its messages call the heater.
   void set_name(const std::string &name) { this->name_ = name; }
   void update(const Input &in, uint32_t now, const Timing &t, const Log &log);
@@ -46,7 +46,12 @@ class LampCheck {
   LampFault fault() const { return this->fault_; }
   /// The runaway rule named this heater as stuck on.
   void set_stuck_on() { this->fault_ = LampFault::STUCK_ON; }
-  /// The lamp check is turned off: stop any check and forget its findings (a stuck-on channel,
+  /// SCRAM was reset: it's found again if it's still so.
+  void clear_stuck_on() {
+    if (this->fault_ == LampFault::STUCK_ON)
+      this->fault_ = LampFault::NONE;
+  }
+  /// The lamp check, or the heater, is turned off: stop any check and forget its findings (a stuck-on channel,
   /// found by the runaway rule, stays).
   void disable() {
     this->phase_ = Phase::WATCHING;
@@ -63,7 +68,7 @@ class LampCheck {
   Phase phase_{Phase::WATCHING};
   LampFault fault_{LampFault::NONE};
   uint32_t since_{0};
-  uint32_t next_{0};
+  uint32_t next_{0};  ///< no off-check before this; 0 = one may run now
   float temp_{0.0f};
   float slope_{0.0f};       ///< C/min the zone was moving just before the off-check
   float fault_temp_{0.0f};  ///< lowest temperature since "no heat" was found

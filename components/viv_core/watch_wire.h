@@ -29,7 +29,6 @@
 
 namespace esphome::viv_core::watch {
 
-static constexpr uint32_t WIRE_BAUD = 9600;
 static constexpr uint8_t WIRE_START = 0xA5;
 static constexpr size_t WIRE_MAX_PAYLOAD = 1024;
 static constexpr size_t WIRE_OVERHEAD = 6;    ///< a frame's bytes besides its payload
@@ -53,6 +52,9 @@ class WireReader {
  public:
   /// Takes the next byte; true when it completes a good frame (then type() and payload()).
   bool feed(uint8_t b);
+  /// Call before feeding what has just arrived: after a second of silence it starts a new frame, so one
+  /// with a corrupted length can't swallow the messages after it.
+  void arrived(uint32_t now);
   WireType type() const { return this->type_; }
   const std::vector<uint8_t> &payload() const { return this->payload_; }
   /// Frames dropped for a bad CRC or length.
@@ -69,6 +71,7 @@ class WireReader {
   uint8_t crc_lo_{0};
   std::vector<uint8_t> payload_;
   uint32_t dropped_{0};
+  uint32_t last_ms_{0};
 };
 
 /// CONFIG's payload.

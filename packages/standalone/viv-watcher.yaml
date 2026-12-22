@@ -1,6 +1,10 @@
 # The optional independent watcher (ESP32-C3), built with the ESPHome command line:
 #   esphome run viv-watcher.yaml        (secrets.yaml as for viv-controller.yaml)
 # With an ESPHome instance, import ../viv-watcher.yaml instead.
+#
+# DANGER: mains electricity and heat. This can kill people and animals and start fires. It's a hobby
+# project, not a certified product: you use it entirely at your own risk, and you alone are
+# responsible for anything that goes wrong. Read the warning in README.md first.
 
 substitutions:
   name: viv-watcher

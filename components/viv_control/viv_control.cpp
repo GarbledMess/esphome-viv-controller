@@ -2,7 +2,6 @@
 #include "esphome/core/defines.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 #include "esphome/core/hal.h"
@@ -15,21 +14,9 @@ namespace viv_control {
 
 static const char *const TAG = "viv_control";
 // Saved state: the flags under one key, and one tune record per heater under its own key, so it
-// fits any number of heaters. "v2": the flags and records were one block (8 heaters at most).
+// fits any number of heaters.
 static const char *const FLAGS_KEY = "viv_flags_v2";
 static const char *const TUNE_KEY = "viv_tune_v2_h";  // + heater number
-
-/// What firmware before unlimited zones saved, all in one record: read once on the first boot
-/// after updating, so a latched SCRAM stays latched and tuned heaters don't retune.
-static constexpr uint32_t V1_KEY = 0x56495631;  // "VIV1"
-static constexpr int V1_HEATERS = 8;
-struct StoredV1 {
-  bool scram_latched;
-  bool rtc_ever_set;
-  std::array<TuneRecordV1, V1_HEATERS> tuned;
-};
-// The old record's exact size: ESPHome only loads a record whose size matches.
-static_assert(sizeof(StoredV1) == 132, "must match the previous firmware's saved record");
 
 struct StoredFlags {
   bool scram_latched;
@@ -95,10 +82,48 @@ void PidAdapter::set_target(float target) {
   call.perform();
 }
 
+/// ESPHome can start an autotune or replace a running one, but not stop it. So this replaces it with
+/// one that says it has already finished: the PID then carries on with the gains it has.
+struct FinishedTuner : pid::PIDAutotuner {
+  static std::unique_ptr<pid::PIDAutotuner> make() {
+    auto t = make_unique<pid::PIDAutotuner>();
+    (*t).*(&FinishedTuner::state_) = AUTOTUNE_SUCCEEDED;
+    // What its log lines read, which would otherwise be unset.
+    (*t).*(&FinishedTuner::ku_) = 0.0f;
+    (*t).*(&FinishedTuner::pu_) = 1.0f;
+    auto &swings = (*t).*(&FinishedTuner::amplitude_detector_);
+    swings.phase_mins = swings.phase_maxs = {0.0f, 0.0f, 0.0f};
+    return t;
+  }
+};
+
+void PidAdapter::stop_autotune() { this->pid_->start_autotune(FinishedTuner::make()); }
+
 // ---------------------------------------------------------------------------
 // Setup and loop
 // ---------------------------------------------------------------------------
+/// The settings whose entities are named after a dimmer or relay, or were by earlier firmware
+/// ("Heater 1", "Aux 1").
+void VivControl::restore_settings_() {
+  for (size_t h = 0; h < this->heaters_.size(); h++) {
+    const HeaterEntities &e = this->heaters_[h];
+    const std::string key = "dimmer" + std::to_string(h + 1) + ".";
+    const std::string before = "Heater " + std::to_string(h + 1) + " ";
+    this->kept_.add(key + "mode", before + "mode", e.mode);
+    this->kept_.add(key + "regulate", before + "regulates on", e.regulate);
+    this->kept_.add(key + "manual", before + "manual output", e.manual);
+    this->kept_.add(key + "kp", before + "PID Kp", e.kp);
+    this->kept_.add(key + "ki", before + "PID Ki", e.ki);
+  }
+  for (size_t a = 0; a < this->aux_.size(); a++)
+    this->kept_.add("relay" + std::to_string(a + 1) + ".mode", "Aux " + std::to_string(a + 1) + " mode",
+                    this->aux_[a].mode);
+  this->kept_.add("stuck_on.off_for", "Stuck-on check: heaters off for", this->tests_.runaway_time);
+  this->kept_.restore();
+}
+
 void VivControl::setup() {
+  this->restore_settings_();
   // The zones are the user's list (viv_schedule, set up before this): the controller follows it.
   this->ctl_ = make_unique<Controller>(0, static_cast<int>(this->heaters_.size()), static_cast<int>(this->aux_.size()),
                                        *this, this->timing_);
@@ -107,8 +132,6 @@ void VivControl::setup() {
 
   const Persistent stored = this->load_();
   this->ctl_->begin(millis(), stored);
-  if (this->migrated_)
-    this->save();  // in the new format, so the old record is never needed again
   if (this->ts_scram_reason_ != nullptr)
     this->ts_scram_reason_->publish_state(stored.scram_latched ? this->ctl_->scram_reason() : "Normal");
 
@@ -138,7 +161,10 @@ void VivControl::setup() {
   this->sched_->set_sound_handler(
       [this](const std::string &tune) { this->ctl_->play_if_allowed(tune, this->buzzer_mode_now_()); });
   // A zone being removed: its heaters to 0 before their links go.
-  this->sched_->set_zone_removing_handler([this](uint16_t id) { this->ctl_->removing_zone(id); });
+  this->sched_->set_zone_removing_handler([this](uint16_t id) {
+    this->ctl_->removing_zone(id);
+    this->gaps_.forget(id);
+  });
   // The names given to the heaters on the page, for the controller's messages and alarms.
   this->sched_->set_heater_name_handler(
       [this](int h, const std::string &name) { this->ctl_->set_heater_name(h, name); });
@@ -147,7 +173,7 @@ void VivControl::setup() {
 
 #ifdef USE_API_CUSTOM_SERVICES
   this->register_service(&VivControl::api_play_tune, "play_tune", {"tune"});
-  this->register_service(&VivControl::api_set_heater_links, "set_heater_links", {"heater", "zones"});
+  this->register_service(&VivControl::api_set_dimmer_links, "set_dimmer_links", {"dimmer", "zones"});
 #endif
 }
 
@@ -220,7 +246,7 @@ void VivControl::update_probe_use_(const Inputs &in) {
       return h.mode != viv_core::HeaterMode::OFF && h.links.has(static_cast<int>(z));
     });
     if (heated)
-      used.push_back(in.zones[z].probe);
+      used.insert(used.end(), in.zones[z].probes.begin(), in.zones[z].probes.end());
   }
   if (used == this->probe_used_)
     return;
@@ -237,19 +263,20 @@ void VivControl::read_zones_(Inputs &in) {
   const viv_core::ZoneList &zones = this->sched_->zone_list();
   const int n = zones.size();
   in.zones.resize(n);
-  std::vector<uint8_t> addresses(n);
+  std::vector<uint8_t> addresses;
   for (int z = 0; z < n; z++) {
     const viv_core::ZoneDef &d = zones.zones()[z];
     ZoneInput &zi = in.zones[z];
     zi.id = d.id;
-    zi.probe = d.address;
+    if (zi.probes != d.probes)
+      zi.probes = d.probes;
+    zi.rules = d.rules;
     if (zi.name != d.name)
       zi.name = d.name;
-    zi.temp = this->sched_->zone_runtime(z).temp;
     zi.min = d.min;
     zi.max = d.max;
     zi.scheduled = this->sched_->current_target(z);
-    addresses[z] = d.address;
+    addresses.insert(addresses.end(), d.probes.begin(), d.probes.end());
   }
   if (addresses == this->probe_addresses_)
     return;
@@ -261,17 +288,10 @@ void VivControl::read_zones_(Inputs &in) {
 }
 
 void VivControl::probe_answer(const viv_core::ProbeAnswer &a, uint32_t now) {
-  const viv_core::ZoneList &zones = this->sched_->zone_list();
-  for (const viv_core::ZoneDef &d : zones.zones()) {
-    if (d.address != a.address)
-      continue;
-    if (!a.ok) {
-      ESP_LOGV(TAG, "%s: probe %u didn't answer", d.name.c_str(), a.address);
-      return;
-    }
-    this->sched_->set_zone_reading(d.id, a.temperature, a.humidity);
-    this->ctl_->probe_reading_id(d.id, a.temperature, now);
-    return;
+  if (a.ok) {
+    this->ctl_->probe_reading(a.address, a.temperature, a.humidity, now);
+  } else {
+    ESP_LOGV(TAG, "Probe %u didn't answer", a.address);
   }
 }
 
@@ -303,14 +323,10 @@ void VivControl::read_time_(Inputs &in) {
     }
     in.job_faults = this->sched_->job_faults();
   }
-  in.hour = -1;
-  in.day_of_year = -1;
   in.when = CalendarTime{};
   if (this->clock_ != nullptr) {
     const ESPTime t = this->clock_->now();
     if (t.is_valid()) {
-      in.hour = t.hour;
-      in.day_of_year = t.day_of_year;
       in.when.minute = t.minute;
       in.when.hour = t.hour;
       in.when.day_of_month = t.day_of_month;
@@ -363,8 +379,9 @@ void VivControl::publish_zones_heaters_(uint32_t now) {
   Controller &c = *this->ctl_;
   const int n = std::min(c.zones(), this->sched_->zone_count());
   for (int z = 0; z < n; z++) {
-    const bool fresh = c.zone_fresh(z, now);
-    this->sched_->set_zone_state(z, fresh, c.zone_target(z));
+    const bool fresh = c.zone_fresh(z);
+    this->sched_->set_zone_state(z, c.zone_probes(z), c.zone_target(z), c.zone_in_use(z));
+    this->gaps_.follow(c.zone_id(z), *c.zone_probes_by_id(c.zone_id(z)), now);
     const auto was = this->zone_fault_.find(c.zone_id(z));
     if (was != this->zone_fault_.end() && was->second != !fresh)
       this->event(this->sched_->zone_list().zones()[z].name + " probe fault" + (fresh ? " cleared" : " raised"));
@@ -374,7 +391,7 @@ void VivControl::publish_zones_heaters_(uint32_t now) {
     const HeaterEntities &e = this->heaters_[h];
     const LampFault f = c.lamp_fault(h);
     this->publish_change_(e.lamp_fault, f == LampFault::NO_HEAT || f == LampFault::STUCK_ON,
-                          c.heater_name(h) + " lamp or dimmer fault");
+                          c.heater_name(h) + " lamp or channel fault");
     publish_bs_(e.cant_reach, f == LampFault::CANT_REACH);
     publish_bs_(e.tuning, c.tuning(h));
     publish_bs_(e.no_zone, c.no_zone_linked(h));
@@ -393,7 +410,7 @@ void VivControl::publish_slow_() {
 }
 
 void VivControl::dump_config() {
-  ESP_LOGCONFIG(TAG, "Vivarium controller: %d zones (set up on the page), %u heaters, %u aux relays",
+  ESP_LOGCONFIG(TAG, "Vivarium controller: %d zones (set up on the page), %u dimmers, %u relays",
                 this->sched_->zone_count(), (unsigned) this->heaters_.size(), (unsigned) this->aux_.size());
   ESP_LOGCONFIG(TAG, "  Watcher input: %s, buzzer: %s, zero-cross: %s", YESNO(this->watcher_ok_ != nullptr),
                 YESNO(this->rtttl_ != nullptr), YESNO(this->zc_.configured() || this->mains_source_));
@@ -435,7 +452,7 @@ void VivControl::api_play_tune(std::string tune) {  // NOLINT(performance-unnece
 
 // heater: 1-based; zones: zone ids (as the page shows them; zones from the fixed-zone firmware
 // keep their old numbers).
-void VivControl::api_set_heater_links(int32_t heater,
+void VivControl::api_set_dimmer_links(int32_t heater,
                                       std::vector<int32_t> zones) {  // NOLINT(performance-unnecessary-value-param)
   std::vector<uint16_t> ids;
   for (const int32_t v : zones)
@@ -443,7 +460,7 @@ void VivControl::api_set_heater_links(int32_t heater,
       ids.push_back(static_cast<uint16_t>(v));
   const std::string err = this->sched_->apply_links(heater - 1, ids);
   if (!err.empty())
-    ESP_LOGW(TAG, "set_heater_links: %s", err.c_str());
+    ESP_LOGW(TAG, "set_dimmer_links: %s", err.c_str());
 }
 
 // ---------------------------------------------------------------------------
@@ -520,34 +537,16 @@ Persistent VivControl::load_() {
   p.tuned.resize(this->heaters_.size());
   StoredFlags flags{false, false};
   this->pref_ = global_preferences->make_preference<StoredFlags>(fnv1_hash(FLAGS_KEY));
-  for (size_t h = 0; h < this->heaters_.size(); h++)
-    this->tune_prefs_.push_back(
-        global_preferences->make_preference<TuneRecord>(fnv1_hash(TUNE_KEY + std::to_string(h + 1))));
-  if (!this->pref_.load(&flags)) {
-    this->migrate_v1_(p);
-    return p;
-  }
+  this->pref_.load(&flags);
   p.scram_latched = flags.scram_latched;
   p.rtc_ever_set = flags.rtc_ever_set;
-  for (size_t h = 0; h < this->heaters_.size(); h++)
+  for (size_t h = 0; h < this->heaters_.size(); h++) {
+    this->tune_prefs_.push_back(
+        global_preferences->make_preference<TuneRecord>(fnv1_hash(TUNE_KEY + std::to_string(h + 1))));
     if (!this->tune_prefs_[h].load(&p.tuned[h]))
       p.tuned[h] = TuneRecord();
+  }
   return p;
-}
-
-/// No saved state in this firmware's format yet: take it from the old single record, if there is
-/// one, and save it in the new format at once.
-void VivControl::migrate_v1_(Persistent &p) {
-  StoredV1 old{};
-  auto pref = global_preferences->make_preference<StoredV1>(V1_KEY);
-  if (!pref.load(&old))
-    return;
-  p.scram_latched = old.scram_latched;
-  p.rtc_ever_set = old.rtc_ever_set;
-  for (size_t h = 0; h < p.tuned.size() && h < V1_HEATERS; h++)
-    p.tuned[h] = upgrade(old.tuned[h]);
-  this->migrated_ = true;
-  ESP_LOGI(TAG, "Saved state carried over from the previous firmware%s", p.scram_latched ? " (SCRAM latched)" : "");
 }
 
 void VivControl::save() {

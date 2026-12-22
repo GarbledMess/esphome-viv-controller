@@ -123,6 +123,32 @@ ol.steps{padding-left:22px} ol.steps li{margin:0 0 8px}
 .note{font-size:14px;color:var(--mute)}
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
 
+/* Phones: each drawing fits the screen; a tap or its button zooms in there, then it scrolls */
+.zoom{display:none;font:13px var(--f-mono);color:var(--paper);background:var(--acc);border:0;padding:9px 14px;cursor:pointer}
+@media screen and (max-width:760px){
+  .wrap{padding:0 12px}
+  header.top .wrap{grid-template-columns:minmax(0,1fr)}
+  h1{font-size:25px}
+  .tb{text-align:left;justify-self:start}
+  nav.sheets a,#theme{padding:9px 11px}
+  html{scroll-padding-top:8px}
+  .cols{grid-template-columns:minmax(0,1fr)}
+  .zoom{display:block}
+  .strip{align-items:center}
+  .draw.fit{padding:4px;overflow:hidden;cursor:zoom-in}
+  .draw.fit svg{min-width:0}
+  .draw.full{max-height:80vh;overflow:auto;cursor:zoom-out}
+  .draw.full svg{width:1120px;min-width:1120px}
+  th,td{padding:7px 8px;overflow-wrap:break-word}
+  table{font-size:13.5px}
+  code{overflow-wrap:anywhere}
+}
+
+/* The warning at the top */
+.danger{border:2px solid var(--crit);background:var(--panel);padding:14px 16px;margin:24px 0}
+.danger h2{color:var(--crit)}
+.danger p{margin:0}
+
 /* Line styles and legend swatches */
 .dash { stroke-dasharray: 5 4; }
 .dash-short { stroke-dasharray: 3 3; }

@@ -4,14 +4,15 @@
 // save as soon as they change. A setting the device doesn't have is left out, and so is a card
 // with nothing to show (the box sensor, when it isn't fitted).
 
-import { $, fill, h } from './dom.js';
+import { $, fill, h, showSaved, tip } from './dom.js';
 import { getEntity, press, setNumber, setSelect, setSwitch } from './entities.js';
 import { refreshWatcherLine, watcherPanel } from './watcher.js';
 
 const REFRESH_EVERY = 15000;
 const RELAY_REFRESH_EVERY = 2000; // the manual relay test's live readings
 
-const number = (name, label, help) => ({ kind: 'number', name, label, help });
+/** A setting: its entity, what to call it, words that finish the sentence after it, and a "?". */
+const number = (name, label, about, help) => ({ kind: 'number', name, label, about, help });
 const select = (name, label, help) => ({ kind: 'select', name, label, help });
 const toggle = (name, label, help) => ({ kind: 'switch', name, label, help });
 /** A live, read-only value. `show` turns the entity's value into text. */
@@ -25,12 +26,12 @@ export const TESTS = [
   {
     id: 'relay',
     title: 'Manual relay test',
-    what: 'Hold the SCRAM relay open or closed by hand to check it and its wiring. While it\'s held, every heater stays at 0 and the aux relays are open, and it goes back to automatic after 30 minutes. Held open, mains at the dimmer should read about 0; held closed, about 100 (120 on 60 Hz mains).',
+    what: 'Lets you open or close the emergency cut-off relay by hand, to check it and its wiring. While you do, every dimmer and relay stays off, and it goes back to normal after 30 minutes. With it open, mains at the dimmer should read about 0; with it closed, about 100 (120 on 60 Hz mains).',
     live: true,
     faultSensor: 'SCRAM relay fault',
     settings: [
       select('Manual relay test', 'SCRAM relay'),
-      reading('Heater power (SCRAM closed)', 'Relay is', 'binary_sensor', (v) => (v ? 'Closed' : 'Open')),
+      reading('Output power (SCRAM closed)', 'Relay is', 'binary_sensor', (v) => (v ? 'Closed' : 'Open')),
       reading('Dimmer mains (zero-cross)', 'Mains at the dimmer', 'sensor',
         (v) => (typeof v === 'number' ? `${Math.round(v)} pulses a second` : 'No reading')),
     ],
@@ -38,65 +39,64 @@ export const TESTS = [
   {
     id: 'weld',
     title: 'Welded SCRAM relay',
-    what: 'Mains still reaching the dimmer with the SCRAM relay open means its contacts have welded. Checked at every boot, after every trip, in the relay self-test and whenever nothing needs the relay.',
-    faultSensor: 'SCRAM relay fault',
+    what: 'Finds an emergency cut-off relay that has stuck closed and can no longer cut the power. It looks for mains still reaching the dimmer when the relay is open: at every start, after every trip, in the relay self-test, and whenever nothing needs power.',
+    fault: /SCRAM relay stuck closed/,
     settings: [
-      select('Welded SCRAM relay', 'If it welds', 'Keeping on heating leaves the watcher\'s relay, if fitted, as the only cut-off until the relay is replaced.'),
+      select('Welded SCRAM relay', 'If it welds', 'If you keep heating, only the watcher (if you\'ve fitted one) can still cut the power in an emergency, until you replace the relay.'),
     ],
   },
   {
     id: 'lamp',
     title: 'Lamp check',
-    what: 'Finds a blown lamp or a dead dimmer channel from the heat. A heater at full power that isn\'t warming its zone is switched off for a few minutes; how the zone cools shows whether the lamp was doing anything.',
-    fault: /Heater \d+ (gives no heat|can't reach)/,
+    what: 'Finds a blown lamp or a dead dimmer. If a lamp is on full but its zone isn\'t warming, the lamp is turned off for a few minutes. If the zone cools, the lamp was working; if nothing changes, it wasn\'t.',
+    fault: /gives no heat|can't reach target/,
     enabled: 'Lamp check',
     settings: [
       toggle('Lamp check', 'Check the lamps'),
       number('Lamp check: full power for', 'Watch a lamp at full power for', 'without its zone warming'),
       number('Lamp check: under target by', 'Only when the zone is under target by'),
       number('Lamp check: off for', 'Then switch it off for'),
-      number('Lamp check: at most every', 'At most once per heater every'),
+      number('Lamp check: at most every', 'At most once per dimmer every'),
     ],
   },
   {
     id: 'runaway',
-    title: 'Stuck-on dimmer channel',
-    what: 'A zone that keeps warming while every heater on it is at 0 has a dimmer channel stuck on. SCRAM trips and cuts the power.',
+    title: 'Dimmer stuck on',
+    what: 'Finds a dimmer that keeps heating when it\'s told to be off. If a zone goes on getting warmer with all its dimmers at 0, SCRAM cuts the power. This check can\'t be turned off.',
     fault: /stuck on/,
-    note: 'Trips SCRAM, so it can\'t be turned off.',
     settings: [
-      number('Stuck-on check: heaters off for', 'Every heater at 0 for'),
+      number('Stuck-on check: dimmers off for', 'All its dimmers at 0 for'),
       number('Stuck-on check: rise of', 'While the zone rises by'),
     ],
   },
   {
     id: 'stuck',
     title: 'Stuck probe',
-    what: 'A probe whose reading doesn\'t move while its lamps\' output swings a long way is treated as failed, so a zone is never heated on a frozen number.',
-    fault: /probe stuck/,
+    what: 'Finds a probe that has frozen at one number. If its reading never moves while the lamps go up and down, it\'s treated as failed, like one that has stopped answering.',
+    fault: /probe( \d+)? stuck/,
     settings: [number('Stuck probe check: unchanged for', 'Treat as failed after no change for')],
   },
   {
     id: 'lost',
     title: 'Lost probe',
-    what: 'A probe that stops answering has its heaters set to 0 at once. If it\'s still gone after the delay, the response below applies. A probe no heater uses only raises an alarm.',
-    fault: /probe not reporting/,
+    what: 'What happens when a zone loses the probes it needs. Its dimmers go off at once, and if the probe is still gone after a while, the choice below applies. A zone with several probes can carry on with the rest: see its settings. A probe in a zone nothing heats only raises an alarm.',
+    fault: /probe( \d+)? not reporting/,
     settings: [
       number('Lost probe: respond after', 'Respond after'),
-      select('Lost probe response', 'Then'),
+      select('Lost probe response', 'Then', 'SCRAM cuts all the power until you reset it: the safest choice. Stepped turns off only that zone\'s dimmers, as long as another probe can show they really are off. The last choice trusts the dimmer to be off, with nothing to check it.'),
     ],
   },
   {
     id: 'clock',
     title: 'Clock battery',
-    what: 'When network time arrives, the controller checks whether its clock lost time while it was off. If it did, the clock battery is flat and schedules would run at the wrong time after a power cut.',
+    what: 'Finds a flat clock battery. Without one, the controller forgets the time in a power cut, and schedules can\'t run until it gets the time from your network.',
     faultSensor: 'Clock battery fault',
     settings: [],
   },
   {
     id: 'box',
     title: 'Controller box temperature',
-    what: 'The box\'s own sensor runs the box fans, and trips SCRAM if the box itself gets too hot. The fans run whenever the sensor stops reading.',
+    what: 'Keeps the controller\'s own box from overheating. A sensor inside runs the fans, and SCRAM cuts the power if the box still gets too hot. If the sensor stops working, the fans run all the time.',
     fault: /Controller box/,
     optional: true,
     settings: [
@@ -108,10 +108,10 @@ export const TESTS = [
   {
     id: 'watcher',
     title: 'Independent watcher',
-    what: 'A separate small controller with its own relay. It listens to the probes and cuts power itself if a zone overheats, a probe goes silent or this controller stops polling. Its relay is checked in the relay self-test. This controller tells it what to watch over the wire between them.',
-    fault: /Watcher/,
+    what: 'A second, separate safety controller with its own cut-off relay. It listens to the same probes and cuts the power by itself if a zone overheats, a probe goes quiet, or this controller stops working.',
+    fault: /watcher/i,
     settings: [
-      toggle('Independent watcher fitted', 'Fitted'),
+      toggle('Independent watcher fitted', 'Fitted', 'Only turn this on if you\'ve built one in. Without it, nothing will heat.'),
       number('Watcher box cut-off', 'Controller box cut-off', 'if the watcher has its own box sensor'),
     ],
     extra: watcherPanel,
@@ -121,13 +121,13 @@ export const TESTS = [
 const DOMAIN = { number: 'number', select: 'select', switch: 'switch' };
 const domainOf = (s) => s.domain || DOMAIN[s.kind];
 const cards = new Map(); // test id -> { card, chip, rows: Map(name -> row) }
-let alarms = '';
+let alarms = null; // the "Alarms" text, null while it isn't known
 
 function setSaved(row, ok) {
-  row.saved.textContent = ok ? 'Saved' : 'Not saved';
-  row.saved.className = ok ? 'saved' : 'saved err';
-  clearTimeout(row.timer);
-  row.timer = setTimeout(() => { row.saved.textContent = ''; }, ok ? 2500 : 6000);
+  showSaved(row.saved, ok);
+  if (ok || !row.last) return;
+  row.input.blur(); // or it would go on showing the change
+  showEntity(row, row.last);
 }
 
 function numberControl(s, row) {
@@ -187,8 +187,8 @@ function settingRow(s, test) {
   const row = { kind: s.kind, saved: h('span', { class: 'saved', role: 'status' }) };
   const controls = CONTROLS[s.kind](s, row, test);
   row.el = h('div', { class: 'setting', hidden: true },
-    h('span', { class: 'label' }, s.label),
-    s.help ? h('span', { class: 'hint' }, s.help) : null,
+    h('span', { class: 'label lbl' }, s.label, s.help && tip(s.help)),
+    s.about ? h('span', { class: 'hint' }, s.about) : null,
     h('span', { class: 'control' }, controls, row.saved));
   return row;
 }
@@ -210,8 +210,7 @@ function buildCard(test) {
     h('div', { class: 'card-head' }, h('h3', {}, test.title), chip),
     h('p', { class: 'what' }, test.what),
     rows.size ? h('div', { class: 'settings' }, [...rows.values()].map((r) => r.el)) : null,
-    test.extra ? test.extra() : null,
-    test.note ? h('p', { class: 'note' }, test.note) : null);
+    test.extra ? test.extra() : null);
   cards.set(test.id, { card, chip, rows, faulty: false });
   return card;
 }
@@ -232,27 +231,27 @@ function showSelect(row, e) {
 }
 
 function showEntity(row, e, s) {
+  row.last = e;
   if (row.kind === 'reading') row.input.textContent = s.show(e.value);
   else if (row.kind === 'number') showNumber(row, e);
   else if (row.kind === 'select') showSelect(row, e);
   else if (document.activeElement !== row.input) row.input.checked = e.value === true;
 }
 
+const CHIPS = { ok: 'OK', off: 'Off', fault: 'Found a fault', unknown: '–' };
+
+function setChip(chip, state) {
+  chip.textContent = CHIPS[state];
+  chip.className = `chip ${state}`;
+}
+
 function refreshChip(test) {
   const c = cards.get(test.id);
-  const off = test.enabled && c.rows.get(test.enabled)?.input.checked === false;
-  const faulty = c.faulty || (test.fault && test.fault.test(alarms));
-  let text = 'OK';
-  let cls = 'chip ok';
-  if (off) {
-    text = 'Off';
-    cls = 'chip off';
-  } else if (faulty) {
-    text = 'Found a fault';
-    cls = 'chip fault';
-  }
-  c.chip.textContent = text;
-  c.chip.className = cls;
+  let state = 'ok';
+  if (alarms === null || c.faulty === null) state = 'unknown';
+  else if (test.enabled && c.rows.get(test.enabled)?.input.checked === false) state = 'off';
+  else if (c.faulty || test.fault?.test(alarms)) state = 'fault';
+  setChip(c.chip, state);
 }
 
 async function refreshTest(test) {
@@ -260,6 +259,11 @@ async function refreshTest(test) {
   const found = await Promise.all(
     test.settings.map(async (s) => [s, await getEntity(domainOf(s), s.name, s.kind !== 'reading')]),
   );
+  if (test.faultSensor) c.faulty = (await getEntity('binary_sensor', test.faultSensor))?.value ?? null;
+  if (found.some(([, e]) => e === undefined)) { // no answer: leave the settings as they are
+    refreshChip(test);
+    return;
+  }
   let any = false;
   for (const [s, e] of found) {
     const row = c.rows.get(s.name);
@@ -270,7 +274,6 @@ async function refreshTest(test) {
     }
   }
   if (test.optional) c.card.hidden = !any;
-  if (test.faultSensor) c.faulty = (await getEntity('binary_sensor', test.faultSensor))?.value === true;
   refreshDisabled(test);
 }
 
@@ -278,10 +281,9 @@ async function refreshTest(test) {
 async function refreshProof() {
   const e = await getEntity('text_sensor', 'Self-test');
   const text = e && typeof e.value === 'string' ? e.value : '';
-  const chip = $('#proofchip');
-  const ok = !text || /^All OK/i.test(text);
-  chip.textContent = ok ? 'OK' : 'Found a fault';
-  chip.className = ok ? 'chip ok' : 'chip fault';
+  let state = 'unknown';
+  if (text) state = /^All OK/i.test(text) ? 'ok' : 'fault';
+  setChip($('#proofchip'), state);
   $('#proofresult').textContent = text ? `Last result: ${text}` : '';
 }
 
@@ -289,7 +291,7 @@ let visible = false;
 
 export async function refreshTests() {
   if (!visible) return;
-  alarms = (await getEntity('text_sensor', 'Alarms'))?.value || '';
+  alarms = (await getEntity('text_sensor', 'Alarms'))?.value ?? null;
   await Promise.all([refreshProof(), refreshWatcherLine(), ...TESTS.map(refreshTest)]);
 }
 

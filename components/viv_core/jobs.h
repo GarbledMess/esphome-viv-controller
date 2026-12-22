@@ -45,7 +45,7 @@ struct Limits {
   std::vector<Named> zones{numbered("Zone", 3)};
   int heaters{4};
   int aux{4};
-  std::vector<std::string> heater_names;  ///< what a heater's called in labels ("Heater <n>" if none)
+  std::vector<std::string> heater_names;  ///< what a heater's called in labels ("Dimmer <n>" if none)
   std::vector<Named> jobs{numbered("Job", 8)};
   bool operator==(const Limits &) const = default;
 };
@@ -194,6 +194,7 @@ class Engine {
   bool event_due_(int i, const Inputs &in);
   bool in_window_(const Job &j, int m) const;
   void advance_(int i, uint32_t now, const Want &w);
+  void end_run_now_(int i, uint32_t now, const Want &w);
   void stop_if_done_(int i, uint32_t now, const Want &w);
   void send_level_(int i, uint32_t now, float level);
   void start_(int i, uint32_t now, const std::string &why, uint32_t for_s);

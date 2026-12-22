@@ -1,4 +1,4 @@
-// Lists of items that open to show more (zones, heaters, aux relays, settings, tests): one open at a
+// Lists of items that open to show more (zones, dimmers, relays, settings, tests): one open at a
 // time, each with its own #address. Items are kept and updated in place, so typing isn't lost.
 
 import { h } from './dom.js';

@@ -55,6 +55,17 @@ std::string trimmed_name(const std::string &name) {
   return name.substr(first, name.find_last_not_of(' ') - first + 1);
 }
 
+bool ZoneDef::has_probe(uint8_t address) const {
+  return std::find(this->probes.begin(), this->probes.end(), address) != this->probes.end();
+}
+
+std::string probes_text(const std::vector<uint8_t> &addresses) {
+  std::string out;
+  for (const uint8_t a : addresses)
+    out += (out.empty() ? "" : ", ") + std::to_string(a);
+  return (addresses.size() == 1 ? "probe " : "probes ") + out;
+}
+
 int ZoneList::index_of(uint16_t id) const {
   for (size_t i = 0; i < this->zones_.size(); i++)
     if (this->zones_[i].id == id)
@@ -64,7 +75,7 @@ int ZoneList::index_of(uint16_t id) const {
 
 const ZoneDef *ZoneList::by_address(uint8_t address) const {
   const auto it = std::find_if(this->zones_.begin(), this->zones_.end(),
-                               [address](const ZoneDef &z) { return z.address == address; });
+                               [address](const ZoneDef &z) { return z.has_probe(address); });
   return it == this->zones_.end() ? nullptr : &*it;
 }
 
@@ -73,7 +84,6 @@ const ZoneDef *ZoneList::find(uint16_t id) const {
   return i < 0 ? nullptr : &this->zones_[static_cast<size_t>(i)];
 }
 
-/// Name, address and limits, against every zone but `self`.
 std::string check_label(const std::string &name) {
   const std::string t = trimmed_name(name);
   if (t.empty() || t.size() > ZONE_NAME_MAX || !printable(t))
@@ -81,23 +91,50 @@ std::string check_label(const std::string &name) {
   return "";
 }
 
+/// A zone's probes: at least one, none twice, none another zone's, and not too many in all.
+std::string ZoneList::check_probes_(const ZoneDef &z, uint16_t self) const {
+  if (z.probes.empty())
+    return "a zone needs a probe";
+  if (z.probes.size() > MAX_ZONE_PROBES)
+    return "a zone can have " + std::to_string(MAX_ZONE_PROBES) + " probes at most";
+  for (const uint8_t a : z.probes) {
+    if (a < PROBE_ADDRESS_MIN || a > PROBE_ADDRESS_MAX)
+      return "the probe address must be 1–247";
+    if (std::count(z.probes.begin(), z.probes.end(), a) > 1)
+      return "probe " + std::to_string(a) + " is there twice";
+    const ZoneDef *owner = this->by_address(a);
+    if (owner != nullptr && owner->id != self)
+      return "probe " + std::to_string(a) + " is already " + owner->name + "'s";
+  }
+  size_t others = 0;
+  for (const ZoneDef &other : this->zones_)
+    others += other.id == self ? 0 : other.probes.size();
+  if (others + z.probes.size() > MAX_ZONES)
+    return "zones can have " + std::to_string(MAX_ZONES) + " probes between them at most";
+  return check_probe_rules(z.rules, z.probes);
+}
+
+/// Name, probes and limits, against every zone but `self`.
 std::string ZoneList::check_fields_(const ZoneDef &z, uint16_t self) const {
   const std::string name = trimmed_name(z.name);
   if (name.empty())
     return "a zone needs a name";
   if (!check_label(name).empty())
     return check_label(name);
-  if (z.address < PROBE_ADDRESS_MIN || z.address > PROBE_ADDRESS_MAX)
-    return "the probe address must be 1–247";
   for (const ZoneDef &other : this->zones_) {
-    if (other.id == self)
-      continue;
-    if (same_name(other.name, name))
+    if (other.id != self && same_name(other.name, name))
       return "there's already a zone called " + other.name;
-    if (other.address == z.address)
-      return "probe " + std::to_string(z.address) + " is already " + other.name + "'s";
   }
-  return check_limits(z);
+  const std::string err = this->check_probes_(z, self);
+  return err.empty() ? check_limits(z) : err;
+}
+
+std::vector<uint8_t> ZoneList::probes_apart() const {
+  std::vector<uint8_t> out;
+  for (const ZoneDef &z : this->zones_)
+    if (z.probes.size() > 1)
+      out.insert(out.end(), z.probes.begin(), z.probes.end());
+  return out;
 }
 
 std::string ZoneList::check_add(const ZoneDef &z) const {
@@ -135,7 +172,6 @@ std::string ZoneList::add(ZoneDef z, uint16_t *id) {
   this->zones_.push_back(z);
   if (id != nullptr)
     *id = z.id;
-  this->notify_(&ListPublisher::added, z.id);
   return "";
 }
 
@@ -148,7 +184,6 @@ std::string ZoneList::update(const ZoneDef &z) {
   mine = z;
   mine.name = trimmed_name(z.name);
   mine.watch_cut = cut;
-  this->notify_(&ListPublisher::changed, z.id);
   return "";
 }
 
@@ -161,7 +196,6 @@ std::string ZoneList::set_watch_cut(uint16_t id, float cut) {
   if (!err.empty())
     return err;
   z.watch_cut = cut;
-  this->notify_(&ListPublisher::changed, id);
   return "";
 }
 
@@ -179,7 +213,6 @@ std::string ZoneList::remove(uint16_t id, std::vector<int> *unlinked) {
       unlinked->push_back(static_cast<int>(h));
   }
   this->zones_.erase(this->zones_.begin() + i);
-  this->notify_(&ListPublisher::removed, id);
   return "";
 }
 
@@ -190,7 +223,7 @@ const std::vector<uint16_t> &ZoneList::links(int h) const {
 
 std::string ZoneList::set_links(int h, const std::vector<uint16_t> &ids) {
   if (h < 0 || h >= this->heaters())
-    return "there's no such heater";
+    return "there's no such dimmer";
   std::vector<uint16_t> keep;
   for (const uint16_t id : ids) {
     if (this->find(id) == nullptr)
@@ -207,16 +240,18 @@ bool ZoneList::linked(int h, uint16_t id) const {
   return std::find(l.begin(), l.end(), id) != l.end();
 }
 
+bool ZoneList::heated(uint16_t id) const {
+  for (int h = 0; h < this->heaters(); h++)
+    if (this->linked(h, id))
+      return true;
+  return false;
+}
+
 IndexSet ZoneList::link_indices(int h) const {
   IndexSet s;
   for (const uint16_t id : this->links(h))
     s.add(this->index_of(id));
   return s;
-}
-
-void ZoneList::notify_(void (ListPublisher::*what)(uint16_t), uint16_t id) const {
-  for (ListPublisher *p : this->publishers_)
-    (p->*what)(id);
 }
 
 }  // namespace esphome::viv_core

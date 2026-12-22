@@ -32,6 +32,7 @@
 #include "sdmmc_cmd.h"
 
 #include "esphome/components/viv_core/rlog.h"
+#include "esphome/components/viv_core/timing.h"
 
 namespace esphome {
 namespace viv_schedule {
@@ -96,6 +97,7 @@ class SdLogger {
   const char *add_record_(const SdMessage &m, const uint8_t *record);
   bool send_(const SdMessage &m, const uint8_t *payload);
   void check_card_();
+  void set_aside_(const std::string &path);
   bool append_undated_();
   FILE *open_day_file_(const std::string &path);
   bool write_day_();

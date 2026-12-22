@@ -32,6 +32,9 @@ def browser():
 OPTIONAL_ENTITIES = ("/number/Box", "/switch/Box")
 
 
+ACCEPTED = Path(__file__).parent / "warning-read.js"
+
+
 def console_error(m) -> bool:
     """A console error the test should fail on. A rejected job (400) and a missing optional entity
     (404) are expected replies; anything else, such as a missing module, isn't."""
@@ -45,6 +48,7 @@ def console_error(m) -> bool:
 def page(browser, mock):
     base, _ = mock
     pg = browser.new_page(viewport={"width": 1200, "height": 900})
+    pg.add_init_script(path=ACCEPTED)  # the safety warning, read before
     errors: list[str] = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     # A rejected job (400) is an expected reply; anything else, such as a missing module (404), isn't.
@@ -103,7 +107,7 @@ def test_device_address_opens_the_page_and_the_old_address_still_works(browser, 
     pg.goto(f"{base}/schedule#jobs")
     pg.wait_for_selector("section[data-view=jobs]:not([hidden])")
     assert pg.url == f"{base}/#jobs"
-    assert pg.get_attribute("#devsettings", "href") == "/?entities"
+    assert pg.get_attribute("#devsettings", "href") == "/?entities=1"
     pg.close()
 
 
@@ -161,7 +165,7 @@ def test_jobs_listed(page):
     go(page, "jobs")
     assert page.locator("#jobs > li").count() == 4
     assert page.locator("#jobs .item-name").all_inner_texts() == ["Lights", "Fogger", "Alert", "Job 5"]
-    assert job_item(page, 1).locator(".item-sub").inner_text() == "08:00–20:00 · Aux relay 1"
+    assert job_item(page, 1).locator(".item-sub").inner_text() == "08:00–20:00 · Relay 1"
     assert "Hot end humidity is below" in job_item(page, 2).locator(".item-sub").inner_text()
     assert "fault" in job_item(page, 5).locator(".chip").get_attribute("class")
     assert page.locator("#job-4").count() == 0
@@ -202,7 +206,7 @@ def test_add_and_remove_a_job(page, mock):
 
 def test_a_job_another_job_reads_is_not_removed(page, mock):
     _, device = mock
-    follow = {"id": 9, "name": "Follow", "def": "name=Follow;run=when;if=job1;do=aux2", "en": True, "on": False}
+    follow = {"id": 9, "name": "Follow", "def": "name=Follow;run=when;if=job1;do=relay2", "en": True, "on": False}
     device.jobs.append(follow | {"status": "Idle"})
     page.reload()
     go(page, "jobs")
@@ -278,40 +282,50 @@ def restore_zones(device):
         heater["links"] = [i] if i <= 3 else []
 
 
+def add_probe_by_address(page, picker: str, address: str):
+    page.fill(f"{picker} input[type=number]", address)
+    page.click(f"{picker} button:text-is('Add')")
+    page.wait_for_selector(f"{picker} [data-probe='{address}']", state="attached")
+
+
 def test_add_a_zone(page, mock):
-    """A zone is added from the page: name and probe address, checked before it's sent."""
+    """A zone is added from the page: name and probes, checked before it's sent."""
     _, device = mock
     go(page, "zones")
     assert page.inner_text("#zcount") == "3 of 16"
     page.click("#zadd")
     assert page.is_visible("#znew")
-    assert page.input_value("#znaddr") == "5"  # the first address no zone uses (never 1)
     page.fill("#znname", "Hide")
-    page.fill("#znaddr", "3")
     page.click("#znsave")
-    assert page.inner_text("#znmsg") == "Probe 3 is already Cool end's"
-    page.fill("#znaddr", "1")
-    page.click("#znsave")
-    page.wait_for_function(
-        "document.querySelector('#znmsg').textContent.startsWith('address 1 is where new probes arrive')"
-    )
-    page.fill("#znaddr", "5")
+    assert page.inner_text("#znmsg") == "Choose at least one probe"
+    offered = page.locator("#znprobes [data-probe]")
+    assert not {"2", "3", "4"} & {offered.nth(i).get_attribute("data-probe") for i in range(offered.count())}
+    page.fill("#znprobes input[type=number]", "3")
+    page.click("#znprobes button:text-is('Add')")
+    assert page.inner_text("#znprobes .msg.err") == "Probe 3 is already Cool end's"
+    page.fill("#znprobes input[type=number]", "1")  # where new probes arrive: never a zone's
+    page.click("#znprobes button:text-is('Add')")
+    assert page.inner_text("#znprobes .msg.err") == "Probe addresses are 2 to 247"
+    add_probe_by_address(page, "#znprobes", "5")
+    add_probe_by_address(page, "#znprobes", "6")
     page.click("#znsave")
     page.wait_for_selector("#zone-4 .item-name:text('Hide')")
-    assert device.posts[-1] == ("/api/zones", {"op": "add", "name": "Hide", "address": "5", "min": "20", "max": "40"})
+    assert device.posts[-1] == ("/api/zones", {"op": "add", "name": "Hide", "probes": "5,6", "min": "20", "max": "40"})
     page.wait_for_selector("#zone-4-body #zp-settings:not([hidden])")  # opened at its settings
     assert page.input_value("#zsname") == "Hide"
     assert page.inner_text("#zone-4 .chip") == "Probe not reporting"
-    go(page, "heaters")
-    page.click("#heater-4 .item-toggle")
-    page.wait_for_selector("#heater-4-body .links label:has-text('Hide')")  # can be linked at once
+    go(page, "dimmers")
+    page.click("#dimmer-4 .item-toggle")
+    page.wait_for_selector("#dimmer-4-body .links label:has-text('Hide')")  # can be linked at once
     restore_zones(device)
 
 
 def test_change_a_zone(page, mock):
     _, device = mock
     open_zone(page, 2, "settings")
-    assert page.input_value("#zsaddr") == "3"
+    page.wait_for_selector("#zsprobes [data-probe='3']", state="attached")
+    assert page.is_checked("#zsprobes [data-probe='3']")
+    assert not page.is_visible("#zsrules")  # one probe: nothing to choose
     page.fill("#zsname", "Cool side")
     page.fill("#zsmin", "21")
     page.fill("#zsmax", "21.5")
@@ -322,12 +336,50 @@ def test_change_a_zone(page, mock):
     page.wait_for_selector("#zone-2 .item-name:text('Cool side')")
     assert device.posts[-1] == (
         "/api/zones",
-        {"op": "edit", "id": "2", "name": "Cool side", "address": "3", "min": "21", "max": "38"},
+        {"op": "edit", "id": "2", "name": "Cool side", "probes": "3", "min": "21", "max": "38"}
+        | {"heat_on": "hottest", "scram_on": "hottest", "lost": "stand_in", "gap": "5"},
     )
     restore_zones(device)
 
 
-def test_remove_a_zone_says_what_happens_to_its_heaters(page, mock):
+def test_a_zone_with_several_probes_and_how_it_uses_them(page, mock):
+    _, device = mock
+    open_zone(page, 1, "settings")
+    page.wait_for_selector("#zsprobes [data-probe='2']", state="attached")
+    add_probe_by_address(page, "#zsprobes", "8")
+    assert page.is_visible("#zsrules")
+    assert page.input_value("#zsheat") == "hottest"
+    assert page.input_value("#zsscram") == "hottest"
+    assert page.input_value("#zslost") == "stand_in"
+    assert page.input_value("#zsgap") == "5"
+    page.select_option("#zsheat", label="Only Probe 8")
+    assert not page.is_visible("#zsscramwarn")
+    page.select_option("#zsscram", "average")
+    assert "one spot can overheat" in page.inner_text("#zsscramwarn")
+    page.select_option("#zsscram", "hottest")
+    page.select_option("#zslost", "stop")
+    assert not page.is_visible("#lgap")  # nothing stands in, so the gap doesn't matter
+    page.select_option("#zslost", "stand_in")
+    page.fill("#zsgap", "7.5")
+    page.click("#zssave")
+    page.wait_for_selector("#zsmsg.ok")
+    assert device.posts[-1] == (
+        "/api/zones",
+        {"op": "edit", "id": "1", "name": "Hot end", "probes": "2,8", "min": "20", "max": "42"}
+        | {"heat_on": "8", "scram_on": "hottest", "lost": "stand_in", "gap": "7.5"},
+    )
+    zone = device.state["zones"][0]
+    zone["probes"][0]["temp"] = None
+    zone["standing_in"] = True
+    page.reload()
+    page.wait_for_selector("#zone-1 .chip:text('Carrying on without Probe 2')")
+    visit(page, "zones/1/schedule", "#zreadings .ov-line")
+    lines = page.locator("#zreadings .ov-line").all_text_contents()  # redrawn as it's read: no layout
+    assert lines == ["Probe 2Not reporting", "Probe 830.1 °C · 60 % RH"]
+    restore_zones(device)
+
+
+def test_remove_a_zone_says_what_happens_to_its_dimmers(page, mock):
     _, device = mock
     open_zone(page, 1, "settings")
     said = []
@@ -335,13 +387,13 @@ def test_remove_a_zone_says_what_happens_to_its_heaters(page, mock):
     page.click("#zsremove")
     page.wait_for_function("!document.querySelector('#zone-1')")
     assert "Remove Hot end?" in said[0]
-    assert "Lamp 1 heats it: set to 0 at once and unlinked" in said[0]
+    assert "Lamp 1 heats it, and will stop at once" in said[0]
     assert "watcher" in said[0]
     assert device.posts[-1] == ("/api/zones", {"op": "remove", "id": "1"})
     assert page.url.endswith("#zones")
     assert page.locator("#zonelist .item-name").all_inner_texts() == ["Cool end", "Basking"]
-    go(page, "heaters")
-    page.wait_for_selector("#heater-1 .item-sub:has-text('heats no zone')")
+    go(page, "dimmers")
+    page.wait_for_selector("#dimmer-1 .item-sub:has-text('heats no zone')")
     restore_zones(device)
 
 
@@ -377,13 +429,44 @@ def test_long_term_and_search(page):
     assert not page.is_visible("#lback")
 
 
+def test_each_probe_of_a_zone_with_several_has_its_own_line(page, mock):
+    """In the last 24 hours and the long-term history, and by name in the search; with one probe, none."""
+    _, device = mock
+    zone = device.state["zones"][0]
+    before = zone["probes"]
+    zone["probes"] = [
+        {**before[0], "address": 2, "name": "Basking spot"},
+        {**before[0], "address": 8, "name": "", "temp": 27.6},
+    ]
+    go(page, "zones")
+    page.wait_for_function("document.querySelector('#zonelist .item-sub').textContent.includes('2 probes')")
+    open_zone(page, 1, "history")
+    page.wait_for_function("document.querySelector('#histprobes').textContent === 'Basking spotProbe 8'")
+    page.wait_for_function("document.querySelector('#longleg').textContent.includes('Basking spotProbe 8')")
+    readings = page.locator("#qn option").all_inner_texts()
+    assert "Basking spot temperature (probe 2)" in readings
+    assert "Probe 8 humidity" in readings
+    page.select_option("#lr", "90")
+    page.wait_for_function("document.querySelector('#longleg').textContent.includes('Probe 8 max')")
+    zone["probes"] = before
+    open_zone(page, 2, "history")
+    page.wait_for_function("document.querySelector('#histprobes').textContent === ''")
+
+
 def test_log_files_and_relays(page):
     go(page, "logs")
     assert page.is_visible("#lp-events")  # events first
     page.click("#ltab-sd")
-    page.wait_for_selector("#files a")
+    page.wait_for_selector("#filedays a")
     assert page.url.endswith("#logs/sd")
-    assert "CSV" in page.inner_text("#files")
+    days = page.locator("#filedays tbody td:first-child").all_inner_texts()
+    assert any(d.endswith("2026 (earlier part 1)") for d in days)
+    assert "Before the clock was set" in days
+    months = page.locator("#filemonths tbody td:first-child").all_inner_texts()
+    assert months == ["December 2026", "November 2026", "Before the clock was set"]
+    assert page.locator("#fileothers tbody td:first-child").all_inner_texts() == ["photo.jpg"]
+    assert ".rlg" not in page.inner_text("#lp-sd")  # no file names to puzzle over
+    assert page.locator("#filedays a").first.get_attribute("href").endswith(".rlg&fmt=csv")
     page.click("#ltab-relays")
     page.wait_for_selector("#lp-sd", state="hidden")
     assert page.locator("#relays tr").count() == 5
@@ -402,14 +485,70 @@ def test_dark_by_default_and_the_light_choice_is_remembered(page):
     assert page.evaluate("document.documentElement.dataset.theme") is None
 
 
-def test_explanations_are_tooltips(page):
+def test_explanations_are_in_a_bubble_that_stays_on_the_screen(page):
     open_zone(page)
-    assert page.locator(".help").count() == 0  # explanations as tooltips, not paragraphs of help
-    ramp = page.locator("th .tip", has_text="Ramp style")
-    assert "ease-in" in ramp.get_attribute("data-tip").lower()
+    ramp = page.locator("th:has-text('Ramp style') .q")
+    ramp.hover()
+    bubble = page.locator("#tipbubble")
+    assert "Ease-in" in bubble.inner_text()
+    page.keyboard.press("Escape")
+    assert bubble.is_hidden()
     ramp.focus()  # a tap or tab shows it, not only a mouse hover
-    shown = page.evaluate("getComputedStyle(document.activeElement, '::after').content")
-    assert "Ease-in" in shown
+    assert bubble.is_visible()
+    page.set_viewport_size({"width": 320, "height": 700})
+    for view in ("zones", "dimmers/1", "tests/test-lamp", "logs/sd"):
+        page.evaluate("p => { location.hash = p; }", view)
+        page.wait_for_timeout(200)
+        for q in page.locator(".q:visible").all():
+            q.focus()
+            assert bubble.is_visible()
+            box = bubble.bounding_box()
+            assert box["x"] >= 0
+            assert box["x"] + box["width"] <= 320
+
+
+def test_every_explanation_is_brief_and_plain(page):
+    """What a "?" says: written for someone who's never seen ESPHome, and short."""
+    for view in ("dimmers/1", "relays/1", "settings/settings", "settings/self-tests-and-logging", "logs/sd"):
+        visit(page, view, f"section[data-view={view.split('/')[0]}]:not([hidden])")
+        page.wait_for_timeout(300)
+    tips = page.eval_on_selector_all(".q", "qs => qs.map(q => q.dataset.tip).filter(Boolean)")
+    assert len(tips) > 60
+    for tip in tips:
+        assert len(tip) <= 330, tip
+        assert not re.search(r"\b(heaters?|aux|modbus|entity_id|PID|boolean|null)\b", tip, re.IGNORECASE), tip
+
+
+def test_every_icon_is_there_and_none_is_an_emoji(page):
+    symbols = set(re.findall(r'<symbol id="([\w-]+)"', (WEB / "icons.svg").read_text()))
+    source = "".join(f.read_text(encoding="utf-8") for f in WEB.iterdir() if f.suffix in (".html", ".js"))
+    used = set(re.findall(r"icons\.svg#([\w-]+)", source)) | set(re.findall(r"icon\('([\w-]+)'\)", source))
+    assert used <= symbols, used - symbols
+    emoji = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\u25a0-\u25ff\ufe0f]")
+    assert not emoji.findall(source)
+
+
+def test_the_safety_warning_is_shown_until_it_is_read(browser, mock):
+    base, _ = mock
+    context = browser.new_context()
+    pg = context.new_page()
+    pg.goto(f"{base}/")
+    pg.wait_for_selector("#dangernote:not([hidden])")
+    assert "entirely at your own risk" in pg.inner_text("#dangernote")
+    pg.click("#dangerok")
+    assert pg.is_hidden("#dangernote")
+    pg.reload()
+    pg.wait_for_selector("#tiles .zone-tile")
+    assert pg.is_hidden("#dangernote")
+    assert "at your own risk" in pg.inner_text(".foot")  # always there
+    pg.click("#dangershow")
+    assert pg.is_visible("#dangernote")
+    context.close()
+
+
+def test_addresses_from_before_the_dimmers_and_relays_had_their_names_still_work(page):
+    visit(page, "heaters/2", "#dimmer-2-body:not([hidden])")
+    visit(page, "aux/1", "#relay-1-body:not([hidden])")
 
 
 def test_job_editor_offers_what_the_controller_has(page):
@@ -420,12 +559,12 @@ def test_job_editor_offers_what_the_controller_has(page):
     assert "z3t" in sources
     assert "Basking temperature" in labels  # zones by name
     assert "z4t" not in sources
-    assert "h4" in sources
+    assert "d4" in sources
     assert "job1" in sources  # other jobs, by id, shown by name
     assert "“Lights” running" in labels
     assert "job4" not in sources  # no such job
     targets = page.eval_on_selector_all("#jdo option", "o => o.map(x => x.value)")
-    assert targets == ["aux1", "aux2", "aux3", "aux4", "ha", "sound"]
+    assert targets == ["relay1", "relay2", "relay3", "relay4", "ha", "sound"]
 
 
 def test_copy_to_all_zones_checks_the_schedule_first(page, mock):
@@ -506,20 +645,20 @@ def test_tabs_work_from_the_keyboard(page):
     page.wait_for_selector("section[data-view=overview]:not([hidden])")
 
 
-def test_heaters_list_opens_to_settings_and_the_zones_it_heats(page, mock):
+def test_dimmers_list_opens_to_settings_and_the_zones_it_heats(page, mock):
     _, device = mock
-    go(page, "heaters")
-    page.wait_for_selector("#heater-4 .item-sub:has-text('heats')")
-    assert page.locator("#heaterlist > li").count() == 4
-    assert "heats Hot end" in page.inner_text("#heater-1 .item-sub")
-    page.click("#heater-2 .item-toggle")
-    page.wait_for_selector("#heater-2-body .setting")
-    assert page.url.endswith("#heaters/2")
-    labels = page.locator("#heater-2-body .setting .label").all_inner_texts()
+    go(page, "dimmers")
+    page.wait_for_selector("#dimmer-4 .item-sub:has-text('heats')")
+    assert page.locator("#dimmerlist > li").count() == 4
+    assert "heats Hot end" in page.inner_text("#dimmer-1 .item-sub")
+    page.click("#dimmer-2 .item-toggle")
+    page.wait_for_selector("#dimmer-2-body .setting")
+    assert page.url.endswith("#dimmers/2")
+    labels = page.locator("#dimmer-2-body .setting .label").all_inner_texts()
     assert {"Heats", "PID Kp", "Mode"} <= set(labels)
     assert not any(" linked to zone " in label for label in labels)  # the links are one row, by zone name
-    page.locator("#heater-2-body .links label", has_text="Basking").click()
-    page.wait_for_selector("#heater-2-body .links .saved:has-text('Saved')")
+    page.locator("#dimmer-2-body .links label", has_text="Basking").click()
+    page.wait_for_selector("#dimmer-2-body .links .saved:has-text('Saved')")
     assert device.posts[-1] == ("/api/links", {"heater": "2", "zones": "2,3"})  # zones by id
     assert device.state["heaters"][1]["links"] == [2, 3]
     device.state["heaters"][1]["links"] = [2]
@@ -527,17 +666,17 @@ def test_heaters_list_opens_to_settings_and_the_zones_it_heats(page, mock):
     assert kp.get_attribute("step") == "0.1"
     kp.fill("9.5")
     kp.press("Enter")
-    page.wait_for_selector("#heater-2-body .saved:has-text('Saved')")
-    assert device.entities[("number", "Heater 2 PID Kp")]["value"] == "9.5"
+    page.wait_for_selector("#dimmer-2-body .saved:has-text('Saved')")
+    assert device.entities[("number", "Dimmer 2 PID Kp")]["value"] == "9.5"
 
 
-def test_aux_relays_and_settings_lists(page):
-    go(page, "aux")
-    page.wait_for_selector("#aux-1 .item-sub:has-text('used by Lights')")
-    assert page.locator("#auxlist > li").count() == 4
-    page.click("#aux-1 .item-toggle")
-    page.wait_for_selector("#aux-1-body .setting")
-    assert page.locator("#aux-1-body .setting .label").all_inner_texts() == ["Name", "Mode", "Relay"]
+def test_relays_and_settings_lists(page):
+    go(page, "relays")
+    page.wait_for_selector("#relay-1 .item-sub:has-text('used by Lights')")
+    assert page.locator("#relaylist > li").count() == 4
+    page.click("#relay-1 .item-toggle")
+    page.wait_for_selector("#relay-1-body .setting")
+    assert page.locator("#relay-1-body .setting .label").all_inner_texts() == ["Name", "Mode", "State"]
     go(page, "settings")
     page.wait_for_selector("#settinglist > li")
     names = page.locator("#settinglist .item-name").all_inner_texts()
@@ -567,7 +706,7 @@ def test_status_shows_ok_alarms_and_a_scram_with_its_reset(page, mock):
     _, device = mock
     page.wait_for_function("document.querySelector('#status').textContent === 'All OK'")
     assert not page.is_visible("#banner")
-    device.entities[("text_sensor", "Alarms")]["value"] = "Clock battery; Heater 2 gives no heat"
+    device.entities[("text_sensor", "Alarms")]["value"] = "Clock battery; Dimmer 2 gives no heat"
     device.entities[("binary_sensor", "SCRAM tripped")]["value"] = True
     device.entities[("text_sensor", "SCRAM reason")]["value"] = "Zone 1 over-temperature (52.3 C)"
     page.reload()
@@ -582,7 +721,7 @@ def test_status_shows_ok_alarms_and_a_scram_with_its_reset(page, mock):
     page.wait_for_function("document.querySelector('#status').textContent === '2 alarms'")
     assert page.is_hidden("#alarms")
     page.click("#status")  # opens the list of what they are
-    assert page.locator("#alarmlist li").all_inner_texts() == ["Clock battery", "Heater 2 gives no heat"]
+    assert page.locator("#alarmlist li").all_inner_texts() == ["Clock battery", "Dimmer 2 gives no heat"]
     assert page.get_attribute("#status", "aria-expanded") == "true"
     page.click("#status")
     assert page.is_hidden("#alarms")
@@ -606,7 +745,7 @@ def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
         "Manual relay test",
         "Welded SCRAM relay",
         "Lamp check",
-        "Stuck-on dimmer channel",
+        "Dimmer stuck on",
         "Stuck probe",
         "Lost probe",
         "Clock battery",
@@ -632,9 +771,9 @@ def test_tests_view_explains_each_check_and_saves_its_settings(page, mock):
     page.get_by_label("Check the lamps").check()
     assert not watch.is_disabled()
     open_test(page, "test-weld")
-    page.get_by_label("If it welds").select_option("Stop heating and aux, raise an alarm")
+    page.get_by_label("If it welds").select_option("Stop dimmers and relays, raise an alarm")
     saved_says(page, "#test-weld", "Saved")
-    assert device.entities[("select", "Welded SCRAM relay")]["value"] == "Stop heating and aux, raise an alarm"
+    assert device.entities[("select", "Welded SCRAM relay")]["value"] == "Stop dimmers and relays, raise an alarm"
     device.entities[("select", "Welded SCRAM relay")]["value"] = "Keep heating, raise an alarm"
     device.entities[("number", "Lamp check: full power for")]["value"] = "20"
 
@@ -652,7 +791,7 @@ def test_manual_relay_test_holds_the_relay_and_shows_it_live(page, mock):
     saved_says(page, "#test-relay", "Saved")
     assert device.entities[("select", "Manual relay test")]["value"] == "Hold SCRAM relay open"
     # What the device does next: the readings follow within a couple of seconds.
-    device.entities[("binary_sensor", "Heater power (SCRAM closed)")]["value"] = False
+    device.entities[("binary_sensor", "Output power (SCRAM closed)")]["value"] = False
     device.entities[("sensor", "Dimmer mains (zero-cross)")]["value"] = 0
     page.wait_for_function(
         "[...document.querySelectorAll('#test-relay output')].map(o => o.textContent)"
@@ -660,13 +799,13 @@ def test_manual_relay_test_holds_the_relay_and_shows_it_live(page, mock):
         timeout=5000,
     )
     device.entities[("select", "Manual relay test")]["value"] = "Automatic"
-    device.entities[("binary_sensor", "Heater power (SCRAM closed)")]["value"] = True
+    device.entities[("binary_sensor", "Output power (SCRAM closed)")]["value"] = True
     device.entities[("sensor", "Dimmer mains (zero-cross)")]["value"] = 100
 
 
 def test_tests_view_shows_what_a_check_has_found(page, mock):
     _, device = mock
-    device.entities[("text_sensor", "Alarms")]["value"] = "Heater 2 gives no heat; Zone 3 probe not reporting"
+    device.entities[("text_sensor", "Alarms")]["value"] = "Dimmer 2 gives no heat; Zone 3 probe not reporting"
     device.entities[("binary_sensor", "Clock battery fault")]["value"] = True
     go(page, "tests")
     page.wait_for_function("document.querySelector('#test-lamp .chip').textContent === 'Found a fault'")
@@ -690,7 +829,7 @@ def test_watcher_card_lists_the_probes_it_watches_by_zone(page, mock):
     assert page.inner_text("#wsync") == "Up to date"
     page.wait_for_function("document.querySelector('#wallows').textContent === 'Yes'")
     sub = page.inner_text("#wz-1 .item-sub")
-    assert sub == "Probe 2 · cut-off 54.0 °C (default) · 30.1 °C"  # max 42 + margin 10 + 2
+    assert sub == "cut-off 54.0 °C (default) · 30.1 °C"  # max 42 + margin 10 + 2
     assert page.is_hidden("#wnone")
     # A zone no heater heats isn't watched; with none, there's nothing to watch.
     device.state["heaters"][1]["links"] = []
@@ -712,7 +851,7 @@ def test_watcher_cut_off_is_set_per_zone(page, mock):
     assert cut.input_value() == ""  # the default
     assert cut.get_attribute("placeholder") == "54"
     assert cut.get_attribute("max") == "58"
-    assert "Default 54.0 °C" in page.inner_text("#wz-1-body")
+    assert "default 54.0 °C" in page.inner_text("#wz-1-body")
     cut.fill("40")
     cut.press("Enter")
     page.wait_for_selector("#wz-1-body .msg.err")
@@ -769,8 +908,8 @@ OVERFLOW_VIEWS = [
     "probes/7",
     "zones/1/history",
     "zones/1/settings",
-    "heaters/1",
-    "aux/1",
+    "dimmers/1",
+    "relays/1",
     "jobs",
     "tests/selftest",
     "tests/test-lamp",
@@ -802,7 +941,7 @@ def test_nothing_spills_out_of_its_box(browser, mock, width):
         if view == "probes":
             finish_scan(device)  # a list to lay out
         if view == "logs/sd":
-            pg.wait_for_selector("#files a")
+            pg.wait_for_selector("#filedays a")
         pg.wait_for_timeout(400)
         found = pg.evaluate(OVERFLOW_CHECK)
         if found:
@@ -918,34 +1057,34 @@ def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
     assert ("/api/probes", {"op": "readdress", "from": "7", "to": "9"}) in device.posts
     page.wait_for_function("document.querySelector('#pre').textContent.includes('now answers at 9')")
     page.click("#probe-9 .item-toggle")
-    page.click("#probe-9-body button:text-is('Add as zone')")
+    page.click("#probe-9-body button:has-text('New zone with this probe')")
     page.wait_for_selector("#znew:not([hidden])")
-    assert page.input_value("#znaddr") == "9"
+    assert page.is_checked("#znprobes [data-probe='9']")
     device.bus[7] = device.bus.pop(9)
 
 
-def test_heaters_relays_and_probes_are_given_names(page, mock):
+def test_dimmers_relays_and_probes_are_given_names(page, mock):
     _, device = mock
-    go(page, "heaters")
-    page.click("#heater-1 .item-toggle")
-    page.wait_for_selector("#heater-1-name")
-    assert page.input_value("#heater-1-name") == "Lamp 1"
-    page.fill("#heater-1-name", "Basking lamp")
-    page.click("#heater-1-body .setting.name button")
-    page.wait_for_selector("#heater-1-body .setting.name .saved:has-text('Saved')")
-    assert device.posts[-1] == ("/api/names", {"kind": "heater", "n": "1", "name": "Basking lamp"})
-    page.wait_for_selector("#heater-1 .item-name:text('Basking lamp')")
-    page.wait_for_selector("#hhanote:not([hidden])", timeout=15000)  # Home Assistant: at the next build
+    go(page, "dimmers")
+    page.click("#dimmer-1 .item-toggle")
+    page.wait_for_selector("#dimmer-1-name")
+    assert page.input_value("#dimmer-1-name") == "Lamp 1"
+    page.fill("#dimmer-1-name", "Basking lamp")
+    page.click("#dimmer-1-body .setting.name button")
+    page.wait_for_selector("#dimmer-1-body .setting.name .saved:has-text('Saved')")
+    assert device.posts[-1] == ("/api/names", {"kind": "dimmer", "n": "1", "name": "Basking lamp"})
+    page.wait_for_selector("#dimmer-1 .item-name:text('Basking lamp')")
+    page.wait_for_selector("#dhanote:not([hidden])", timeout=15000)  # Home Assistant: at the next build
 
-    go(page, "aux")
-    page.click("#aux-2 .item-toggle")
-    page.wait_for_selector("#aux-2-name")
-    assert page.input_value("#aux-2-name") == ""  # unnamed: its own name is the placeholder
-    assert page.get_attribute("#aux-2-name", "placeholder") == "Aux 2"
-    page.fill("#aux-2-name", "Fogger")
-    page.press("#aux-2-name", "Enter")
-    page.wait_for_selector("#aux-2 .item-name:text('Fogger')")
-    relay = [r["name"] for r in device.state["relays"]].index("Aux 2") + 1
+    go(page, "relays")
+    page.click("#relay-2 .item-toggle")
+    page.wait_for_selector("#relay-2-name")
+    assert page.input_value("#relay-2-name") == ""  # unnamed: its own name is the placeholder
+    assert page.get_attribute("#relay-2-name", "placeholder") == "Relay 2"
+    page.fill("#relay-2-name", "Fogger")
+    page.press("#relay-2-name", "Enter")
+    page.wait_for_selector("#relay-2 .item-name:text('Fogger')")
+    relay = [r["name"] for r in device.state["relays"]].index("Relay 2") + 1
     assert device.posts[-1] == ("/api/names", {"kind": "relay", "n": str(relay), "name": "Fogger"})
 
     finish_scan(device)
@@ -956,13 +1095,83 @@ def test_heaters_relays_and_probes_are_given_names(page, mock):
     page.click("#probe-7-body .setting.name button")
     page.wait_for_selector("#probe-7 .item-name:text('Spare hide probe')", timeout=15000)
     assert page.inner_text("#probe-7 .item-sub").startswith("address 7 · ")
-    page.click("#probe-7-body button:text-is('Add as zone')")
+    page.click("#probe-7-body button:has-text('New zone with this probe')")
     page.wait_for_selector("#znew:not([hidden])")
     assert page.input_value("#znname") == "Spare hide probe"  # the zone starts with the probe's name
-    assert page.input_value("#znaddr") == "7"
+    assert page.is_checked("#znprobes [data-probe='7']")
     page.click("#zncancel")
 
     device.state["heaters"][0]["label"] = "Lamp 1"
-    device.state["relays"][relay - 1]["label"] = "Aux 2"
+    device.state["relays"][relay - 1]["label"] = "Relay 2"
     device.probe_names.clear()
     device.state["ha"]["behind"] = False
+
+
+def test_schedule_editor_follows_its_zone(page, mock):
+    """The editor shows the open zone's own schedule, also when that's changed elsewhere, and never
+    what it held for a zone that has gone."""
+    _, device = mock
+    before = [dict(z) for z in device.state["zones"]]
+    first, second = device.state["zones"][:2]
+    go(page, "zones")
+    page.click(f"#zone-{first['id']} .item-toggle")
+    page.wait_for_selector("#rows input[type=number]")
+
+    first["schedule"], first["points"] = "00:00=26", [{"m": 0, "t": 26, "s": "linear", "r": 0}]
+    page.wait_for_function("document.querySelector('#rows input[type=number]').value === '26'", timeout=15000)
+
+    second["schedule"], second["points"] = "00:00=22", [{"m": 0, "t": 22, "s": "linear", "r": 0}]
+    device.state["zones"].remove(first)
+    page.wait_for_selector(f"#zone-{first['id']}", state="detached", timeout=15000)
+    page.click(f"#zone-{second['id']} .item-toggle")
+    page.wait_for_selector("#rows input[type=number]")
+    assert page.input_value("#rows input[type=number]") == "22"
+    page.click("#save")
+    page.wait_for_function("document.querySelector('#msg').textContent === 'Saved'")
+    _path, sent = next(p for p in reversed(device.posts) if p[0] == "/api/schedule")
+    assert sent["zone"] == str(second["id"])
+    assert sent["s"].startswith("00:00=22")
+    device.state["zones"][:] = before
+
+
+def test_job_limits_with_units_survive_the_editor(page, mock):
+    _, device = mock
+    job = device.jobs[0]
+    before = job["def"]
+    job["def"] = "name=Mist;run=always;max=2h;rest=30s;do=relay1"
+    go(page, "jobs")
+    page.wait_for_selector(f"#job-{job['id']} .item-sub:has-text('all the time')", timeout=15000)
+    open_job(page, job["id"])
+    assert page.input_value("#jmax") == "120"
+    assert page.input_value("#jrest") == "0.5"
+    assert ";max=120;rest=0.5;" in page.input_value("#jraw")
+    job["def"] = before
+
+
+def test_controller_not_answering(browser, mock):
+    """Nothing says OK or Saved when the controller can't be reached."""
+    base, _ = mock
+    page = browser.new_page()
+    page.add_init_script(path=ACCEPTED)
+    page.goto(f"{base}/#tests/test-runaway")
+    page.wait_for_function("document.querySelector('#test-runaway .chip').textContent === 'OK'")
+    go(page, "dimmers")
+    page.click("#dimmer-1 .item-toggle")
+    tick = page.locator("#dimmer-1-body .links input").first
+    was = tick.is_checked()
+    page.route("**/*", lambda route: route.abort())
+    tick.click()
+    page.wait_for_function("document.querySelector('#dimmer-1-body .links .saved').textContent.includes('no answer')")
+    assert tick.is_checked() == was
+    go(page, "tests")
+    page.wait_for_function("document.querySelector('#test-runaway .chip').textContent === '–'")
+    page.wait_for_function("document.querySelector('#status').textContent === 'Offline'", timeout=15000)
+    page.close()
+
+
+def test_lost_watcher_shows_on_its_card(page, mock):
+    _, device = mock
+    device.entities[("text_sensor", "Alarms")]["value"] = "No contact with the watcher, by wire or Wi-Fi"
+    go(page, "tests")
+    page.wait_for_function("document.querySelector('#test-watcher .chip').textContent === 'Found a fault'")
+    device.entities[("text_sensor", "Alarms")]["value"] = "None"

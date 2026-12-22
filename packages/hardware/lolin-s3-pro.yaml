@@ -7,14 +7,18 @@
 #   - the optional piezo buzzer and the optional watcher's two lines
 #   - optionally, box fans and a box sensor: packages/hardware/box-fans.yaml
 # Pins are substitutions: override any of them in your device config.
+#
+# DANGER: mains electricity and heat. This can kill people and animals and start fires. It's a hobby
+# project, not a certified product: you use it entirely at your own risk, and you alone are
+# responsible for anything that goes wrong. Read the warning in README.md first.
 
 substitutions:
   # --- Pin map (verified against sch_s3_pro_v1.0.0) ---
   pin_zero_cross: GPIO4      # pin printed "4"  dimmer Z-C
-  pin_dim1: GPIO5            # pin printed "5"  dimmer D1 -> heater 1
-  pin_dim2: GPIO6            # pin printed "6"  dimmer D2 -> heater 2
-  pin_dim3: GPIO7            # pin printed "7"  dimmer D3 -> heater 3
-  pin_dim4: GPIO15           # pin printed "15"  dimmer D4 -> heater 4
+  pin_dim1: GPIO5            # pin printed "5"  dimmer board D1 -> Dimmer 1
+  pin_dim2: GPIO6            # pin printed "6"  dimmer board D2 -> Dimmer 2
+  pin_dim3: GPIO7            # pin printed "7"  dimmer board D3 -> Dimmer 3
+  pin_dim4: GPIO15           # pin printed "15"  dimmer board D4 -> Dimmer 4
   # Everything that switches mains (dimmer and relays) is on the 3V3…VIN header; the
   # low-voltage parts are on the GND…GND header. Relays are active high, so they sit on pins
   # whose only power-up glitch is low (ESP32-S3 datasheet, table "Power-Up Glitches on Pins").
@@ -105,12 +109,17 @@ uart:
         pullup: true  # idle high with the watcher unplugged
     baud_rate: 9600
     rx_buffer_size: 1024
+    tx_buffer_size: 1024  # or sending would hold up everything else
 
 output:
   # Optional piezo buzzer (TDK PS1240) between ${pin_buzzer} and GND. Silent until "Buzzer" is set.
   - platform: ledc
     id: buzzer_out
-    pin: ${pin_buzzer}
+    pin:
+      number: ${pin_buzzer}
+      # GPIO3 is a strapping pin, which only matters with something pulling it up or down at
+      # power-up. A bare piezo doesn't.
+      ignore_strapping_warning: true
   # Dimmer channels. Strongest pin drive gives the MOC3021 LEDs as much current as the board's
   # series resistors allow at 3.3 V.
   - platform: ac_dimmer
@@ -155,6 +164,21 @@ output:
     method: leading pulse
 
 # Relays (DFR0251, active-high, NO contacts). Internal: their state is shown by the controller.
+# An update stops the controller's loop until it's written, while the dimmer goes on firing at the
+# last level with nothing checking it: dimmers to 0 and relays off first. If the update fails, the controller sets
+# them again. (ESPHome merges this with your own ota: esphome entry.)
+ota:
+  - platform: esphome
+    on_begin:
+      - output.set_level: {id: dim1, level: 0%}
+      - output.set_level: {id: dim2, level: 0%}
+      - output.set_level: {id: dim3, level: 0%}
+      - output.set_level: {id: dim4, level: 0%}
+      - switch.turn_off: aux1_relay
+      - switch.turn_off: aux2_relay
+      - switch.turn_off: aux3_relay
+      - switch.turn_off: aux4_relay
+
 switch:
   - platform: gpio
     id: scram_relay

@@ -2,6 +2,10 @@
 #   cp secrets.example.yaml secrets.yaml      # then fill it in
 #   esphome run viv-controller.yaml
 # With an ESPHome instance, import ../viv-controller.yaml instead (see the top of that file).
+#
+# DANGER: mains electricity and heat. This can kill people and animals and start fires. It's a hobby
+# project, not a certified product: you use it entirely at your own risk, and you alone are
+# responsible for anything that goes wrong. Read the warning in README.md first.
 
 substitutions:
   name: viv-controller

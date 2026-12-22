@@ -139,3 +139,25 @@ TEST_CASE("watcher wire: a status leaves out the probes that don't fit") {
   CHECK(got.probes.size() >= 10);
   CHECK(got.probes.size() < 32);
 }
+
+TEST_CASE("watcher wire: a corrupted length on a short message loses only that message") {
+  WireReader r;
+  std::vector<uint8_t> bad = wire_frame(WireType::POLL);
+  bad[3] = 0x03;  // 768 bytes to come
+  for (const uint8_t b : bad)
+    CHECK_FALSE(r.feed(b));
+  bool got = false;
+  for (const uint8_t b : wire_frame(WireType::POLL))
+    got = r.feed(b);
+  CHECK(got);
+}
+
+TEST_CASE("watcher wire: a corrupted length loses one message, not the ones after it") {
+  WireReader r;
+  std::vector<uint8_t> bad = wire_frame(WireType::CONFIG, config_payload(two_probes()));
+  bad[3] ^= 0x02;  // 512 bytes longer
+  r.arrived(1000);
+  CHECK(feed_all(r, bad) == 0);
+  r.arrived(3000);
+  CHECK(feed_all(r, wire_frame(WireType::POLL)) == 1);
+}

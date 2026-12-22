@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Viv Climate Controller: design and wiring</title>
+<title>Viv Climate Controller: design, safety and wiring</title>
+<meta name="claude:search" content="Reference drawing set for the Viv Climate Controller, an ESP32 reptile vivarium heating controller: system overview, mains wiring, low-voltage wiring, control and safety logic, Home Assistant data flow, failure table, open faults and commissioning steps. Dark page of technical diagrams with a light mode. Also known as the wiring diagram or the reptile thermostat design and wiring page.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="design-and-wiring.css">
@@ -14,9 +15,9 @@
   <div class="wrap">
     <div>
       <h1>Viv Climate Controller: design, safety and wiring</h1>
-      <p class="sub">LOLIN S3 PRO · 4-channel phase dimmer · 3 RS485 probes · 1 SCRAM + 4 aux relays · ESPHome 2026.11</p>
+      <p class="sub">LOLIN S3 PRO · 4-channel phase dimmer · RS485 probes · SCRAM relay + relays 1–4 · optional watcher · ESPHome 2026.11 or later</p>
     </div>
-    <div class="tb">Drawing set <b>RT-01</b> · rev <b>C</b><br>18 Nov 2026 · 5 sheets</div>
+    <div class="tb">Drawing set <b>RT-01</b> · rev <b>F</b><br>22 Dec 2026 · 5 sheets</div>
     <nav class="sheets" aria-label="Sections">
       <a href="#findings">Findings</a><a href="#sheet-1">1 System</a><a href="#sheet-2">2 Mains</a><a href="#sheet-3">3 Low voltage</a>
       <a href="#sheet-4">4 Control and safety</a><a href="#safety">Safety layers</a><a href="#sheet-5">5 Home Assistant</a><a href="#commissioning">Commissioning</a>
@@ -28,14 +29,40 @@
 <main class="wrap">
 
 <section>
-  <p class="lede">The controller is self-contained. It reads three probes over RS485, works out a target for each zone from its schedule, and drives four heat-lamp channels through a phase-angle dimmer. A safety supervisor can cut all heater power through one relay, which the controller tests itself at every boot, on every trip and daily. Home Assistant sees and changes everything, but nothing depends on it: Wi-Fi, HA and the internet can all be down and the vivariums are still controlled and protected.</p>
+  <div class="danger"><h2>Danger: mains electricity and heat</h2><p>This is a home-made design, not a certified product and not checked by an electrician. A mistake in these drawings, in building it or in its software can cause electric shock, fire, and the injury or death of people and animals. You use it entirely at your own risk, and you alone are responsible for anything that goes wrong. If you aren't competent with mains wiring, get a qualified electrician. Never let it be the only protection: fit a separate thermostat or thermal cut-out, and a smoke alarm.</p></div>
+  <p class="lede">The controller is self-contained. It reads its probes over RS485, works out a target for each zone from its schedule, and drives four heat-lamp channels through a phase-angle dimmer. A safety supervisor can cut power to every dimmer and relay output through one relay, which the controller tests itself at every boot, on every trip and on a schedule (12:07 daily by default). Home Assistant sees and changes everything, but nothing depends on it: Wi-Fi, HA and the internet can all be down and the vivariums are still controlled and protected.</p>
 </section>
 
 <!-- ================= FINDINGS ================= -->
 <section id="findings">
   <h2><span class="no">REVIEW</span>Problems found, and their status</h2>
-  <p>Seven were firmware faults and are fixed in the firmware, and the controller now runs its own self-tests, including a check of every lamp and dimmer channel from the heat it gives. One is a wiring change, and an optional independent watcher can be added. The rest are checks to do when you commission it, or limits worth knowing about.</p>
+  <p>The firmware faults found so far are fixed, or have a fix waiting to be proven on the real controller, and the controller runs its own self-tests, including a check of every lamp and dimmer channel from the heat it gives. An optional independent watcher can be added. The rest are open faults, checks to do when you commission it, or limits worth knowing about. The firmware is tested on a PC and in simulation; heating has not yet been proven on the real controller.</p>
+  <p class="note">This page describes the main branch with PR #38 (22 Dec 2026), which gave the dimmers and relays the names used here (they were "heaters" and "aux relays"), and let a zone have several probes.</p>
   <div class="reg">
+
+    <div class="item wire"><span class="chip">Open fault</span><div>
+      <h4>Probe faults since the controller's own Modbus code replaced ESPHome's</h4>
+      <p>Seen on the real controller on 21 Dec 2026. Every probe alone showed as "garbled at address 1, only zeros". One new probe was given address after address, up to 20. Then a probe that has only ever answered at address 1 was shown as "Set to address 32", although nothing was written to it: the controller read 32 from its register 0x0101 and took it as an address already given. Each of these came from the controller's own Modbus code (PR #25 on), which sent, timed and read every frame itself. Before PR #25, ESPHome's <code>modbus</code> component did that, and one probe alone worked every time.</p>
+      <p class="fix"><b>Fix:</b> PR #37 (merged) hands the bus back to ESPHome's <code>modbus</code>, with the first firmware's 200 ms wait and 100 ms gap. The controller only decides what to ask. A new probe is told the lowest free address once, and not again until it's unplugged, and the read-back is gone. Addresses kept for probes not plugged in are listed on the Probes tab, each with a <b>Free</b> button; 32 and anything else the earlier firmware kept shows there. Tested on a PC, and not yet confirmed on the real controller.</p>
+    </div></div>
+
+    <div class="item wire"><span class="chip">Open fault</span><div>
+      <h4>"Nothing comes back from the watcher on pin 18", with both boards wired and powered</h4>
+      <p>Seen on the real controller (18 and 21 Dec 2026). <b>Cause not confirmed.</b> The likely one is firmware: the watcher's receive pin (C3 7) was left on its start-up function, the chip's JTAG output, instead of being made a plain input. The message was also misleading: the watcher only answered, so a fault on the wire from pin 42 to its pin 7 gave the same message as one on pin 18.</p>
+      <p class="fix"><b>Fix:</b> PR #35 (merged) sets that pin up properly, says which of the two wires has failed, and uses Wi-Fi while the wire is down, with an alarm for as long as it does. Both boards need it installed. Tested with both firmwares on a PC, not yet on the real boards.</p>
+    </div></div>
+
+    <div class="item fixed"><span class="chip">Fixed</span><div>
+      <h4>Faults found in a review of all the code (22 Dec 2026)</h4>
+      <p>None had been seen on the real controller. The ones that mattered most: a self-tune held its target still until it finished, so it could ignore the night's drop, and one that never finished put off the relay self-test for ever. After a restart, one dimmer with a lost probe or no zone kept every dimmer off, whatever the Lost probe response. A room warming slowly on a hot day could trip SCRAM as a "stuck" dimmer, while one that really stuck on at night was compared with the evening's temperature. A probe that had read the same for an hour, as on a still night, was called stuck the moment its lamp came on, and SCRAM followed. A welded watcher relay was found but raised no alarm. After 25 days without a restart, the lamp check stopped and a probe added to a zone was never read. Home Assistant devices could be left on when their job was changed or removed. On ESPHome 2026.12, a job changed to read a different Home Assistant entity could wait for it until the next restart. During an update over the network the dimmers and relays stayed as they were with nothing checking them.</p>
+      <p class="fix"><b>Fix:</b> each is corrected, and all but the update one have a test that reproduces them. A self-tune is dropped if its target, mode, power or reading changes, or after 12 hours. The stuck-on rule needs a 2 °C rise from the coolest within an hour. Dimmers go to 0 and relays 1–4 off when an update starts. Tested on a PC and in simulation, not yet on the real controller. <b>Still so:</b> a heater on a relay that warms a zone that fast while its dimmers are at 0 looks like a stuck dimmer and trips SCRAM.</p>
+    </div></div>
+
+    <div class="item fixed"><span class="chip">Fixed</span><div>
+      <h4>A zone could only have one probe</h4>
+      <p>The design always called for several probes in a zone, but the firmware kept one address per zone.</p>
+      <p class="fix"><b>Fix:</b> a zone takes up to 8 probes (16 in all). By default its heating and SCRAM both follow the hottest one; each can follow the coolest, the average or a chosen probe instead. If one probe is lost, an alarm says which, and the others stand in for it as long as it hadn't read more than 5 °C (adjustable, 1–20) above all of them in the last 24 hours. If it had, they can't see what it saw, so it's treated as a lost zone. While they stand in, the lost probe's spot could be hotter than shown by up to about that gap. Tested in simulation, not yet on the real controller.</p>
+    </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
       <h4>It would have rebooted every 15 minutes without Home Assistant or Wi-Fi</h4>
@@ -45,7 +72,7 @@
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
       <h4>PID wind-up after SCRAM, probe dropouts and minimum boost</h4>
-      <p>The PID integral kept building while its output was blocked (SCRAM open or a probe stale) or overridden (minimum boost). When the block lifted, the heater ran flat out until the integral unwound, overshooting until the max throttle caught it.</p>
+      <p>The PID integral kept building while its output was blocked (SCRAM open or a probe stale) or overridden (minimum boost). When the block lifted, the dimmer ran flat out until the integral unwound, overshooting until the max throttle caught it.</p>
       <p class="fix"><b>Fix:</b> while the PID is overridden, its integral tracks the power the lamp is actually getting, so it neither winds up nor starts from zero when control returns. In simulation this matched the old behaviour in all 54 vivariums and removed a boost limit cycle the old reset caused after a sudden cold room.</p>
     </div></div>
 
@@ -63,80 +90,86 @@
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
       <h4>The PID gains were a guess, and the dimmer made the response change with the seasons</h4>
-      <p>The PID itself is standard: lamp output in, probe reading back. How hard it should push depends on lamp power, vivarium size and how long heat takes to reach the probe; across 54 simulated vivariums the right gains varied tenfold. The bigger problem was the dimmer. Its power isn't proportional to its setting: the same step changes lamp power about three times more at 50 % than at 20 %. A heater tuned holding 20 % in summer would respond about three times harder holding 50 % in winter. In simulation that oscillated in 3 of 5 vivariums in winter, and in some even in summer, because day and night targets need different power.</p>
-      <p class="fix"><b>Fix:</b> the controller now works in lamp power and converts it to the dimmer setting, so its response is the same at any operating point. In simulation, summer and winter became identical: no swing, overshoot under 0.1 °C. Each heater also <b>tunes itself</b> with ESPHome's relay test, nothing to press. It retunes when its zone links change, when it needs clearly different power to hold the same target (season, room, a new lamp), and at least every 60 days. Safe default gains run it until the first tune. Minimum boost and the other overrides now hand back to the PID smoothly (integrator tracking). Zeroing the integral, as before, could lock into an 18–23 °C cycle after a sudden cold room.</p>
+      <p>The PID itself is standard: lamp output in, probe reading back. How hard it should push depends on lamp power, vivarium size and how long heat takes to reach the probe; across 54 simulated vivariums the right gains varied tenfold. The bigger problem was the dimmer. Its power isn't proportional to its setting: the same step changes lamp power about three times more at 50 % than at 20 %. A dimmer tuned holding 20 % in summer would respond about three times harder holding 50 % in winter. In simulation that oscillated in 3 of 5 vivariums in winter, and in some even in summer, because day and night targets need different power.</p>
+      <p class="fix"><b>Fix:</b> the controller now works in lamp power and converts it to the dimmer setting, so its response is the same at any operating point. In simulation, summer and winter became identical: no swing, overshoot under 0.1 °C. Each dimmer also <b>tunes itself</b> with ESPHome's relay test, nothing to press. It retunes when its zone links change, when it needs clearly different power to hold the same target (season, room, a new lamp), and at least every 60 days. Safe default gains run it until the first tune. Minimum boost and the other overrides now hand back to the PID smoothly (integrator tracking). Zeroing the integral, as before, could lock into an 18–23 °C cycle after a sudden cold room.</p>
     </div></div>
 
-    <div class="item wire"><span class="chip">Change wiring</span><div>
-      <h4>One SCRAM relay, self-tested</h4>
+    <div class="item fixed"><span class="chip">Decided</span><div>
+      <h4>One SCRAM relay, self-tested, ahead of every output</h4>
       <p>The relay's job only matters once something has already gone wrong, typically a TRIAC failed short. A relay usually fails by welding closed, which is invisible until it's needed. Two relays in series would cover that, but silently; a single relay that tests itself catches the weld while you can still fix it.</p>
-      <p class="fix"><b>Change:</b> supply live → inlet fuse → live bus → SCRAM COM→NO → dimmer AC-IN live (sheet 2), with the optional watcher's relay ahead of it, or a link. If the dimmer board has more than one AC-IN terminal, feed them all from the relay's NO. The relay carries the whole dimmer load: 1,600 W is about 7 A at 230 V, within its 16 A rating. It closes with the dimmer at 0 and the soft start ramps the lamps up, so the contacts never make onto lamp inrush; they only break load on an actual trip.</p>
+      <p class="fix"><b>Wiring:</b> supply live → inlet fuse → live bus → watcher relay COM→NO (or a link) → SCRAM COM→NO → switched live, which feeds both of the dimmer's live inputs and the COM of relays 1–4 (sheet 2). The SCRAM relay carries the dimmer and relay loads together: four 400 W lamps are about 7 A, and the 10 A inlet fuse keeps the total inside its 16 A rating. It closes with the dimmer at 0 and relays 1–4 open; the soft start and the relays follow 2 s later. So the contacts never make onto a load, and only break one on an actual trip.</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
       <h4>Self-tests: the controller checks its own safety hardware</h4>
       <p>The dimmer's zero-cross signal only exists while mains reaches it, so it shows directly whether the SCRAM relay is passing power. The ESP32's hardware pulse counter reads it on the dimmer's own pin without disturbing the dimmer.</p>
       <p class="fix"><b>Checks:</b>
-        <b>SCRAM relay stuck closed</b> (welded): relay off but mains still at the dimmer, checked at every boot, whenever no heater is active, after every trip, and in a <b>scheduled proof test</b>, 12:00 daily by default and set with a cron picker on the Tests page (lamps and aux off for 15–35 s, then everything resumes where it was).
+        <b>SCRAM relay stuck closed</b> (welded): relay off but mains still at the dimmer, checked at every boot, whenever no dimmer is active and relays 1–4 are off, after every trip, and in a <b>scheduled proof test</b>, 12:07 daily by default and set with a cron picker on the page's Tests tab (lamps and relays off for 15–35 s, then everything resumes where it was).
         <b>No mains at the dimmer</b> with the relay on: relay not closing, a blown fuse or a loose wire.
         <b>Stuck probe</b>: a reading unchanged for an hour while its lamps' output swung by 30 points or more is treated as a failed probe.
         <b>Clock battery</b>: the DS3231 came up without valid time after it had been set before.
         <b>Each lamp and dimmer channel</b>, judged from the heat it gives (next item).
-        Every result goes to the event log, the "Self-test" and "Alarms" entities in HA, and the jobs' "any alarm" trigger. If the relay is found welded, heating carries on under normal control and the alarm stays up until the relay is replaced.</p>
+        Every result goes to the event log, the "Self-test" and "Alarms" entities in HA, and the jobs' "any alarm" trigger. If the relay is found welded, by default heating carries on under normal control and the alarm stays up until the relay is replaced; the <b>Welded SCRAM relay</b> setting can stop dimmers and relays instead. Only a steady 80–135 pulses a second counts as mains and under 5 as none, so a noisy wire isn't judged.</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
       <h4>A blown lamp or dead dimmer channel was only a vague "heating fault"</h4>
       <p>The heating-fault alarm fired after 20 minutes at 90 % with the zone 3 °C under target. It couldn't tell a blown lamp or a dead channel from a lamp that's simply too small for a cold night, and a stuck-on channel only showed up as an unnamed runaway.</p>
-      <p class="fix"><b>Fix, from the heat alone:</b> the lamp is the input and the probe measures the result, so a lamp that changes nothing is dead. An Auto heater at 80 %+ for 20 minutes, a degree or more under target and not warming, is switched off for 5 minutes. If its zone then cools faster than it already was, the lamp works but can't keep up ("can't reach target"). If nothing changes, the lamp gives no heat: blown, unplugged, or a dead channel ("lamp or dimmer fault"). The other way round, a zone that keeps rising with every heater on it at 0 has a channel stuck on: SCRAM, naming the heater when it's the only one on that zone. Tested in simulation: a blown lamp was flagged and cleared again when replaced, and a shorted channel was named and tripped.</p>
+      <p class="fix"><b>Fix, from the heat alone:</b> the lamp is the input and the probe measures the result, so a lamp that changes nothing is dead. An Auto dimmer at 80 %+ for 20 minutes, a degree or more under target and not warming, is switched off for 5 minutes. If its zone then cools faster than it already was, the lamp works but can't keep up ("can't reach target"). If nothing changes, the lamp gives no heat: blown, unplugged, or a dead channel ("lamp or channel fault"). The other way round, a zone that keeps rising with every dimmer on it at 0 has a channel stuck on: SCRAM, naming the dimmer when it's the only one on that zone. The times and temperatures are the defaults; most can be changed on the Tests tab. Tested in simulation: a blown lamp was flagged and cleared again when replaced, and a shorted channel was named and tripped.</p>
     </div></div>
 
     <div class="item check"><span class="chip">Commission</span><div>
-      <h4>A heater linked to the wrong zone heats on someone else's reading</h4>
-      <p>Links are software. If heater 2's lamp is in vivarium 3 but heater 2 is linked to zone 2, it regulates on zone 2's air. Over-temperature protection only sees the probes, so vivarium 3 overheating is caught only if zone 3's probe is in it and linked. The heating-fault alarm catches the opposite symptom, a zone that never warms, after 20 minutes. It's an alarm, not a trip.</p>
-      <p class="fix"><b>Check:</b> commissioning step 7 tests each heater on its own. Re-run it whenever you move a lamp or change a link.</p>
+      <h4>A dimmer linked to the wrong zone heats on someone else's reading</h4>
+      <p>Links are software. If dimmer 2's lamp is in vivarium 3 but dimmer 2 is linked to zone 2, it regulates on zone 2's air. Over-temperature protection only sees the probes, so vivarium 3 overheating is caught only if zone 3's probe is in it and linked. The lamp check catches the opposite symptom, a zone that never warms: about 25 minutes at high power, then a "lamp or channel fault" alarm. It's an alarm, not a trip.</p>
+      <p class="fix"><b>Check:</b> the link test in the commissioning list runs each dimmer on its own. Re-run it whenever you move a lamp or change a link.</p>
+    </div></div>
+
+    <div class="item fixed"><span class="chip">Settled</span><div>
+      <h4>The RS485 board is isolated, and runs on 3.3 V</h4>
+      <p>From photos of the board: a MAX485 behind a CMT8021 digital isolator, with its own isolated supply and automatic direction control, so there are no DE/RE pins to drive.</p>
+      <p class="fix"><b>Wiring:</b> Vin on 3V3, so its TXD into the LOLIN and the watcher is 3.3 V. Its bus-side ⏚ isn't joined to its logic GND, so wire ⏚ to the GND rail. "B+" is the B line.</p>
     </div></div>
 
     <div class="item check"><span class="chip">Commission</span><div>
-      <h4>RS485 board on 3.3 V: depends which board it is</h4>
-      <p>Auto-direction boards sold as "3.3–5 V" are fine on 3V3. A board with DE and RE pins is usually a MAX485, which is a 5 V part. On 3.3 V it's out of specification; it usually works but can give intermittent CRC errors, and five minutes of a dropped probe is a SCRAM trip. Board labels for TXD and RXD vary between makers.</p>
-      <p class="fix"><b>Check:</b> read the chip marking. If it's a MAX485 and you see read errors in the log, use a 3.3 V transceiver board (SP3485 or MAX3485). If the probes don't answer at all, swap TX and RX.</p>
+      <h4>The dimmer's VCC must be connected, from the LOLIN's 3V3</h4>
+      <p>On 17 Dec 2026 the controller reported "SCRAM relay stuck closed" with the relays open and no mains at the dimmer. The dimmer's VCC wire had never been connected, so its zero-cross line drifted and pin 4 counted noise (97, then 81 pulses a second).</p>
+      <p class="fix"><b>Check:</b> 3.3 V between VCC and GND at the dimmer's logic header. Take it from the LOLIN, not the watcher, and never join the two boards' 3.3 V pins. Only the grounds are common. With the relay held open the reading should then be about 0, and held closed about 100; that re-check on the real box is still to be recorded.</p>
     </div></div>
 
     <div class="item check"><span class="chip">Commission</span><div>
       <h4>Relays must stay off when the ESP32 isn't driving them</h4>
-      <p>Fail-safe depends on every relay input reading "off" while the ESP32 is resetting, crashed or unpowered.</p>
+      <p>Fail-safe depends on every relay input reading "off" while the ESP32 is resetting, crashed or unpowered. The relays are active high, on pins whose only power-up glitch is low, and use their NO contacts. With the box unplugged, the first series relay measured open and both are wired from NO (17 Dec 2026).</p>
       <p class="fix"><b>Check:</b> with the box powered and no lamps fitted, hold the LOLIN's RST button. No relay LED should light, and none should click when you release it.</p>
     </div></div>
 
     <div class="item check"><span class="chip">Commission</span><div>
       <h4>Probe placement, misting and lamp guards</h4>
-      <p>Each probe measures air at one point. Directly under a 400 W lamp, surfaces get far hotter than the air, and the min/max limits are air temperatures. A probe in the mister's spray reads low as water evaporates off it, so its heater works harder.</p>
+      <p>Each probe measures air at one point. Directly under a 400 W lamp, surfaces get far hotter than the air, and the min/max limits are air temperatures. A probe in the mister's spray reads low as water evaporates off it, so its dimmer works harder.</p>
       <p class="fix"><b>Check:</b> mount probes in the zone's air, out of the direct beam and out of spray, and put mesh guards on every lamp.</p>
     </div></div>
 
     <div class="item limit"><span class="chip">Known limit</span><div>
       <h4>Dimmer drive from 3.3 V has thin margin</h4>
       <p>The dimmer's 330 Ω input resistor gives roughly 6 mA through the MOC3021's LED at 3.3 V. The MOC3021's worst-case trigger current is 15 mA, although typical parts need far less. Firmware already sets the pins to maximum drive strength.</p>
-      <p class="fix"><b>Mitigated by:</b> a bench test of each channel at 10–15 % (commissioning step 5). A channel that stops firing later is caught by the lamp check ("gives no heat").</p>
+      <p class="fix"><b>Mitigated by:</b> testing each channel at 10–15 % when commissioning. A channel that stops firing later is caught by the lamp check ("gives no heat").</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Optional</span><div>
       <h4>One processor did both control and safety</h4>
       <p>A crash or hang is covered: the watchdog resets the chip, every output drops, and it reboots with everything off. What nothing independent covered was a firmware bug or a wrong setting that leaves the SCRAM relay closed while a zone overheats.</p>
-      <p class="fix"><b>Option:</b> an <b>independent watcher</b>, an ESP32-C3 running <code>packages/viv-watcher.yaml</code> with its own relay in series (sheets 1–3). It only listens to the RS485 bus, so it reads the same probes with no sensors of its own, and it never transmits. It watches the probes of zones a heater heats, with cut-offs set on the controller's page and sent over a serial pair of its own. It cuts power if a zone reaches its cut-off, a probe goes silent for 10 minutes, or the bus goes quiet for 2 minutes. The cut latches, and the main controller trips its own SCRAM too. The scheduled proof test checks its relay opens. With "Independent watcher fitted" off and a link in place of its contacts, it's out of circuit and its relay is free. It can't catch a probe that reads wrong but plausibly (one knocked out of its vivarium, say): only a probe of its own could.</p>
+      <p class="fix"><b>Option:</b> an <b>independent watcher</b>, an ESP32-C3 running <code>packages/viv-watcher.yaml</code> with its own relay in series (sheets 1–3). It only listens to the RS485 bus, so it reads the same probes with no sensors of its own, and it never transmits. It watches the probes of zones a dimmer heats, with cut-offs set on the controller's page and sent over a serial pair of its own. It cuts power if a zone reaches its cut-off (by default 2 °C above its SCRAM point, at most 58 °C), a watched probe goes silent for 10 minutes, the bus goes quiet for 2 minutes, or its own box sensor, if fitted, reaches 65 °C. That sensor is optional: missing or silent, it doesn't stop heating. A lost probe the zone's others are standing in for, and the probes of a zone whose dimmers are all Off, are held to the cut-off but may be silent. The cut latches. The main controller turns everything off at once, and trips its own SCRAM if the watcher isn't back within a minute (a restart is) or opens twice in an hour. The scheduled proof test checks its relay opens. With "Independent watcher fitted" off and a link in place of its contacts, it's out of circuit and its relay is free. It can't catch a probe that reads wrong but plausibly (one knocked out of its vivarium, say): only a probe of its own could.</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
       <h4>The local web pages had no login</h4>
       <p>Anyone on your network could change settings or press SCRAM reset: unlikely, but a huge impact.</p>
-      <p class="fix"><b>Fix:</b> every page and API on the device, including the controller's page, its data API and log downloads, now asks for a username and password (set in <code>secrets.yaml</code>). It uses digest authentication, so the password never crosses the network in plain form. Home Assistant uses its own encrypted key, and the fallback access point has its own password.</p>
+      <p class="fix"><b>Fix:</b> every page and API on the device, including the controller's page, its data API and log downloads, now asks for a username and password (<code>web_username</code> and <code>web_password</code> in your ESPHome secrets). It uses digest authentication, so the password never crosses the network in plain form. Home Assistant uses its own encrypted key, and the fallback access point has its own password.</p>
     </div></div>
 
     <div class="item fixed"><span class="chip">Fixed</span><div>
-      <h4>Two heaters on one zone would fight each other</h4>
+      <h4>Two dimmers on one zone would fight each other</h4>
       <p>Many-to-many linking means two lamps can regulate the same zone. Each self-tunes as if it heated alone, so together they push twice as hard. In simulation that oscillated in 4 of 6 vivariums, by up to 12.5 °C peak to peak.</p>
-      <p class="fix"><b>Fix:</b> each heater's gains are divided by the number of Auto heaters on its busiest zone, which settled all six. During a self-tune, heaters sharing its zones hold their output so the test measures one lamp at a time.</p>
+      <p class="fix"><b>Fix:</b> each dimmer's gains are divided by the number of Auto dimmers on its busiest zone, which settled all six. During a self-tune, dimmers sharing its zones hold their output so the test measures one lamp at a time.</p>
     </div></div>
 
   </div>
@@ -145,11 +178,11 @@
 <!-- ================= SHEET 1 ================= -->
 <section id="sheet-1">
   <h2><span class="no">SHEET 1</span>System overview</h2>
-  <p>Three groups of parts: the controller with its low-voltage modules, the mains switching parts, and what sits outside the box. Mains flows top to bottom through the middle column; control lines cross from the controller through isolated inputs; probe data comes back on one RS485 cable.</p>
+  <p>Three groups of parts: the controller with its low-voltage modules, the mains switching parts, and what sits outside the box. Mains flows top to bottom through the middle column; control lines cross from the controller through isolated inputs; probe data comes back on one RS485 bus, through four probe ports.</p>
   <figure class="sheet">
-    <div class="strip"><span><b>RT-01 / 1</b> · System overview</span><span>Default links shown: heater n ↔ zone n</span></div>
+    <div class="strip"><span><b>RT-01 / 1</b> · System overview</span><span>Example: dimmer n linked to zone n</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 630" role="img" aria-label="System overview. The LOLIN S3 PRO controller receives 5 V from the IRM-20-5 supply, drives the SCRAM relay, the dimmer and four aux relays, reads three probes over an RS485 bus, and talks to Home Assistant over Wi-Fi. An optional ESP32-C3 watcher listens to the same bus and drives its own relay in series ahead of the SCRAM relay. Mains live feeds the supply and, through the watcher relay and the SCRAM relay, both the dimmer and the aux relays, so a trip cuts every output. Dimmer outputs feed lamps in the vivariums.">
+<svg viewBox="0 0 1120 630" role="img" aria-label="System overview. The LOLIN S3 PRO controller receives 5 V from the IRM-20-5 supply, drives the SCRAM relay, the dimmer and relays 1 to 4, reads probes over an RS485 bus, and talks to Home Assistant over Wi-Fi. An optional ESP32-C3 watcher listens to the same bus and drives its own relay in series ahead of the SCRAM relay. Mains live feeds the supply and, through the watcher relay and the SCRAM relay, both the dimmer and relays 1 to 4, so a trip cuts every output. Dimmer outputs feed lamps in the vivariums.">
   <defs>
     <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
   </defs>
@@ -163,13 +196,13 @@
   <rect class="bx" x="30" y="112" width="300" height="340"/>
   <text class="t-b" x="42" y="138">Controller · LOLIN S3 PRO</text>
   <text x="42" y="166">Schedules → zone targets</text>
-  <text x="42" y="188">Links: any heater ↔ any zone</text>
-  <text x="42" y="210">PID per heater, min boost, max throttle</text>
+  <text x="42" y="188">Links: any dimmer ↔ any zone</text>
+  <text x="42" y="210">PI per dimmer, min boost, max throttle</text>
   <text x="42" y="232">Soft start · probe and SCRAM gates</text>
   <text x="42" y="254">Safety supervisor → SCRAM latch</text>
   <text x="42" y="276">Web page at its address · JSON API</text>
   <text x="42" y="298">microSD binary log · 24 h graphs</text>
-  <text x="42" y="320">Jobs: aux relays or HA actions</text>
+  <text x="42" y="320">Jobs: relays or HA actions</text>
   <text class="t-acc t-b" x="42" y="352">Runs alone: no HA or internet needed</text>
   <!-- LV modules -->
   <rect class="bx" x="30" y="490" width="140" height="48"/>
@@ -181,14 +214,14 @@
   <text class="t-s" x="202" y="527">UART · 9600 8N1</text>
   <rect class="bx dash" x="420" y="540" width="260" height="40"/>
   <text class="t-b" x="432" y="557">Watcher · ESP32-C3 (optional)</text>
-  <text class="t-s" x="432" y="573">listens to RS485 RX · own cut-offs</text>
+  <text class="t-s" x="432" y="573">listens to the probes · serial to LOLIN</text>
   <line class="w w-s dash-short" x1="330" y1="532" x2="420" y2="560"/>
   <path class="w w-c" d="M420 566 H384 V184 H420"/>
   <line class="w w-s" x1="260" y1="452" x2="260" y2="490"/>
   <!-- Mains column -->
   <rect class="bx" x="420" y="30" width="260" height="50"/>
   <text class="t-b" x="432" y="52">Mains in · 230 V</text>
-  <text class="t-s" x="432" y="69">13 A plug · RCD at consumer unit</text>
+  <text class="t-s" x="432" y="69">13 A plug · T10A inlet fuse · house RCD</text>
   <path class="w w-l" d="M420 55 H400 V172"/>
   <rect class="bx" x="420" y="96" width="260" height="44"/>
   <text class="t-b" x="432" y="115">PSU · Mean Well IRM-20-5</text>
@@ -212,7 +245,7 @@
   <text class="t-s" x="432" y="342">phase angle · shared zero-cross</text>
   <text class="t-s" x="432" y="358">opto-isolated inputs</text>
   <rect class="bx" x="420" y="420" width="260" height="52"/>
-  <text class="t-b" x="432" y="442">Aux relays ×4 · 16 A</text>
+  <text class="t-b" x="432" y="442">Relays 1–4 · 16 A</text>
   <text class="t-s" x="432" y="459">fed through SCRAM · any load</text>
   <path class="w w-l" d="M620 282 H400 V446 H420"/>
   <circle class="d-l" cx="620" cy="282" r="3.5"/>
@@ -227,25 +260,25 @@
   <rect class="bx-soft" x="760" y="30" width="300" height="120"/>
   <text class="t-b" x="772" y="52">Vivarium 1</text>
   <circle class="lamp" cx="820" cy="100" r="16"/><path class="w w-l thin" d="M810 100 l5 -6 l5 12 l5 -12 l5 6"/>
-  <text x="846" y="104">Lamp · heater 1</text>
+  <text x="846" y="104">Lamp · dimmer 1</text>
   <rect class="bx" x="980" y="86" width="60" height="28"/><text class="t-m" x="1010" y="104" text-anchor="middle">Z1</text>
-  <text class="t-s" x="980" y="134">probe, addr 1</text>
+  <text class="t-s" x="980" y="134">probe, addr 2</text>
   <rect class="bx-soft" x="760" y="170" width="300" height="120"/>
   <text class="t-b" x="772" y="192">Vivarium 2</text>
   <circle class="lamp" cx="820" cy="240" r="16"/><path class="w w-l thin" d="M810 240 l5 -6 l5 12 l5 -12 l5 6"/>
-  <text x="846" y="244">Lamp · heater 2</text>
+  <text x="846" y="244">Lamp · dimmer 2</text>
   <rect class="bx" x="980" y="226" width="60" height="28"/><text class="t-m" x="1010" y="244" text-anchor="middle">Z2</text>
-  <text class="t-s" x="980" y="274">probe, addr 2</text>
+  <text class="t-s" x="980" y="274">probe, addr 3</text>
   <rect class="bx-soft" x="760" y="310" width="300" height="120"/>
   <text class="t-b" x="772" y="332">Vivarium 3</text>
   <circle class="lamp" cx="820" cy="380" r="16"/><path class="w w-l thin" d="M810 380 l5 -6 l5 12 l5 -12 l5 6"/>
-  <text x="846" y="384">Lamp · heater 3</text>
+  <text x="846" y="384">Lamp · dimmer 3</text>
   <rect class="bx" x="980" y="366" width="60" height="28"/><text class="t-m" x="1010" y="384" text-anchor="middle">Z3</text>
-  <text class="t-s" x="980" y="414">probe, addr 3</text>
+  <text class="t-s" x="980" y="414">probe, addr 4</text>
   <rect class="bx-soft" x="760" y="460" width="300" height="44"/>
-  <text x="772" y="487">Aux outlets 1–4 · lights, misting, heat</text>
+  <text x="772" y="487">Relay outlets 1–4 · lights, misting, heat</text>
   <rect class="bx-soft" x="760" y="520" width="300" height="40"/>
-  <text x="772" y="545">Heater outlet 4 · spare, link to any zone</text>
+  <text x="772" y="545">Dimmer outlet 4 · spare, link to any zone</text>
   <!-- dimmer outputs -->
   <path class="w w-l" d="M680 312 H700 V100 H804"/>
   <path class="w w-l" d="M680 326 H714 V240 H804"/>
@@ -257,22 +290,22 @@
   <line class="w w-bus" x1="1090" y1="240" x2="1040" y2="240"/>
   <line class="w w-bus" x1="1090" y1="380" x2="1040" y2="380"/>
   <circle class="d-bus" cx="1090" cy="240" r="3.5"/><circle class="d-bus" cx="1090" cy="380" r="3.5"/>
-  <text class="t-ms" x="560" y="592">RS485 bus · Modbus RTU · one cable, daisy-chained</text>
+  <text class="t-ms" x="560" y="592">RS485 bus · Modbus RTU · four ports in parallel</text>
 </svg>
     </div>
     <div class="key"><span><i class="sw live"></i>Mains live</span><span><i class="sw v5"></i>5 V</span><span><i class="sw sig dashed"></i>Control (opto- or coil-isolated)</span><span><i class="sw sig"></i>Logic signal</span><span><i class="sw bus"></i>RS485</span><span><i class="sw acc dotted"></i>Wi-Fi</span></div>
-    <figcaption><strong>Everything that switches mains is in the middle column.</strong> The controller never touches mains: it drives relay coils and the dimmer's optocouplers, and reads the probes over RS485. The optional watcher (dashed) taps the RS485 board's receive line, tells the controller whether it allows heating, and drives its own relay. Lamps can be linked to any zone in software; the drawing shows the defaults.</figcaption>
+    <figcaption><strong>Everything that switches mains is in the middle column.</strong> The controller never touches mains: it drives relay coils and the dimmer's optocouplers, and reads the probes over RS485. The optional watcher (dashed) taps the RS485 board's receive line, tells the controller whether it allows heating, takes its settings from the controller over a serial pair, and drives its own relay. Lamps can be linked to any zone in software, and a zone can have several probes; the drawing shows an example. A new controller has no zones and no links until you add them, and probe address 1 is kept free for new probes.</figcaption>
   </figure>
 </section>
 
 <!-- ================= SHEET 2 ================= -->
 <section id="sheet-2">
   <h2><span class="no">SHEET 2</span>Mains wiring</h2>
-  <p>Mains enters on one plug and is distributed on lever-connector buses. The SCRAM relay sits on the live feed to the dimmer. Neutrals and earths for every outlet come straight from the buses; the dimmer's output N terminals are the same neutral, so they don't need to be used.</p>
+  <p>Mains enters on one plug and is distributed on lever-connector buses. The SCRAM relay sits on the live feed to the dimmer and relays 1–4. Neutrals and earths for every outlet come straight from the buses; the dimmer's output N terminals are the same neutral, so they don't need to be used.</p>
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 2</b> · Mains wiring · 230 V AC</span><span>Isolate before working · RCD at the consumer unit</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 790" role="img" aria-label="Mains wiring. Supply live goes through the 10 A time-delay inlet fuse, which covers everything in the box, to the live bus; neutral and earth go to their buses. From the live bus, live goes through fuse F1 (the supply's own branch fuse) to the IRM-20-5 supply, and through the optional watcher relay (or a link) and then the SCRAM relay to a switched live, which feeds the dimmer input and each of four aux relays, so a trip or a watcher cut removes power from every output. Dimmer outputs 1 to 4 go, through 4 A fast fuses F2 to F5, to heater outlets 1 to 4. Aux relay outputs go to aux outlets 1 to 4. Every outlet takes neutral and earth from the buses.">
+<svg viewBox="0 0 1120 790" role="img" aria-label="Mains wiring. Supply live goes through the 10 A time-delay inlet fuse, which covers everything in the box, to the live bus; neutral and earth go to their buses. From the live bus, live goes through fuse F1 (the supply's own branch fuse) to the IRM-20-5 supply, and through the optional watcher relay (or a link) and then the SCRAM relay to a switched live, which feeds both of the dimmer's live inputs and each of relays 1 to 4, so a trip or a watcher cut removes power from every output. Dimmer outputs 1 to 4 go, through 4 A fast fuses F2 to F5, to dimmer outlets 1 to 4. Relays 1 to 4 go to relay outlets 1 to 4. Both of the dimmer's neutral inputs and every outlet take neutral from the bus, and every outlet takes earth.">
   <rect class="encl" x="20" y="20" width="980" height="760"/>
   <text class="t-ms" x="34" y="40">ENCLOSURE · mains section · keep low-voltage wiring behind a barrier</text>
   <!-- supply -->
@@ -312,7 +345,7 @@
   <text class="t-s" x="708" y="238">to 5 V rail, sheet 3</text>
   <text class="t-ms" x="390" y="244">0.75 mm²</text>
   <!-- SCRAM -->
-  <text class="t-s t-live" x="500" y="280">Cuts heaters and aux · self-tested</text>
+  <text class="t-s t-live" x="500" y="280">Cuts dimmer and relays · self-tested</text>
   <line class="w w-l" x1="220" y1="314" x2="290" y2="314"/><circle class="d-l" cx="220" cy="314" r="3.5"/>
   <rect class="bx dash" x="290" y="290" width="150" height="50"/>
   <text class="t-b" x="300" y="307">Watcher relay</text><text class="t-s" x="300" y="321">DFR0251 · optional</text><text class="t-ms t-sig" x="300" y="335">coil ← watcher C3</text>
@@ -323,99 +356,101 @@
   <text class="t-b" x="512" y="308">SCRAM</text><text class="t-s" x="512" y="322">DFR0251 · 16 A</text><text class="t-ms t-sig" x="512" y="335">D ← LOLIN pin 16</text>
   <text class="t-ms" x="496" y="306" text-anchor="end">COM</text><text class="t-ms" x="634" y="306">NO</text>
   <line class="w w-l" x1="630" y1="314" x2="720" y2="314"/>
-  <!-- switched live: after the SCRAM relay, to the dimmer and every aux relay -->
+  <!-- switched live: after the SCRAM relay, to the dimmer and relays 1-4 -->
   <path class="w w-l" d="M680 314 V584 H500 V747"/><circle class="d-l" cx="680" cy="314" r="3.5"/>
   <text class="t-ms" x="674" y="450" text-anchor="end">switched live</text>
   <line class="w w-n" x1="250" y1="352" x2="720" y2="352"/><circle class="d-n" cx="250" cy="352" r="3.5"/>
   <!-- dimmer -->
   <rect class="bx" x="720" y="290" width="160" height="256"/>
-  <text class="t-ms" x="728" y="318">AC-IN L</text><text class="t-ms" x="728" y="356">AC-IN N</text>
+  <text class="t-ms" x="728" y="318">L in 1</text><text class="t-ms" x="728" y="356">N in 1</text>
+  <line class="w w-l" x1="680" y1="384" x2="720" y2="384"/><circle class="d-l" cx="680" cy="384" r="3.5"/>
+  <path class="w w-n" d="M700 352 V420 H720"/><circle class="d-n" cx="700" cy="352" r="3.5"/>
+  <text class="t-ms" x="728" y="388">L in 2</text><text class="t-ms" x="728" y="424">N in 2</text>
   <text class="t-ms" x="872" y="318" text-anchor="end">OUT1</text><text class="t-ms" x="872" y="382" text-anchor="end">OUT2</text>
   <text class="t-ms" x="872" y="446" text-anchor="end">OUT3</text><text class="t-ms" x="872" y="510" text-anchor="end">OUT4</text>
-  <text class="t-b" x="732" y="410">4-ch dimmer</text>
-  <text class="t-s" x="732" y="428">RobotDyn · BTA16 ×4</text>
-  <text class="t-s" x="732" y="446">heatsinks not live</text>
-  <text class="t-s" x="732" y="462">(insulated-tab TRIACs)</text>
+  <text class="t-b" x="732" y="462">4-ch dimmer</text>
+  <text class="t-s" x="732" y="480">RobotDyn · BTA16 ×4</text>
+  <text class="t-s" x="732" y="532">heatsinks not live</text>
   <text class="t-s" x="720" y="562">F2–F5: fast 4 A fuses,</text>
   <text class="t-s" x="720" y="576">protect the TRIACs if a lamp fails</text>
-  <!-- heater outlets -->
+  <!-- dimmer outlets -->
   <g>
     <line class="w w-l" x1="880" y1="314" x2="895" y2="314"/><rect class="fuse" x="895" y="306" width="30" height="16"/><line class="w w-flow" x1="895" y1="314" x2="925" y2="314"/><line class="w w-l" x1="925" y1="314" x2="980" y2="314"/>
     <text class="t-ms" x="897" y="301">F2</text>
     <line class="w w-n" x1="940" y1="328" x2="980" y2="328"/><circle class="d-n" cx="940" cy="328" r="3"/>
     <line class="w w-e1" x1="955" y1="342" x2="980" y2="342"/><circle class="d-e" cx="955" cy="342" r="3"/>
-    <rect class="bx" x="980" y="300" width="110" height="52"/><text class="t-b" x="992" y="322">Heater 1</text><text class="t-s" x="992" y="340">L · N · E</text>
+    <rect class="bx" x="980" y="300" width="110" height="52"/><text class="t-b" x="992" y="322">Dimmer 1</text><text class="t-s" x="992" y="340">L · N · E</text>
 
     <line class="w w-l" x1="880" y1="378" x2="895" y2="378"/><rect class="fuse" x="895" y="370" width="30" height="16"/><line class="w w-flow" x1="895" y1="378" x2="925" y2="378"/><line class="w w-l" x1="925" y1="378" x2="980" y2="378"/>
     <text class="t-ms" x="897" y="365">F3</text>
     <line class="w w-n" x1="940" y1="392" x2="980" y2="392"/><circle class="d-n" cx="940" cy="392" r="3"/>
     <line class="w w-e1" x1="955" y1="406" x2="980" y2="406"/><circle class="d-e" cx="955" cy="406" r="3"/>
-    <rect class="bx" x="980" y="364" width="110" height="52"/><text class="t-b" x="992" y="386">Heater 2</text><text class="t-s" x="992" y="404">L · N · E</text>
+    <rect class="bx" x="980" y="364" width="110" height="52"/><text class="t-b" x="992" y="386">Dimmer 2</text><text class="t-s" x="992" y="404">L · N · E</text>
 
     <line class="w w-l" x1="880" y1="442" x2="895" y2="442"/><rect class="fuse" x="895" y="434" width="30" height="16"/><line class="w w-flow" x1="895" y1="442" x2="925" y2="442"/><line class="w w-l" x1="925" y1="442" x2="980" y2="442"/>
     <text class="t-ms" x="897" y="429">F4</text>
     <line class="w w-n" x1="940" y1="456" x2="980" y2="456"/><circle class="d-n" cx="940" cy="456" r="3"/>
     <line class="w w-e1" x1="955" y1="470" x2="980" y2="470"/><circle class="d-e" cx="955" cy="470" r="3"/>
-    <rect class="bx" x="980" y="428" width="110" height="52"/><text class="t-b" x="992" y="450">Heater 3</text><text class="t-s" x="992" y="468">L · N · E</text>
+    <rect class="bx" x="980" y="428" width="110" height="52"/><text class="t-b" x="992" y="450">Dimmer 3</text><text class="t-s" x="992" y="468">L · N · E</text>
 
     <line class="w w-l" x1="880" y1="506" x2="895" y2="506"/><rect class="fuse" x="895" y="498" width="30" height="16"/><line class="w w-flow" x1="895" y1="506" x2="925" y2="506"/><line class="w w-l" x1="925" y1="506" x2="980" y2="506"/>
     <text class="t-ms" x="897" y="493">F5</text>
     <line class="w w-n" x1="940" y1="520" x2="980" y2="520"/><circle class="d-n" cx="940" cy="520" r="3"/>
     <line class="w w-e1" x1="955" y1="534" x2="980" y2="534"/><circle class="d-e" cx="955" cy="534" r="3"/>
-    <rect class="bx" x="980" y="492" width="110" height="52"/><text class="t-b" x="992" y="514">Heater 4</text><text class="t-s" x="992" y="532">L · N · E</text>
+    <rect class="bx" x="980" y="492" width="110" height="52"/><text class="t-b" x="992" y="514">Dimmer 4</text><text class="t-s" x="992" y="532">L · N · E</text>
   </g>
-  <!-- aux -->
-  <text class="t-s" x="240" y="568">Aux relays: 16 A each, fed after SCRAM.</text>
+  <!-- relays 1-4 -->
+  <text class="t-s" x="240" y="568">Relays 1–4: 16 A each, fed after SCRAM.</text>
   <g>
     <line class="w w-l" x1="500" y1="603" x2="540" y2="603"/><circle class="d-l" cx="500" cy="603" r="3.5"/>
-    <rect class="bx" x="540" y="586" width="130" height="34"/><text class="t-b" x="552" y="601">Aux 1</text><text class="t-ms t-sig" x="552" y="614">D ← LOLIN pin 17</text>
+    <rect class="bx" x="540" y="586" width="130" height="34"/><text class="t-b" x="552" y="601">Relay 1</text><text class="t-ms t-sig" x="552" y="614">D ← LOLIN pin 17</text>
     <line class="w w-l" x1="670" y1="603" x2="980" y2="603"/>
     <line class="w w-n" x1="940" y1="617" x2="980" y2="617"/><circle class="d-n" cx="940" cy="617" r="3"/>
     <line class="w w-e1" x1="955" y1="631" x2="980" y2="631"/><circle class="d-e" cx="955" cy="631" r="3"/>
-    <rect class="bx" x="980" y="589" width="110" height="44"/><text class="t-b" x="992" y="609">Aux outlet 1</text>
+    <rect class="bx" x="980" y="589" width="110" height="44"/><text class="t-b" x="992" y="609">Relay outlet 1</text>
 
     <line class="w w-l" x1="500" y1="651" x2="540" y2="651"/><circle class="d-l" cx="500" cy="651" r="3.5"/>
-    <rect class="bx" x="540" y="634" width="130" height="34"/><text class="t-b" x="552" y="649">Aux 2</text><text class="t-ms t-sig" x="552" y="662">D ← LOLIN pin 8</text>
+    <rect class="bx" x="540" y="634" width="130" height="34"/><text class="t-b" x="552" y="649">Relay 2</text><text class="t-ms t-sig" x="552" y="662">D ← LOLIN pin 8</text>
     <line class="w w-l" x1="670" y1="651" x2="980" y2="651"/>
     <line class="w w-n" x1="940" y1="665" x2="980" y2="665"/><circle class="d-n" cx="940" cy="665" r="3"/>
     <line class="w w-e1" x1="955" y1="679" x2="980" y2="679"/><circle class="d-e" cx="955" cy="679" r="3"/>
-    <rect class="bx" x="980" y="637" width="110" height="44"/><text class="t-b" x="992" y="657">Aux outlet 2</text>
+    <rect class="bx" x="980" y="637" width="110" height="44"/><text class="t-b" x="992" y="657">Relay outlet 2</text>
 
     <line class="w w-l" x1="500" y1="699" x2="540" y2="699"/><circle class="d-l" cx="500" cy="699" r="3.5"/>
-    <rect class="bx" x="540" y="682" width="130" height="34"/><text class="t-b" x="552" y="697">Aux 3</text><text class="t-ms t-sig" x="552" y="710">D ← LOLIN pin 9</text>
+    <rect class="bx" x="540" y="682" width="130" height="34"/><text class="t-b" x="552" y="697">Relay 3</text><text class="t-ms t-sig" x="552" y="710">D ← LOLIN pin 9</text>
     <line class="w w-l" x1="670" y1="699" x2="980" y2="699"/>
     <line class="w w-n" x1="940" y1="713" x2="980" y2="713"/><circle class="d-n" cx="940" cy="713" r="3"/>
     <line class="w w-e1" x1="955" y1="727" x2="980" y2="727"/><circle class="d-e" cx="955" cy="727" r="3"/>
-    <rect class="bx" x="980" y="685" width="110" height="44"/><text class="t-b" x="992" y="705">Aux outlet 3</text>
+    <rect class="bx" x="980" y="685" width="110" height="44"/><text class="t-b" x="992" y="705">Relay outlet 3</text>
 
     <line class="w w-l" x1="500" y1="747" x2="540" y2="747"/>
-    <rect class="bx" x="540" y="730" width="130" height="34"/><text class="t-b" x="552" y="745">Aux 4</text><text class="t-ms t-sig" x="552" y="758">D ← LOLIN pin 10</text>
+    <rect class="bx" x="540" y="730" width="130" height="34"/><text class="t-b" x="552" y="745">Relay 4</text><text class="t-ms t-sig" x="552" y="758">D ← LOLIN pin 10</text>
     <line class="w w-l" x1="670" y1="747" x2="980" y2="747"/>
     <line class="w w-n" x1="940" y1="761" x2="980" y2="761"/><circle class="d-n" cx="940" cy="761" r="3"/>
     <line class="w w-e1" x1="955" y1="775" x2="980" y2="775"/><circle class="d-e" cx="955" cy="775" r="3"/>
-    <rect class="bx" x="980" y="733" width="110" height="46"/><text class="t-b" x="992" y="753">Aux outlet 4</text>
+    <rect class="bx" x="980" y="733" width="110" height="46"/><text class="t-b" x="992" y="753">Relay outlet 4</text>
   </g>
   <!-- legend / wire sizes -->
   <rect class="bx-soft" x="40" y="400" width="160" height="150"/>
   <text class="t-b" x="50" y="420">Wire sizes</text>
   <text class="t-s" x="50" y="440">Supply, buses:</text><text class="t-m" x="50" y="456">1.5 mm²</text>
-  <text class="t-s" x="50" y="478">Lamp, aux circuits:</text><text class="t-m" x="50" y="494">1.0 mm²</text>
+  <text class="t-s" x="50" y="478">Outlet leads (flex):</text><text class="t-m" x="50" y="494">1.25 mm² min</text>
   <text class="t-s" x="50" y="516">PSU feed:</text><text class="t-m" x="50" y="532">0.75 mm²</text>
 </svg>
     </div>
     <div class="key"><span><i class="sw live"></i>Live (brown)</span><span><i class="sw neu"></i>Neutral (blue)</span><span><i class="sw earth"></i>Earth (green/yellow)</span><span><i class="sw crit heavy"></i>SCRAM relay</span><span>● joined · lines that cross without a dot are not joined</span></div>
-    <figcaption><strong>The watcher's relay (optional), then the SCRAM relay, feeding a switched live to the dimmer and every aux relay.</strong> Either relay alone cuts every heater and every aux output, so any aux can run a heat source. Without a watcher, link its two terminals instead. If your dimmer board has more than one AC-IN terminal, feed every one from the switched live; never bypass it. In use, an aux relay closes 2 s after SCRAM and opens before it, so SCRAM never makes or breaks an aux load except on a trip. Outlets are panel sockets on the enclosure wall. Wire every outlet's earth even though the lamp fittings have none: anything earthed plugged in later is then protected. Each lamp plug keeps its own fuse (3 A suits a 400 W lamp).</figcaption>
+    <figcaption><strong>The watcher's relay (optional), then the SCRAM relay, feeding a switched live to the dimmer and relays 1–4.</strong> Either one alone cuts every dimmer and relay output, so any relay can run a heat source. Without a watcher, link its two terminals instead. The dimmer has two live inputs and two neutral inputs: feed both lives from the switched live through one lever connector, both neutrals from the N bus, and never bypass the SCRAM relay. In use, relays 1–4 close 2 s after SCRAM and open before it, so SCRAM never makes or breaks their loads except on a trip. Outlets are eight single-socket extension leads with their plugs cut off, brought in through cable glands. Their flex must be 1.25 mm² or more, because the relay leads have only the 10 A inlet fuse ahead of them: check it on the leads you have. <strong>Fuses:</strong> all 5 × 20 mm ceramic. Inlet 10 A time-delay (Littelfuse 0215010.MXP), F1 1 A time-delay, F2–F5 4 A fast (Schurter 0001.1010). The relay outputs have no fuse of their own for now. Each fuse needs its own fused pole, with no links between poles. <strong>Still to check:</strong> how many poles of the three-pole fuse blocks are fused and that they're rated 250 V AC and 10 A, and the dimmer's printed mains labels (the L in, N in and OUT names and positions here are descriptions, not copied from the board). Wire every outlet's earth even though the lamp fittings have none: anything earthed plugged in later is then protected. Each lamp plug keeps its own fuse (3 A suits a 400 W lamp).</figcaption>
   </figure>
 </section>
 
 <!-- ================= SHEET 3 ================= -->
 <section id="sheet-3">
   <h2><span class="no">SHEET 3</span>Low-voltage wiring</h2>
-  <p>Pin numbers are the LOLIN S3 PRO's J3 and J4 header positions, as checked against its schematic. Modules on the left run from the board's 3V3; relays and probes run from the 5 V rail. Every ground is common. Aux 2's pin is physically on J3 (left header), although it's drawn on the right with the other relays.</p>
+  <p>Pin numbers are the ones printed on the LOLIN S3 PRO's underside, which are its GPIO numbers. Everything that switches mains (the dimmer and relays) is wired to the 3V3…VIN header, on the left; the low-voltage modules are on the other. The dimmer's logic, the clock and the RS485 board run from the LOLIN's 3V3; the relays, probes, watcher and box fans run from the 5 V rail. Every ground is common.</p>
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 3</b> · Low-voltage wiring · 5 V and 3.3 V</span><span>No mains on this sheet</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 1180" role="img" aria-label="Low-voltage wiring, with the LOLIN S3 PRO and the C3 drawn from above as they sit in the enclosure, pins named as printed on the boards. The IRM-20-5 supplies 5 V to the pin printed VIN, to all six relay modules and, through a 200 mA resettable fuse each, to four GX16 probe ports. The pin printed 3V3 powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer Z-C to pin 4, dimmer D1 to D4 to pins 5, 6, 7 and 15; DS3231 D and C to pins 1 and 2; RS485 board RXD and TXD to pins 40 and 41; SCRAM and aux relays to pins 16, 17, 8, 9 and 10, all on the same header as the dimmer; optional piezo on pin 3; optional watcher on pin 39 (allows heating) and a serial pair, pin 42 out and pin 18 in; optional box fans on pins 43 and 44, and an optional AHT20 box sensor on the DS3231 wires. The RS485 A and B lines run to all four ports in parallel. Outside the box, port 1 feeds a star hub with three probes and port 2 a single probe; ports 3 and 4 are spare.">
+<svg viewBox="0 0 1120 1180" role="img" aria-label="Low-voltage wiring, with the LOLIN S3 PRO and the C3 drawn from above as they sit in the enclosure, pins named as printed on the boards. The IRM-20-5 supplies 5 V to the pin printed VIN, to all six relay modules and, through a 200 mA resettable fuse each, to four GX16 probe ports. The pin printed 3V3 powers the dimmer logic, the DS3231 and the RS485 board. Signal wires: dimmer Z-C to pin 4, dimmer D1 to D4 to pins 5, 6, 7 and 15; DS3231 D and C to pins 1 and 2; RS485 board RXD and TXD to pins 40 and 41; the SCRAM relay to pin 16 and relays 1 to 4 to pins 17, 8, 9 and 10, all on the same header as the dimmer; optional piezo on pin 3; optional watcher on pin 39 (allows heating) and a serial pair, pin 42 out and pin 18 in; optional box fans on pins 43 and 44, and an optional AHT20 box sensor on the DS3231 wires. The RS485 A and B lines run to all four ports in parallel. Outside the box, port 1 feeds a star hub with three probes and port 2 a single probe; ports 3 and 4 are spare.">
   <!-- IRM-20-5 and rails -->
   <rect class="bx" x="920" y="16" width="160" height="56"/>
   <text text-anchor="end" class="t-b" x="1068" y="38">IRM-20-5</text><text text-anchor="end" class="t-s" x="1068" y="56">5 V · 4 A</text>
@@ -530,7 +565,7 @@
   <line class="w w-5" x1="140" y1="374" x2="50" y2="374"/><circle class="d-5" cx="50" cy="374" r="3"/>
   <line class="w w-g" x1="140" y1="390" x2="30" y2="390"/><circle class="d-g" cx="30" cy="390" r="3"/>
   <rect class="bx" x="140" y="406" width="200" height="32"/>
-  <text class="t-b" x="240" y="425" text-anchor="middle">Aux 1 · DFR0251</text>
+  <text class="t-b" x="240" y="425" text-anchor="middle">Relay 1 · DFR0251</text>
   <text text-anchor="end" class="t-ms" x="332" y="424">D</text>
   <line class="w w-s" x1="435" y1="420" x2="340" y2="420"/>
   <text class="t-ms" x="148" y="418" text-anchor="start">+</text><text class="t-ms" x="148" y="434" text-anchor="start">−</text>
@@ -540,21 +575,21 @@
   <text class="t-ms" x="240" y="464" text-anchor="middle">← watcher C3 pin 10</text>
   <line class="w w-s dash-short" x1="435" y1="460" x2="340" y2="460"/>
   <rect class="bx" x="140" y="486" width="200" height="32"/>
-  <text class="t-b" x="240" y="505" text-anchor="middle">Aux 2 · DFR0251</text>
+  <text class="t-b" x="240" y="505" text-anchor="middle">Relay 2 · DFR0251</text>
   <text text-anchor="end" class="t-ms" x="332" y="504">D</text>
   <line class="w w-s" x1="435" y1="500" x2="340" y2="500"/>
   <text class="t-ms" x="148" y="498" text-anchor="start">+</text><text class="t-ms" x="148" y="514" text-anchor="start">−</text>
   <line class="w w-5" x1="140" y1="494" x2="50" y2="494"/><circle class="d-5" cx="50" cy="494" r="3"/>
   <line class="w w-g" x1="140" y1="510" x2="30" y2="510"/><circle class="d-g" cx="30" cy="510" r="3"/>
   <rect class="bx" x="140" y="566" width="200" height="32"/>
-  <text class="t-b" x="240" y="585" text-anchor="middle">Aux 3 · DFR0251</text>
+  <text class="t-b" x="240" y="585" text-anchor="middle">Relay 3 · DFR0251</text>
   <text text-anchor="end" class="t-ms" x="332" y="584">D</text>
   <line class="w w-s" x1="435" y1="580" x2="340" y2="580"/>
   <text class="t-ms" x="148" y="578" text-anchor="start">+</text><text class="t-ms" x="148" y="594" text-anchor="start">−</text>
   <line class="w w-5" x1="140" y1="574" x2="50" y2="574"/><circle class="d-5" cx="50" cy="574" r="3"/>
   <line class="w w-g" x1="140" y1="590" x2="30" y2="590"/><circle class="d-g" cx="30" cy="590" r="3"/>
   <rect class="bx" x="140" y="606" width="200" height="32"/>
-  <text class="t-b" x="240" y="625" text-anchor="middle">Aux 4 · DFR0251</text>
+  <text class="t-b" x="240" y="625" text-anchor="middle">Relay 4 · DFR0251</text>
   <text text-anchor="end" class="t-ms" x="332" y="624">D</text>
   <line class="w w-s" x1="435" y1="620" x2="340" y2="620"/>
   <text class="t-ms" x="148" y="618" text-anchor="start">+</text><text class="t-ms" x="148" y="634" text-anchor="start">−</text>
@@ -691,17 +726,17 @@
   <path class="w w-flow heavy-cable" d="M485 1044 V1110"/>
   <path class="w w-flow heavy-cable" d="M530 1044 V1072 H665 V1110"/>
   <path class="w w-flow heavy-cable" d="M645 936 V976 H870 V1110"/>
-  <rect class="bx" x="230" y="1110" width="150" height="50"/><text class="t-b" x="242" y="1130">Probe Z1</text><text class="t-s" x="242" y="1148">address 1</text>
-  <rect class="bx" x="410" y="1110" width="150" height="50"/><text class="t-b" x="422" y="1130">Probe Z2</text><text class="t-s" x="422" y="1148">address 2</text>
-  <rect class="bx" x="590" y="1110" width="150" height="50"/><text class="t-b" x="602" y="1130">Probe Z3</text><text class="t-s" x="602" y="1148">address 3</text>
-  <rect class="bx" x="795" y="1110" width="150" height="50"/><text class="t-b" x="807" y="1130">Probe Z4</text><text class="t-s" x="807" y="1148">address 4</text>
+  <rect class="bx" x="230" y="1110" width="150" height="50"/><text class="t-b" x="242" y="1130">Probe Z1</text><text class="t-s" x="242" y="1148">address 2</text>
+  <rect class="bx" x="410" y="1110" width="150" height="50"/><text class="t-b" x="422" y="1130">Probe Z2</text><text class="t-s" x="422" y="1148">address 3</text>
+  <rect class="bx" x="590" y="1110" width="150" height="50"/><text class="t-b" x="602" y="1130">Probe Z3</text><text class="t-s" x="602" y="1148">address 4</text>
+  <rect class="bx" x="795" y="1110" width="150" height="50"/><text class="t-b" x="807" y="1130">Probe Z4</text><text class="t-s" x="807" y="1148">address 5</text>
   <text class="t-ms" x="805" y="962">Port 3: spare</text><text class="t-ms" x="965" y="962">Port 4: spare</text>
   <text class="t-ms" x="40" y="1020">Each cable: 4 cores,</text><text class="t-ms" x="40" y="1034">1 = 5 V, 2 = GND,</text><text class="t-ms" x="40" y="1048">3 = A, 4 = B.</text>
   <text class="t-ms" x="40" y="1070">Every probe: its own</text><text class="t-ms" x="40" y="1084">address, written on it.</text>
 </svg>
     </div>
     <div class="key"><span><i class="sw v5"></i>5 V</span><span><i class="sw v3"></i>3.3 V</span><span><i class="sw ink"></i>GND</span><span><i class="sw sig"></i>Signal</span><span><i class="sw sig dashed"></i>Optional (watcher, piezo, box fans)</span><span>● used pin · ○ unused pin</span><span><i class="sw bus"></i>RS485 A</span><span><i class="sw bus dotted"></i>RS485 B</span><span><i class="sw ink heavy"></i>4-core probe cable</span><span><i class="sw crit"></i>PTC, 200 mA</span></div>
-    <figcaption><strong>Labels as printed:</strong> every module shows all its pins, in their real order, with the names printed on it; unused pins are hollow. The LOLIN and the C3 are drawn from above, as they sit in the enclosure (their labels are printed underneath), with USB-C marked for orientation: on the LOLIN, with USB-C towards you, the 3V3…VIN header is on the left. Everything that switches mains (dimmer and relays) is on that header; the low-voltage parts are on the other. Pins 9 and 10 are printed SDA/SCL but here drive Aux 3 and Aux 4. <strong>RS485 board:</strong> it is isolated, so its bus-side ⏚ is not joined to its TTL-side GND: wire ⏚ to the GND rail so the bus shares the probes' ground. Keep Vin on 3V3 so its TXD is 3.3 V. Its "B+" is the B line. <strong>Watcher (dashed, optional):</strong> 5V and G from the rails; pin 20 on the same wire as the LOLIN's pin 41 (the RS485 board's TXD), so it hears every probe without ever transmitting; pin 5 drives its own DFR0251 for the relay on sheet 2. <strong>Probe ports:</strong> four GX16-4 panel connectors (pins on the box, sockets on the cables), all wired in parallel to one RS485 bus. Pin 1 = 5 V, 2 = GND, 3 = A, 4 = B, the same on every port and every cable. Each port's 5 V goes through its own 200 mA resettable fuse (PTC, e.g. Multicomp MC36187, CPC FF02654, or any RXEF020), so a shorted cable only loses that port's probes; the rest of the box stays up. Switch off before plugging or unplugging: GX16 pins can touch 5 V to GND as they mate. <strong>Stars:</strong> a port can feed one probe or a hub at the vivarium joining several, as long as every probe on every port has its own address (8 at most in all) and the cable adds up to under about 50 m in total. No termination: a star has no ends to put it on, and at 9600 baud it isn't needed. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another for 5 V and GND. Check 5 V at the furthest probe when commissioning: each PTC drops 0.1–0.2 V with 2–3 probes behind it, so spread big stars across ports. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
+    <figcaption><strong>Labels as printed:</strong> every module shows all its pins, in their real order, with the names printed on it; unused pins are hollow. The LOLIN and the C3 are drawn from above, as they sit in the enclosure (their labels are printed underneath), with USB-C marked for orientation: on the LOLIN, with USB-C towards you, the 3V3…VIN header is on the left. Everything that switches mains (dimmer and relays) is on that header; the low-voltage parts are on the other. Pins 9 and 10 are printed SDA/SCL but here drive Relay 3 and Relay 4. <strong>RS485 board:</strong> it is isolated, so its bus-side ⏚ is not joined to its TTL-side GND: wire ⏚ to the GND rail so the bus shares the probes' ground. Keep Vin on 3V3 so its TXD is 3.3 V. Its "B+" is the B line. <strong>Watcher (dashed, optional):</strong> 5V and G from the rails; pin 20 on the same wire as the LOLIN's pin 41 (the RS485 board's TXD), so it hears every probe without ever transmitting; pin 5 drives its own DFR0251 for the relay on sheet 2. <strong>Probe ports:</strong> four GX16-4 panel connectors (pins on the box, sockets on the cables), all wired in parallel to one RS485 bus. Pin 1 = 5 V, 2 = GND, 3 = A, 4 = B, the same on every port and every cable. Each port's 5 V goes through its own 200 mA resettable fuse (PTC, e.g. Multicomp MC36187, CPC FF02654, or any RXEF020), so a shorted cable only loses that port's probes; the rest of the box stays up. Probes can be plugged in and out with the power on: GX16 pins can touch 5 V to GND as they mate, which the PTC is there to limit (to be confirmed on the real box: Commissioning, Probe ports). <strong>Stars:</strong> a port can feed one probe or a hub at the vivarium joining several, as long as every probe on every port has its own address from 2 up (8 probes at most in all, for the 5 V supply) and the cable adds up to under about 50 m in total. No termination: a star has no ends to put it on, and at 9600 baud it isn't needed. Use one twisted pair for A/B (one pair of a Cat5 cable works) and another for 5 V and GND. Check 5 V at the furthest probe when commissioning (4.8 V or more): the PTC drops a little with several probes behind it, so spread big stars across ports. The probes' own leads are red (+), black (−), yellow and white. Yellow and white are the data pair, but which is A isn't confirmed: with one probe a brief connection came only after swapping them. <strong>Decoupling:</strong> 220 µF and 100 nF across 5 V and GND at each end of the 5 V bus; 100 nF only across 3.3 V and GND at each end of that bus and at the RS485 board. <strong>DS3231:</strong> drawn in the pin order read off the module in use (+, −, D, C, NC). A forum post gives another order for this type, so check the print before powering it. <strong>Battery:</strong> don't fit one to the LOLIN while 5 V feeds VIN. <strong>USB:</strong> do the first flash on the bench with mains disconnected, then update over the network.</figcaption>
   </figure>
 
   <h3>5 V power budget</h3>
@@ -711,9 +746,9 @@
       <tr><td>LOLIN S3 PRO with Wi-Fi and SD writes</td><td class="num">0.5 A</td><td>Peaks during Wi-Fi transmit; also feeds the 3V3 modules</td></tr>
       <tr><td>5 relay coils, all on (6 with a watcher)</td><td class="num">1.1 A</td><td>Allowing 0.9 W a coil; in normal use 2–4 are on</td></tr>
       <tr><td>Watcher ESP32-C3, if fitted</td><td class="num">0.1 A</td><td>Wi-Fi peaks</td></tr>
-      <tr><td>Probes (8 budgeted)</td><td class="num">0.15 A</td><td>Rated 5–30 V supply; each port limited to 200 mA by its PTC</td></tr>
-      <tr><td>Enclosure fan, if 5 V</td><td class="num">0.2 A</td><td>Small 40–60 mm fan</td></tr>
-      <tr><td><b>Total, worst case</b></td><td class="num"><b>≈ 2.1 A</b></td><td>Half the IRM-20-5's 4 A</td></tr>
+      <tr><td>Probes (8 budgeted)</td><td class="num">0.3 A</td><td>XY-MD02 under 0.2 W each, so up to 40 mA at 5 V; each port limited to 200 mA by its PTC</td></tr>
+      <tr><td>Box fans, if fitted (2 at most)</td><td class="num">0.4 A</td><td>Pi Hut 30 mm 5 V fan, 0.2 A max each</td></tr>
+      <tr><td><b>Total, worst case</b></td><td class="num"><b>≈ 2.4 A</b></td><td>60 % of the IRM-20-5's 4 A</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -721,31 +756,31 @@
 <!-- ================= SHEET 4 ================= -->
 <section id="sheet-4">
   <h2><span class="no">SHEET 4</span>How control and safety work</h2>
-  <p>Every half second, each heater's output goes through the same chain. Upstream steps decide what the heater wants; downstream steps can only reduce it, except minimum boost. The safety supervisor runs separately every second, and its only action is to open SCRAM.</p>
+  <p>Every half second, each dimmer's output goes through the same chain. Upstream steps decide what the dimmer wants; downstream steps can only reduce it, except minimum boost. The safety supervisor runs separately every second, and its only action is to open SCRAM.</p>
   <figure class="sheet">
-    <div class="strip"><span><b>RT-01 / 4</b> · Control chain per heater, and the safety supervisor</span><span>Firmware 2026.11 rev C</span></div>
+    <div class="strip"><span><b>RT-01 / 4</b> · Control chain per dimmer, and the safety supervisor</span><span>Firmware as of 22 Dec 2026</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 520" role="img" aria-label="Control chain for each heater: probes, zone target, links, regulate on average or coolest or hottest, mode and PID, then min boost, max throttle, gates for SCRAM and probe freshness, soft start, and the dimmer channel. A separate safety supervisor checks over-temperature, lost probes and runaway heating every second and opens SCRAM, which feeds the gates.">
+<svg viewBox="0 0 1120 520" role="img" aria-label="Control chain for each dimmer: probes, zone target, links, regulate on average or coolest or hottest, mode and PID, then min boost, max throttle, gates for SCRAM and probe freshness, soft start, and the dimmer channel. A separate safety supervisor checks over-temperature, lost probes, runaway heating, the watcher and the box temperature every second and opens SCRAM, which feeds the gates.">
   <defs>
     <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
     <marker id="a4t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah-trip" d="M0,0 L10,5 L0,10 z"/></marker>
   </defs>
   <!-- row 1 -->
-  <rect class="bx" x="25" y="40" width="189" height="96"/><text class="t-b" x="37" y="64">Probes</text><text class="t-s" x="37" y="84">Modbus read every 5 s</text><text class="t-s" x="37" y="102">stale after 30 s</text><text class="t-s" x="37" y="120">zones 1–3</text>
+  <rect class="bx" x="25" y="40" width="189" height="96"/><text class="t-b" x="37" y="64">Probes</text><text class="t-s" x="37" y="84">Modbus read every 5 s</text><text class="t-s" x="37" y="102">stale after 30 s</text><text class="t-s" x="37" y="120">one or several per zone</text>
   <rect class="bx" x="244" y="40" width="189" height="96"/><text class="t-b" x="256" y="64">Zone target</text><text class="t-s" x="256" y="84">schedule with ramps</text><text class="t-s" x="256" y="102">kept within min … max − 1</text><text class="t-s" x="256" y="120">no clock: coolest point</text>
-  <rect class="bx" x="463" y="40" width="189" height="96"/><text class="t-b" x="475" y="64">Links</text><text class="t-s" x="475" y="84">12 switches</text><text class="t-s" x="475" y="102">any heater ↔ any zone</text>
+  <rect class="bx" x="463" y="40" width="189" height="96"/><text class="t-b" x="475" y="64">Links</text><text class="t-s" x="475" y="84">ticked on the page</text><text class="t-s" x="475" y="102">any dimmer ↔ any zone</text>
   <rect class="bx" x="682" y="40" width="189" height="96"/><text class="t-b" x="694" y="64">Regulate on</text><text class="t-s" x="694" y="84">average · coolest · hottest</text><text class="t-s" x="694" y="102">of linked, live zones</text>
-  <rect class="bx" x="901" y="40" width="189" height="96"/><text class="t-b" x="913" y="64">Mode</text><text class="t-s" x="913" y="84">Auto: PI to the target,</text><text class="t-s" x="913" y="100">self-tuned per heater</text><text class="t-s" x="913" y="116">Manual: fixed % · Off: 0</text>
+  <rect class="bx" x="901" y="40" width="189" height="96"/><text class="t-b" x="913" y="64">Mode</text><text class="t-s" x="913" y="84">Auto: PI to the target,</text><text class="t-s" x="913" y="100">self-tuned per dimmer</text><text class="t-s" x="913" y="116">Manual: fixed % · Off: 0</text>
   <line class="w w-flow" x1="214" y1="88" x2="242" y2="88" marker-end="url(#a4)"/>
   <line class="w w-flow" x1="433" y1="88" x2="461" y2="88" marker-end="url(#a4)"/>
   <line class="w w-flow" x1="652" y1="88" x2="680" y2="88" marker-end="url(#a4)"/>
   <line class="w w-flow" x1="871" y1="88" x2="899" y2="88" marker-end="url(#a4)"/>
   <path class="w w-flow" d="M995 136 V168 H119 V198" marker-end="url(#a4)"/>
-  <text class="t-ms" x="560" y="162" text-anchor="middle">each heater, every 0.5 s</text>
+  <text class="t-ms" x="560" y="162" text-anchor="middle">each dimmer, every 0.5 s</text>
   <!-- row 2 -->
   <rect class="bx" x="25" y="200" width="189" height="96"/><text class="t-b" x="37" y="224">Min boost</text><text class="t-s" x="37" y="244">Auto only: a linked zone</text><text class="t-s" x="37" y="262">below min → 100 %</text><text class="t-s" x="37" y="280">until min + 0.5 °C</text>
   <rect class="bx" x="244" y="200" width="189" height="96"/><text class="t-b" x="256" y="224">Max throttle</text><text class="t-s" x="256" y="244">every mode</text><text class="t-s" x="256" y="262">full at max − 1 °C</text><text class="t-s" x="256" y="280">zero at max</text>
-  <rect class="bx-crit" x="463" y="200" width="189" height="96"/><text class="t-b" x="475" y="224">Gates</text><text class="t-s" x="475" y="244">SCRAM closed for 2 s</text><text class="t-s" x="475" y="262">all linked probes fresh</text><text class="t-s" x="475" y="280">else output 0</text>
+  <rect class="bx-crit" x="463" y="200" width="189" height="96"/><text class="t-b" x="475" y="224">Gates</text><text class="t-s" x="475" y="244">SCRAM closed for 2 s</text><text class="t-s" x="475" y="262">all linked zones readable</text><text class="t-s" x="475" y="280">else output 0</text>
   <rect class="bx" x="682" y="200" width="189" height="96"/><text class="t-b" x="694" y="224">Soft start, linearise</text><text class="t-s" x="694" y="244">up at most 25 %/s</text><text class="t-s" x="694" y="262">down instantly</text><text class="t-s" x="694" y="280">power → dimmer setting</text>
   <rect class="bx-acc" x="901" y="200" width="189" height="96"/><text class="t-b" x="913" y="224">Dimmer channel</text><text class="t-s" x="913" y="244">phase angle 0–100 %</text><text class="t-s" x="913" y="262">fires from zero-cross</text>
   <line class="w w-flow" x1="214" y1="248" x2="242" y2="248" marker-end="url(#a4)"/>
@@ -756,31 +791,31 @@
   <rect class="bx" x="25" y="340" width="690" height="160"/>
   <text class="t-b" x="37" y="364">Safety supervisor · every 1 s · trips SCRAM when:</text>
   <text x="37" y="390">1. a zone reaches max + margin (never above 58 °C)</text>
-  <text x="37" y="412">2. a probe is lost for 5 min on a zone that an active heater is linked to (per the Lost probe setting)</text>
-  <text x="37" y="434">3. runaway: every heater linked to a zone at 0 for 5 min, yet the zone rose 2 °C and is above target</text>
-  <text x="37" y="456">4. you press SCRAM test</text>
-  <text x="37" y="478">5. the watcher cuts power (if fitted)</text>
-  <text class="t-s" x="37" y="500">Alarms only (no trip): lamp gives no heat · can't reach target · heater with no zone linked</text>
+  <text x="37" y="410">2. a zone an active dimmer is linked to has lost a probe the rest can't stand in for, 5 min (per setting)</text>
+  <text x="37" y="430">3. runaway: every dimmer on a zone at 0 for 5 min, yet it rose 2 °C within an hour and is above target</text>
+  <text x="37" y="450">4. you press SCRAM test</text>
+  <text x="37" y="470">5. the watcher cuts power, or the box reaches "Box SCRAM at" (if fitted)</text>
+  <text class="t-s" x="37" y="490">Alarms only (no trip): one of several probes lost · lamp gives no heat · can't reach target · dimmer with no zone linked</text>
   <rect class="bx-crit" x="760" y="340" width="330" height="160"/>
   <text class="t-b" x="772" y="364">SCRAM</text>
   <text x="772" y="390">relay opens; zero-cross confirms</text>
   <text x="772" y="412">latched in flash, survives reboot</text>
   <text x="772" y="434">cleared only by SCRAM reset</text>
-  <text class="t-s" x="772" y="460">Closes 15 s after boot, only with linked</text>
-  <text class="t-s" x="772" y="476">probes fresh and every output at 0</text>
+  <text class="t-s" x="772" y="460">Closes from 15 s after boot, for an active</text>
+  <text class="t-s" x="772" y="476">dimmer (zones readable) or a wanted relay</text>
   <line class="w w-trip" x1="715" y1="420" x2="758" y2="420" marker-end="url(#a4t)"/>
   <path class="w w-trip" d="M925 340 V318 H557 V298" marker-end="url(#a4t)"/>
   <text class="t-ms crit-text" x="740" y="312" text-anchor="middle">power ok?</text>
 </svg>
     </div>
-    <figcaption><strong>A zone's targets always sit at least 1 °C below its max</strong>, so normal regulation never reaches the throttle band. The throttle only acts on overshoot, and the SCRAM margin sits above it. A probe that stops reporting zeroes its heaters straight away; the 5-minute SCRAM is a second line, in case its heater keeps heating anyway.</figcaption>
+    <figcaption><strong>A zone's targets always sit at least 1 °C below its max</strong>, so normal regulation never reaches the throttle band. The throttle only acts on overshoot, and the SCRAM margin sits above it. A zone that loses its probe, or one of several that the rest can't stand in for, has its dimmers at 0 straight away; the 5-minute SCRAM is a second line, in case a dimmer keeps heating anyway. The times shown are the defaults; several can be changed on the Tests tab, but no check that trips SCRAM can be turned off.</figcaption>
   </figure>
 
   <h3>The parts of the firmware</h3>
   <div class="cols">
-    <div class="card"><h3>Main loop (core 1)</h3><p class="note">Probe polling, schedules, PID, the output chain, the safety supervisor and self-tests, jobs, and the Home Assistant API. Watchdog-protected: a hang resets the chip and every output drops.</p></div>
-    <div class="card"><h3>SD logger task (core 0)</h3><p class="note">Writes one 32-byte record a minute into fixed-slot daily files, in 5-minute batches. The main loop only drops records into a queue and never waits, so a slow or missing card can't delay control.</p></div>
-    <div class="card"><h3>Web server task</h3><p class="note">Serves the controller's page at <code>/</code> (zones, heaters, aux, jobs, tests, settings, logs) and ESPHome's own entity page at <code>/?entities</code>. Changes are validated there and applied on the main loop.</p></div>
+    <div class="card"><h3>Main loop (core 1)</h3><p class="note">Probe polling, schedules, PI control, the output chain, the safety supervisor and self-tests, jobs, and the Home Assistant API. Watchdog-protected: a hang resets the chip and every output drops.</p></div>
+    <div class="card"><h3>SD logger task (core 0)</h3><p class="note">Writes one record a minute (32 bytes with 3 zones) into fixed-slot daily files, in 5-minute batches. The main loop only drops records into a queue and never waits, so a slow or missing card can't delay control.</p></div>
+    <div class="card"><h3>Web server task</h3><p class="note">Serves the controller's page at <code>/</code> (overview, zones, probes, dimmers, relays, jobs, tests, settings, logs) and ESPHome's own entity page at <code>/?entities=1</code>. Changes are validated there and applied on the main loop.</p></div>
   </div>
 </section>
 
@@ -790,23 +825,27 @@
   <div class="tblwrap"><table>
     <thead><tr><th>Failure</th><th>What catches it</th><th>Result</th></tr></thead>
     <tbody>
-      <tr><td>Zone overheats: hot day, poor tuning, wrong setting</td><td>Max throttle from max − 1 °C; SCRAM at max + margin (≤ 58 °C)</td><td>Heaters back off, then all heat is cut</td></tr>
-      <tr><td>TRIAC fails short (lamp stuck on)</td><td>Runaway rule: zone keeps rising with its heaters at 0; then over-temperature</td><td>SCRAM relay opens; the log names the heater when it's alone on that zone</td></tr>
-      <tr><td>Lamp blows or is unplugged; dimmer channel dead or won't fire</td><td>Lamp check: 80 %+ for 20 min and not warming, then 5 min off changes nothing</td><td>"Heater N lamp or dimmer fault" alarm</td></tr>
-      <tr><td>Lamp too small for a cold night</td><td>The same check, but the zone cools faster with it off</td><td>"Heater N can't reach target" alarm</td></tr>
-      <tr><td>Main controller firmware bug or wrong setting leaves heat on</td><td>Watcher (if fitted): its own cut-offs on the probes it hears; bus quiet 2 min</td><td>Watcher relay opens and latches; main SCRAM trips too</td></tr>
-      <tr><td>Probe unplugged, dead or out of range</td><td>Freshness gate (30 s); probe-lost rule (5 min)</td><td>Its heaters go to 0 at once; after 5 min, per <b>Lost probe</b>: SCRAM (default), Stepped (SCRAM only if no other probe can confirm its heaters are off) or only its own heaters held off</td></tr>
-      <tr><td>Watcher relay welds or is bypassed</td><td>Daily proof test: watcher open, mains must leave the dimmer</td><td>"Watcher relay stuck closed" alarm</td></tr>
-      <tr><td>SCRAM relay welds</td><td>Zero-cross self-test: every boot, whenever it's off, every trip, and on the self-test schedule (12:00 daily by default)</td><td>"SCRAM relay fault" alarm; replace it. The watcher's relay is the only cut-off until then (none without a watcher)</td></tr>
-      <tr><td>SCRAM relay won't close, dimmer fuse or wire open</td><td>Zero-cross check while the relay is on</td><td>"No mains at dimmer" alarm</td></tr>
-      <tr><td>Probe frozen (reading never changes)</td><td>Stuck-probe check: unchanged 1 h while its lamps' output swung</td><td>Treated as a failed probe: its heaters to 0, then as a lost probe</td></tr>
+      <tr><td>Zone overheats: hot day, poor tuning, wrong setting</td><td>Max throttle from max − 1 °C; SCRAM at max + margin (≤ 58 °C)</td><td>Dimmers back off, then all heat is cut</td></tr>
+      <tr><td>TRIAC fails short (lamp stuck on)</td><td>Runaway rule: zone rises 2 °C within an hour with its dimmers at 0; then over-temperature</td><td>SCRAM relay opens; the log names the dimmer when it's alone on that zone</td></tr>
+      <tr><td>Lamp blows or is unplugged; dimmer channel dead or won't fire</td><td>Lamp check: 80 %+ for 20 min and not warming, then 5 min off changes nothing</td><td>"Dimmer N lamp or channel fault" alarm</td></tr>
+      <tr><td>Lamp too small for a cold night</td><td>The same check, but the zone cools faster with it off</td><td>"Dimmer N can't reach target" alarm</td></tr>
+      <tr><td>Main controller firmware bug or wrong setting leaves heat on</td><td>Watcher (if fitted): its own cut-offs on the probes it hears; no probe heard for 2 min</td><td>Watcher relay opens and latches; everything goes off, and main SCRAM trips after a minute</td></tr>
+      <tr><td>A zone's only probe unplugged, dead or out of range; or one of several that was more than 5 °C hotter than the rest</td><td>Freshness gate (30 s); probe-lost rule (5 min)</td><td>Its dimmers go to 0 at once; after 5 min, per <b>Lost probe response</b>: SCRAM (default), Stepped (SCRAM only if no other zone can confirm its dimmers are off) or only its own dimmers held off</td></tr>
+      <tr><td>One of a zone's several probes lost or frozen, and it hadn't been much hotter than the rest</td><td>Each probe is watched by itself; the gaps between them over the last 24 h decide</td><td>Alarm naming the probe; heating and SCRAM go on with the others (or stop, if the zone is set to). That spot could be hotter than shown by up to about the gap</td></tr>
+      <tr><td>Controller box overheats (box sensor fitted)</td><td>Box fans from 40 °C; "Box SCRAM at" 60 °C; the watcher's own sensor at 65 °C</td><td>Fans, then SCRAM, then the watcher cuts</td></tr>
+      <tr><td>Box sensor missing or silent (both are optional)</td><td>Fans: no reading for 2 min. Watcher: no reading for 10 min</td><td>Fans stay on and heating carries on; the watcher's state says "no box sensor reading"</td></tr>
+      <tr><td>Serial wire to the watcher broken</td><td>No answer over the wire for 10 s</td><td>Wi-Fi stands in, with a "Watcher's wire is failing: using Wi-Fi instead" alarm until the wire works again. The watcher goes on watching with the settings it has either way</td></tr>
+      <tr><td>Watcher relay welds or is bypassed</td><td>Scheduled proof test: mains must leave the dimmer</td><td>"Watcher relay stuck closed" alarm</td></tr>
+      <tr><td>SCRAM relay welds</td><td>Zero-cross self-test: every boot, whenever it's open, every trip, and on the self-test schedule (12:07 daily by default)</td><td>"SCRAM relay fault" alarm; replace it. The watcher's relay is the only cut-off until then (none without a watcher)</td></tr>
+      <tr><td>SCRAM relay won't close, or its feed is open</td><td>Zero-cross check while the relay is on</td><td>"No mains at dimmer" alarm</td></tr>
+      <tr><td>Probe frozen (reading never changes)</td><td>Stuck-probe check: unchanged 1 h while its lamps' output swung</td><td>Treated as a failed probe: its dimmers to 0, then as a lost probe</td></tr>
       <tr><td>DS3231 battery flat</td><td>Clock check at the first network time sync</td><td>"Clock battery fault" alarm</td></tr>
       <tr><td>ESP32 crash, hang or brown-out</td><td>Watchdog reset; relay inputs default off</td><td>Every relay drops; reboots with everything off</td></tr>
       <tr><td>Mains power cut</td><td>Relays drop with the supply</td><td>On return: boot sequence, SCRAM latch still honoured</td></tr>
       <tr><td>Clock lost (no Wi-Fi, flat DS3231 battery)</td><td>Schedule falls back</td><td>Each zone holds its coolest scheduled temperature</td></tr>
       <tr><td>Wi-Fi or Home Assistant down</td><td>Nothing needed</td><td>Control unchanged; HA catches up when it reconnects</td></tr>
-      <tr><td>Heater linked to the wrong vivarium</td><td>Heating-fault alarm (only for the "never warms" case)</td><td>Alarm only; the commissioning link test is the real guard</td></tr>
-      <tr><td>Lamp shorts or earth fault</td><td>Lamp plug fuse; F2–F5; inlet fuse; RCD at the consumer unit</td><td>Circuit disconnected</td></tr>
+      <tr><td>Dimmer linked to the wrong vivarium</td><td>Lamp check (only for the "never warms" case)</td><td>Alarm only; the commissioning link test is the real guard</td></tr>
+      <tr><td>A lamp or a device on a relay shorts, or earth fault</td><td>Its plug fuse; F2–F5 (lamps only); inlet fuse; RCD at the consumer unit</td><td>Circuit disconnected</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -818,7 +857,7 @@
   <figure class="sheet">
     <div class="strip"><span><b>RT-01 / 5</b> · Data flow</span><span>All local: nothing goes to the cloud</span></div>
     <div class="draw">
-<svg viewBox="0 0 1120 390" role="img" aria-label="Data flow. The controller holds all settings. It pushes state to Home Assistant on every change, and Home Assistant sends set-value commands and two actions back. A browser on the local network uses the controller's own web pages. The clock comes from SNTP when online and the DS3231 otherwise. Logs go to the microSD card.">
+<svg viewBox="0 0 1120 390" role="img" aria-label="Data flow. The controller holds all settings. It pushes state to Home Assistant on every change, and Home Assistant sends set-value commands and actions back. A browser on the local network uses the controller's own web pages. The clock comes from SNTP when online and the DS3231 otherwise. Logs go to the microSD card.">
   <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker></defs>
   <rect class="bx-acc" x="410" y="40" width="270" height="320"/>
   <text class="t-b" x="422" y="64">Controller · source of truth</text>
@@ -826,25 +865,25 @@
   <text x="422" y="114">schedules · min / max</text>
   <text x="422" y="136">links · modes · manual %</text>
   <text x="422" y="158">PID gains · SCRAM margin</text>
-  <text x="422" y="180">jobs · aux modes · SCRAM latch</text>
+  <text x="422" y="180">zones · jobs · names · SCRAM latch</text>
   <text x="422" y="202">relay counts and on-time</text>
   <text class="t-acc t-b" x="422" y="304">Keeps running with no Wi-Fi,</text>
   <text class="t-acc t-b" x="422" y="324">HA or internet</text>
   <rect class="bx" x="820" y="40" width="270" height="150"/>
   <text class="t-b" x="832" y="64">Home Assistant</text>
   <text class="t-s" x="832" y="88">temperatures, RH, current targets</text>
-  <text class="t-s" x="832" y="106">outputs, modes, links, limits</text>
+  <text class="t-s" x="832" y="106">dimmer outputs and modes, relays</text>
   <text class="t-s" x="832" y="124">alarms, SCRAM state and reason</text>
-  <text class="t-s" x="832" y="142">a PID climate entity per heater</text>
+  <text class="t-s" x="832" y="142">a PID climate entity per dimmer</text>
   <text class="t-s" x="832" y="166">history graphs · automations</text>
   <line class="w w-flow" x1="680" y1="90" x2="818" y2="90" marker-end="url(#a5)"/>
   <text class="t-ms" x="688" y="82">state, on change</text>
   <line class="w w-flow" x1="820" y1="140" x2="682" y2="140" marker-end="url(#a5)"/>
   <text class="t-ms" x="688" y="132">set values, actions</text>
   <rect class="bx-soft" x="820" y="220" width="270" height="140"/>
-  <text class="t-b" x="832" y="244">Jobs (8, on device)</text>
+  <text class="t-b" x="832" y="244">Jobs (up to 32, on device)</text>
   <text class="t-s" x="832" y="266">times, or zone / HA entity above, below, =</text>
-  <text class="t-s" x="832" y="282">→ an aux relay, or any HA action with data</text>
+  <text class="t-s" x="832" y="282">→ a relay, or any HA action with data</text>
   <text class="t-s" x="832" y="300">levels: brightness, fan %, set-points</text>
   <text class="t-s" x="832" y="318">reads HA entities · checks devices switched</text>
   <text class="t-s" x="832" y="336">HA confirms each call · re-sent on reconnect</text>
@@ -852,7 +891,7 @@
   <rect class="bx" x="40" y="40" width="290" height="110"/>
   <text class="t-b" x="52" y="64">Any browser on your network</text>
   <text class="t-m" x="52" y="90">/</text><text class="t-s" x="76" y="90">the page: every control, graphs, logs</text>
-  <text class="t-m" x="52" y="112">/?entities</text><text class="t-s" x="138" y="112">ESPHome's own list</text>
+  <text class="t-m" x="52" y="112">/?entities=1</text><text class="t-s" x="148" y="112">ESPHome's own list</text>
   <line class="w w-flow" x1="330" y1="95" x2="408" y2="95" marker-start="url(#a5)" marker-end="url(#a5)"/>
   <text class="t-ms" x="340" y="88">HTTP, login</text>
   <rect class="bx" x="40" y="190" width="290" height="70"/>
@@ -871,10 +910,10 @@
 
   <h3>What you get in Home Assistant</h3>
   <div class="cols">
-    <div class="card"><h3>Seeing</h3><p class="note">Each zone's temperature, humidity and <b>current target</b> as sensors, so HA's history graph shows target against actual with no setup. Also heater outputs, PID error, SCRAM state and reason, every alarm (and an "Alarms" list), job status, SD card status and free space, and firmware version.</p></div>
-    <div class="card"><h3>Changing</h3><p class="note">Heater modes, regulate-on choices, the 12 link switches, zone min/max, SCRAM margin, manual outputs, PID gains, aux modes, every job (as a text entity, with enable switch and run-now button), and SCRAM reset, test and self-test buttons. Each is a normal entity you can use on dashboards and in automations.</p></div>
-    <div class="card"><h3>Controller ↔ Home Assistant</h3><p class="note">Eight <b>jobs</b> switch an aux relay or ask HA to perform any action with any data: lights on a window, watering at set times, rain every two hours, a fogger when humidity drops, a phone alert listing the alarms. A job can send a <b>level</b> that follows a reading or the time of day (a fan's speed rising as a zone runs hot, a UVB light's sunrise), and can <b>read HA entities</b> (a room sensor, a thermostat's state, a house mode). For on/off actions it checks the device really switched and reports one that didn't. Announcements are jobs too: <code>tts.speak</code> on a smart speaker or a phone notification, with <code>{alarms}</code> saying what's wrong. An optional piezo buzzer (pin 3) beeps for SCRAM and alarms, works with HA down, and HA can play tunes on it. HA jobs need one tick in HA: the device's <b>Configure → Allow the device to perform Home Assistant actions</b>. Anything that mustn't be left running goes on an aux relay: it works with HA down. Aux outputs are fed through SCRAM, so they can switch heat, and they go off on a trip and briefly in each scheduled proof test.</p></div>
-    <div class="card"><h3>Actions</h3><p class="note"><code>esphome.viv_controller_set_zone_schedule</code> takes <code>zone</code> and a schedule string such as <code>07:30=34/ease-in/90;19:30=24/smooth/90</code>. <code>esphome.viv_controller_set_heater_links</code> takes <code>heater</code> and a list of <code>zones</code>. An invalid schedule is rejected and the old one kept.</p></div>
+    <div class="card"><h3>Seeing</h3><p class="note">Each zone's temperature, humidity, <b>current target</b> and probe fault, so HA's history graph shows target against actual with no setup. In a zone with several probes, each probe's own temperature and humidity too. Also dimmer outputs, PID error, SCRAM state and reason, every alarm (and an "Alarms" list), job status, SD card status and free space, and firmware version. Zone and job entities, and names, are made when the firmware is built: after adding or renaming one, the page says Home Assistant is behind until you rebuild and install.</p></div>
+    <div class="card"><h3>Changing</h3><p class="note">Dimmer modes, regulate-on choices, SCRAM margin, manual outputs, PID gains, relay modes, the Tests settings, each job's enable switch and run-now button, and SCRAM reset, test and self-test buttons. Schedules, dimmer links and jobs' contents change through the actions; zones, their probes, names and zone min/max are set on the controller's page. Each is a normal entity you can use on dashboards and in automations.</p></div>
+    <div class="card"><h3>Controller ↔ Home Assistant</h3><p class="note"><b>Jobs</b> (up to 32, none until you add them) switch a relay or ask HA to perform any action with any data: lights on a window, watering at set times, rain every two hours, a fogger when humidity drops, a phone alert listing the alarms. A job can send a <b>level</b> that follows a reading or the time of day (a fan's speed rising as a zone runs hot, a UVB light's sunrise), and can <b>read HA entities</b> (a room sensor, a thermostat's state, a house mode). For on/off actions it checks the device really switched and reports one that didn't. Announcements are jobs too: <code>tts.speak</code> on a smart speaker or a phone notification, with <code>{alarms}</code> saying what's wrong. An optional piezo buzzer (pin 3) beeps for SCRAM and alarms, works with HA down, and HA can play tunes on it. HA jobs need one tick in HA: the device's <b>Configure → Allow the device to perform Home Assistant actions</b>. Anything that mustn't be left running goes on a relay: it works with HA down. Relays 1–4 are fed through SCRAM, so they can switch heat, and they go off on a trip and briefly in each scheduled proof test.</p></div>
+    <div class="card"><h3>Actions</h3><p class="note"><code>esphome.viv_controller_set_zone_schedule</code> takes <code>zone</code> and a schedule string such as <code>07:30=34/ease-in/90;19:30=24/smooth/90</code>. <code>esphome.viv_controller_set_dimmer_links</code> takes <code>dimmer</code> and a list of <code>zones</code>. An invalid schedule is rejected and the old one kept. There are also <code>set_job</code>, <code>remove_job</code>, <code>run_job</code> and <code>play_tune</code>.</p></div>
   </div>
 </section>
 
@@ -882,22 +921,23 @@
 <section id="commissioning">
   <h2><span class="no">PROCEDURE</span>Commissioning, in order</h2>
   <ol class="steps">
-    <li><b>Re-address the probes.</b> Flash <code>probe-readdress.yaml</code>, connect each new probe alone and give it the next free address (2, 3, …; each address used once across every port). Power-cycle it and write the address on it. Two probes on one address corrupt each other's readings.</li>
-    <li><b>Probe ports.</b> With the power off, plug in each probe or star. Power up and check the log shows every probe answering, then measure 5 V at the furthest probe on each port (4.8 V or more). Short a spare port's pins 1 and 2 for a moment with the power on: the other ports' probes must keep reporting and the controller must not restart.</li>
-    <li><b>First flash on the bench</b> over USB with mains disconnected. After that, update over the network.</li>
+    <li><b>First flash on the bench</b> over USB with mains disconnected. After that, update over the network. Every dimmer starts Off, with no zones and no jobs.</li>
+    <li><b>Relay wiring check, mains disconnected.</b> A continuity meter between the supply live and each of the dimmer's live inputs reads open (the relays are off without power). Trace the wire: supply L → inlet fuse → L bus → watcher relay COM, NO (or the link) → SCRAM COM, NO → switched live → both dimmer live inputs and the COM of relays 1–4, with nothing bypassing the relays. With the fuses out, no fused pole connects to another.</li>
     <li><b>Relay default check.</b> With the box powered and no lamps, hold RST on the LOLIN: no relay LED lights, and none clicks on release.</li>
-    <li><b>SCRAM check.</b> Set heater 1 to Manual at 0 %. About 15 s later the SCRAM relay closes and "Dimmer mains (zero-cross)" reads about 100 Hz. Press <b>SCRAM test</b>: it drops and the reading goes to 0. Press <b>SCRAM reset</b>: it closes again.</li>
-    <li><b>Each dimmer channel</b> with a lamp at 10–15 % in Manual, inside a guard: the lamp glows evenly with no flicker. Confirm the 4-second soft start when you raise it to 100 %. Then press <b>Run self-test</b>: the log should say "Relay self-test: SCRAM relay passed".</li>
-    <li><b>Relay wiring check, mains disconnected.</b> A continuity meter between the supply live and the dimmer's AC-IN L reads open (the relay is off without power). Trace the wire: supply L → watcher relay COM, NO (or the link) → SCRAM COM, NO → dimmer AC-IN L, with nothing bypassing the relays.</li>
-    <li><b>Link test, per heater.</b> Every other heater Off; this heater Manual 30 % for 10 minutes. Only its own zone should rise. Repeat for each heater, and whenever you move a lamp or change a link.</li>
-    <li><b>Set limits, then schedules,</b> then switch heaters to Auto. Watch the first day's target and actual on the controller's page (Zones).</li>
-    <li><b>Watcher, if fitted.</b> Flash <code>packages/viv-watcher.yaml</code> and wire its serial pair (LOLIN 42 → C3 7, C3 10 → LOLIN 18). Turn on "Independent watcher fitted" on the controller: it sends the watcher what to watch (the probes of heated zones, with their cut-offs) and the Tests page should say "Up to date". Press <b>Run self-test</b>: the log should end "watcher back, passed". Then test it for real once: set one cut-off just below that zone's temperature; the watcher should cut and the controller trip SCRAM. Reset both.</li>
-    <li><b>Nothing to tune.</b> Each heater tunes itself once it has held a flat part of its schedule, and retunes when the season or the lamp changes how much power it needs (typically ±0.5 °C of deliberate swing for 1–10 hours each time). The event log shows each start, its reason and the result. Leave "Automatic PID tuning" on.</li>
-    <li><b>In Home Assistant,</b> adopt the device and tick "Allow the device to perform Home Assistant actions". Set up jobs on the controller's page (Jobs); an alert job on "any alarm" with <code>{alarms}</code> in its message covers notifications.</li>
+    <li><b>SCRAM relay check.</b> Still with no lamps, open <b>Tests → Manual relay test</b>. Hold the relay open: "Dimmer mains (zero-cross)" reads about 0. Hold it closed: about 100 (a watcher relay already wired in ahead of it must be showing "Allowing heating", or have a link across it). This works before any zone exists; a dimmer won't close SCRAM until it's linked to a zone whose probes are reporting. Put it back to automatic (it ends itself after 30 minutes). Don't connect lamps until both readings are right.</li>
+    <li><b>Probe ports.</b> Short a spare port's pins 1 and 2 for a moment with the power on: the controller must not restart, and any other port's probe must keep reporting. Then plug a probe in and out a few times with the power on: the same must hold. If either fails, switch off before plugging or unplugging probes.</li>
+    <li><b>Probes, one new one at a time.</b> Every XY-MD02 comes set to address 1. Plug one in: under <b>Probes</b> the controller tells it the next free address from 2 up, once, and the page says "Set to address N" (or that the probe didn't confirm it). Write the address on it, unplug it, wait 5 seconds and plug in the next one: it uses its address from its next power-up, so there's no need to put it back first. Connect them all in place at the end; each should come up at its own address. Address 1 is never a zone's. Two new probes together can't be told apart. Free any address under <b>Kept for probes not plugged in</b> whose probe is gone for good. Measure 5 V at the furthest probe on each port (4.8 V or more).</li>
+    <li><b>Zones and links.</b> Add a zone for each part you want kept at a temperature, with its probe or probes, set its min and max, and tick the zones each dimmer heats (<b>Dimmers → Heats</b>). In a zone with several probes, unplug one: the page and the alarm should name it.</li>
+    <li><b>Each dimmer channel</b> with a lamp at 10–15 % in Manual, inside a guard: the lamp glows evenly with no flicker. Confirm the 4-second soft start when you raise it to 100 %. Press <b>SCRAM test</b>: the lamp goes out and the zero-cross reading falls to 0. Press <b>SCRAM reset</b>: it comes back. Then press <b>Run self-test</b>: the log should say "Relay self-test: SCRAM relay passed".</li>
+    <li><b>Link test, per dimmer.</b> Every other dimmer Off; this dimmer Manual 30 % for 10 minutes. Only its own zone should rise. Repeat for each dimmer, and whenever you move a lamp or change a link.</li>
+    <li><b>Watcher, if fitted.</b> Flash <code>packages/viv-watcher.yaml</code> and wire its serial pair (LOLIN 42 → C3 7, C3 10 → LOLIN 18). Turn on "Independent watcher fitted" on the controller: it sends the watcher what to watch (the probes of heated zones, with their cut-offs) and the Tests tab should say "Up to date". Press <b>Run self-test</b>: the log should end "watcher back, passed". Then test it for real once: lower a warm zone's max to a little below its temperature, and set that zone's watcher cut-off between the two (25 °C or more). The watcher should cut and the controller trip SCRAM. Put both settings back and reset both.</li>
+    <li><b>Set schedules,</b> then switch dimmers to Auto. Watch the first day's target and actual on the controller's page (Zones).</li>
+    <li><b>Nothing to tune.</b> Each dimmer tunes itself once it has held a flat part of its schedule, and retunes when the season or the lamp changes how much power it needs (typically ±0.5 °C of deliberate swing for 1–10 hours each time). The event log shows each start, its reason and the result. Leave "Automatic PID tuning" on.</li>
+    <li><b>In Home Assistant,</b> adopt the device and tick "Allow the device to perform Home Assistant actions". Build and install once more so it gets the entities for your zones and jobs. Set up jobs on the controller's page (Jobs); an alert job on "any alarm" with <code>{alarms}</code> in its message covers notifications.</li>
   </ol>
 </section>
 
-<p class="note">Sources for part ratings: DFRobot DFR0251 wiki (16 A, Hongfa HF152FD relay), Mean Well IRM-20-5 listings (5 V, 4 A, 85–264 V AC), XY-MD02 manuals (5–30 V supply, −40 to +60 °C). LOLIN pin positions from the S3 PRO schematic checked earlier in this project.</p>
+<p class="note">Sources for part ratings: DFRobot DFR0251 wiki (16 A, Hongfa HF152FD relay), Mean Well IRM-20-5 listings (5 V, 4 A, 85–264 V AC), XY-MD02 manuals (5–30 V supply, −40 to +60 °C). LOLIN pin positions from the S3 PRO schematic and a photo of the board's underside. Pins, timings, limits and alarm names checked against the firmware on 21 Dec 2026; zones, probes and names on 22 Dec 2026.</p>
 
 </main>
 </body>

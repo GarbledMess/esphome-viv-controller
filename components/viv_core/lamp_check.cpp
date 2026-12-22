@@ -23,17 +23,19 @@ void LampCheck::clear_faults_(const Input &in, const Log &log) {
 
 void LampCheck::update(const Input &in, uint32_t now, const Timing &t, const Log &log) {
   this->clear_faults_(in, log);
+  if (reached(now, this->next_))
+    this->next_ = 0;
 
   if (!in.usable || std::isnan(in.temp) || std::isnan(in.target)) {
     if (this->phase_ == Phase::OFF_CHECK)
-      log("Lamp check stopped (heater left Auto, self-tune or SCRAM)");
+      log("Lamp check stopped (dimmer left Auto, self-tune or SCRAM)");
     this->phase_ = Phase::WATCHING;
     return;
   }
 
   switch (this->phase_) {
     case Phase::WATCHING:
-      if (in.applied >= LAMP_CHECK_POWER && in.temp < in.target - t.lamp_shortfall && reached(now, this->next_)) {
+      if (in.applied >= LAMP_CHECK_POWER && in.temp < in.target - t.lamp_shortfall && this->next_ == 0) {
         this->phase_ = Phase::FULL_NOT_WARMING;
         this->since_ = now;
         this->temp_ = in.temp;

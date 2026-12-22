@@ -63,15 +63,6 @@ const char *readdress_text(viv_core::Readdress r) {
   }
 }
 
-/// o[key]: a number to one decimal, or null if there's none. (Not a JsonVariant parameter: o["key"]
-/// turned into a JsonVariant before the key exists is a null variant, and setting it does nothing.)
-void set_tenths(JsonObject o, const char *key, float v) {
-  if (std::isfinite(v))
-    o[key] = std::round(v * 10.0f) / 10.0f;
-  else
-    o[key] = nullptr;
-}
-
 bool answering(const viv_core::ProbePoller &p, uint8_t address) {
   return std::any_of(p.found().begin(), p.found().end(),
                      [address](const viv_core::ProbeAnswer &a) { return a.address == address && a.ok; });
@@ -150,8 +141,8 @@ void VivSchedule::probes_tick_() {
       o["name"] = nullptr;
     else
       o["name"] = name;
-    set_tenths(o, "temp", a.temperature);
-    set_tenths(o, "rh", a.humidity);
+    set_number(o, "temp", a.temperature);
+    set_number(o, "rh", a.humidity);
     const viv_core::ZoneDef *z = this->zones_.by_address(a.address);
     if (z != nullptr)
       o["zone"] = z->name;
@@ -174,8 +165,7 @@ void VivSchedule::probes_tick_() {
   re["state"] = readdress_text(p.readdress_state());
   re["from"] = p.readdress_from();
   re["to"] = p.readdress_to();
-  std::string out;
-  serializeJson(doc, out);
+  std::string out = serialize(doc);
   std::lock_guard<std::mutex> lock(this->probes_mutex_);
   this->probes_json_ = std::move(out);
   this->probes_kept_ = std::move(all);
@@ -187,9 +177,7 @@ std::string VivSchedule::probes_json() {
     return this->probes_json_;
   JsonDocument doc;  // no probe bus, or not ticked yet
   doc["available"] = false;
-  std::string out;
-  serializeJson(doc, out);
-  return out;
+  return serialize(doc);
 }
 
 std::string VivSchedule::queue_probe_scan() {
@@ -253,17 +241,21 @@ std::string VivSchedule::queue_probe_move(long from, long to) {
       return "no zone uses probe " + std::to_string(from);
     z = *now;
   }
-  z.address = static_cast<uint8_t>(to);
   const auto f = static_cast<uint8_t>(from);
-  this->defer([this, f, z]() {
-    if (!this->probes_->readdress(f, z.address)) {
+  const auto t = static_cast<uint8_t>(to);
+  std::replace(z.probes.begin(), z.probes.end(), f, t);
+  for (viv_core::ProbeChoice *c : {&z.rules.heat, &z.rules.scram})
+    if (c->address == f)
+      c->address = t;
+  this->defer([this, f, t, z]() {
+    if (!this->probes_->readdress(f, t)) {
       this->log_event("Probe move refused: another address change is still going on");
       return;
     }
-    this->move_probe_name_(f, z.address);
+    this->move_probe_name_(f, t);
     if (this->apply_zone_change("edit", z).empty())
-      this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " +
-                      std::to_string(z.address) + ", from its next power-up");
+      this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " + std::to_string(t) +
+                      ", from its next power-up");
   });
   return "";
 }

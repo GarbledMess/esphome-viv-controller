@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "jobs.h"
-#include "list_publisher.h"
 
 namespace esphome::viv_core {
 
@@ -54,15 +53,11 @@ class JobList {
   uint16_t next_id() const { return this->next_id_; }
   void set_next_id(uint16_t id) { this->next_id_ = id; }
 
-  void add_publisher(ListPublisher *p) { this->publishers_.push_back(p); }
-
  protected:
   JobDef *find_(uint16_t id);
-  void notify_(void (ListPublisher::*what)(uint16_t), uint16_t id) const;
 
   std::vector<JobDef> jobs_;
   uint16_t next_id_{1};
-  std::vector<ListPublisher *> publishers_;
 };
 
 /// A number that changes when a zone or job is added, removed or renamed: what Home Assistant's
@@ -72,14 +67,5 @@ class JobList {
 /// with none, the fingerprint is what it was before they could be named.
 uint32_t lists_fingerprint(const std::vector<jobs::Named> &zones, const std::vector<jobs::Named> &jobs,
                            const std::vector<jobs::Named> &named = {});
-
-/// The old fixed job slots, as they were stored: slot n's text and whether it was on.
-struct JobSlot {
-  std::string text;
-  bool enabled{false};
-};
-/// Puts the slots that held a job into `list`, each keeping its slot number as its id (so "job3"
-/// in another job still means the same job). Empty slots are left out. Returns how many it added.
-int import_job_slots(JobList &list, const std::vector<JobSlot> &slots);
 
 }  // namespace esphome::viv_core

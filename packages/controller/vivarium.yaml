@@ -1,4 +1,4 @@
-# What this controller has: 4 heaters (one per dimmer channel) and 4 aux relays, fixed by the
+# What this controller has: 4 dimmer channels and 4 relays, fixed by the
 # board. Zones (one per probe) and jobs are set up on the controller's page and kept on the
 # device: add, change and remove them there, with no rebuild. Hardware-independent: the hardware
 # package supplies the dimmer channels (dim<n>), relays, clocks and the probes' RS485 bus.
@@ -13,10 +13,3 @@ packages:
   aux2: !include {file: aux-relay.yaml, vars: {n: 2}}
   aux3: !include {file: aux-relay.yaml, vars: {n: 3}}
   aux4: !include {file: aux-relay.yaml, vars: {n: 4}}
-
-viv_schedule:
-  # The controller starts with no zones and no jobs: you add them on the page. Only a device that
-  # ran the firmware with fixed "Job N" slots keeps what it typed into them, once (docs/
-  # getting-started.md, "Updating from fixed zones and jobs").
-  first_boot:
-    old_job_slots: 8

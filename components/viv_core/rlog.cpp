@@ -157,9 +157,13 @@ bool read_info(FILE *f, Info &out, bool with_names) {
   return read_names(f, out, get_u16(first + 14));
 }
 
-bool matches(const Info &i, const Layout &l) {
+bool same_columns(const Info &i, const Layout &l) {
   return i.version == 2 && i.n_values == l.n_values && i.n_relays == l.n_relays && i.record_size == l.record_size &&
-         i.slots == SLOTS && i.header_size == build_header(l, true, 0).size();
+         pack_names(i.names) == pack_names(l.names);
+}
+
+bool matches(const Info &i, const Layout &l) {
+  return same_columns(i, l) && i.slots == SLOTS && i.header_size == build_header(l, true, 0).size();
 }
 
 bool create_slotted(FILE *f, const Layout &l, uint32_t day) {

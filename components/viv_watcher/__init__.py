@@ -28,7 +28,6 @@ CONF_PROBE_SILENT = "probe_silent"
 CONF_BUS_QUIET = "bus_quiet"
 CONF_HOLD_OFF = "hold_off"
 CONF_BOX = "box"
-CONF_OLD_ADDRESSES = "old_addresses"
 
 ns = cg.esphome_ns.namespace("viv_watcher")
 VivWatcher = ns.class_("VivWatcher", cg.Component, uart.UARTDevice)
@@ -61,10 +60,6 @@ CONFIG_SCHEMA = (
             ),
             cv.Optional(CONF_STATE): text_sensor.text_sensor_schema(icon="mdi:shield-check-outline"),
             cv.Optional(CONF_RESET): button.button_schema(ResetButton, icon="mdi:restart-alert"),
-            # Only read on the first boot with this firmware: the probe addresses the firmware
-            # before it watched as "Zone 1", "Zone 2"… (its probe<n>_address substitutions). Their
-            # stored cut-offs are watched until the controller sends its settings.
-            cv.Optional(CONF_OLD_ADDRESSES, default=[1, 2, 3]): cv.ensure_list(cv.int_range(min=1, max=247)),
             # Shorter delays for tests. Leave out on a real watcher.
             cv.Optional(CONF_PROBE_SILENT): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_BUS_QUIET): cv.positive_time_period_milliseconds,
@@ -109,7 +104,6 @@ async def to_code(config):
     if CONF_RESET in config:
         b = await button.new_button(config[CONF_RESET])
         cg.add(b.set_parent(var))
-    cg.add(var.set_old_addresses(config[CONF_OLD_ADDRESSES]))
     timing = [(k, config[k].total_milliseconds) for k in TIMING if k in config]
     if timing:
         cg.add(var.set_timing(cg.StructInitializer(WatchTiming, *timing)))

@@ -1,10 +1,10 @@
 // The independent watcher, on the Tests view's watcher card: how it is, whether it has the
 // latest settings, and the probes it watches (one item per zone, by name) with each one's cut-off.
-// What it watches is worked out by the controller (every zone a heater heats) and sent to the
+// What it watches is worked out by the controller (every zone a dimmer heats) and sent to the
 // watcher; only the cut-offs are set here (/api/watcher).
 
 import { postForm } from './api.js';
-import { $, fill, h } from './dom.js';
+import { $, fill, h, icon, tip } from './dom.js';
 import { getEntity } from './entities.js';
 import { makeItem, syncList } from './lists.js';
 import { app } from './state.js';
@@ -47,26 +47,24 @@ export function initWatcher(callbacks) {
 
 /** The card's own part, made once (tests.js puts it in the card). */
 export function watcherPanel() {
-  const row = (label, id) => h('div', { class: 'setting' },
-    h('span', { class: 'label' }, label),
+  const row = (label, id, help) => h('div', { class: 'setting' },
+    h('span', { class: 'label lbl' }, label, tip(help)),
     h('span', { class: 'control value', id }));
   return h('div', { class: 'watcher', id: 'watcher' },
     h('div', { class: 'settings wstatus' },
-      row('State', 'wstate'),
-      row('Allows heating', 'wallows'),
-      row('Settings', 'wsync'),
-      row('Link', 'wlink')),
+      row('State', 'wstate', 'What the watcher says it\'s doing.'),
+      row('Allows heating', 'wallows', 'Whether the watcher is letting the power through now.'),
+      row('Settings', 'wsync', 'Whether the watcher has been given the latest list of probes and cut-offs.'),
+      row('Link', 'wlink', 'How this controller talks to the watcher: by its wire, or by Wi-Fi if the wire fails.')),
     h('div', { class: 'btns' },
       h('span', { class: 'msg', id: 'wmsg', role: 'status' }),
       h('span', { class: 'sp' }),
-      h('button', { class: 'btn', id: 'wreset', onclick: resetWatcher }, 'Reset watcher')),
-    h('h4', {}, 'Watched probes'),
+      h('button', { class: 'btn', id: 'wreset', onclick: resetWatcher }, icon('reset'), 'Reset watcher')),
+    h('h4', { class: 'lbl' }, 'Watched zones', tip('The watcher looks after every zone that has a dimmer, and nothing else. If a probe is taken off the list, it keeps watching it for 15 more minutes, in case that was a mistake.')),
     h('p', { class: 'note', id: 'wnone', hidden: true },
-      'No heater heats a zone, so there is nothing to watch: the watcher allows heating.'),
-    h('ul', { class: 'items', id: 'wzones', 'aria-label': 'Watched probes' }),
-    h('p', { class: 'note', id: 'wheld', hidden: true }),
-    h('p', { class: 'note' },
-      'The watcher watches the probe of every zone a heater heats, and nothing else. A probe dropped from the list stays watched for 15 minutes, so a wrong change can\'t blind it at once.'));
+      'Nothing heats a zone, so there\'s nothing to watch, and the watcher lets the power through.'),
+    h('ul', { class: 'items', id: 'wzones', 'aria-label': 'Watched zones' }),
+    h('p', { class: 'note', id: 'wheld', hidden: true }));
 }
 
 async function resetWatcher() {
@@ -78,6 +76,7 @@ async function resetWatcher() {
 }
 
 async function saveCut(item, z, value) {
+  if (item.input.validity.badInput) return;
   const { ok, data } = await postForm('/api/watcher', { op: 'cut', zone: z.id, cut: value });
   item.msg.textContent = ok ? 'Saved' : data.error || 'Not saved';
   item.msg.className = ok ? 'msg ok' : 'msg err';
@@ -97,6 +96,7 @@ function makeZone(z) {
   });
   item.msg = h('span', { class: 'msg', role: 'status' });
   item.def = h('span', { class: 'hint' });
+  item.help = tip('');
   item.useDefault = h('button', {
     class: 'btn',
     onclick: () => {
@@ -107,7 +107,7 @@ function makeZone(z) {
   item.read = h('span', { class: 'control value' });
   item.body.append(h('div', { class: 'settings' },
     h('div', { class: 'setting' },
-      h('span', { class: 'label' }, 'Cut-off'),
+      h('span', { class: 'label lbl' }, 'Cut-off', item.help),
       item.def,
       h('span', { class: 'control' }, item.input, h('span', { class: 'unit' }, '°C'))),
     h('div', { class: 'setting' }, h('span', { class: 'label' }, 'Watcher reads'), item.read)),
@@ -118,16 +118,23 @@ function makeZone(z) {
 function updateZone(item, z, open, w) {
   item.zone = z;
   item.name.textContent = z.name;
-  item.sub.textContent = `Probe ${z.address} · cut-off ${fmt(z.cut_off)}${z.own ? '' : ' (default)'} · ${typeof z.temp === 'number' ? fmt(z.temp) : heard(z.age)}`;
+  item.sub.textContent = `cut-off ${fmt(z.cut_off)}${z.own ? '' : ' (default)'} · ${z.probes.map((p) => (typeof p.temp === 'number' ? fmt(p.temp) : heard(p.age))).join(', ')}`;
   item.setOpen(String(z.id) === open);
   item.input.min = w.cut_off_min;
   item.input.max = w.cut_off_max;
   item.input.placeholder = String(z.default);
   if (document.activeElement !== item.input) item.input.value = z.own ? String(z.cut_off) : '';
-  item.def.textContent = `Default ${fmt(z.default)}: 2 °C above where this controller trips SCRAM for it. Above the zone's max (${fmt(z.max)}), at most ${w.cut_off_max} °C.`;
+  item.def.textContent = `default ${fmt(z.default)}`;
+  item.help.dataset.tip = `The watcher cuts the power when any of this zone's probes gets this hot. The default is 2 °C above where this controller would cut it. It must be above the zone's max (${fmt(z.max)}) and at most ${w.cut_off_max} °C.`;
   item.useDefault.disabled = !z.own;
-  const applied = typeof z.applied === 'number' && z.applied !== z.cut_off ? `, cut-off there ${fmt(z.applied)}` : '';
-  item.read.textContent = `${fmt(z.temp)}, ${heard(z.age)}${applied}`;
+  fill(item.read, z.probes.map((p) => h('span', { class: 'wread' }, probeText(z, p))));
+}
+
+/** What the watcher last read from one probe, and its cut-off there if that isn't the zone's yet. */
+function probeText(z, p) {
+  const which = z.probes.length > 1 ? `Probe ${p.address}: ` : '';
+  const applied = typeof p.applied === 'number' && p.applied !== z.cut_off ? `, cut-off there ${fmt(p.applied)}` : '';
+  return `${which}${fmt(p.temp)}, ${heard(p.age)}${applied}`;
 }
 
 function syncText(w) {

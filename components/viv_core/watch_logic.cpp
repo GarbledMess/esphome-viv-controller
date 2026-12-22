@@ -48,20 +48,20 @@ bool WatchLogic::box_unread_(const std::vector<WatchedZone> &zones) const {
   });
 }
 
-/// The bus: once a probe is watched it must have been heard (start-up) and keep going. With none
-/// (no heater linked anywhere) there's nothing on it to protect, so heating isn't held up waiting
+/// The bus: while a probe must answer, it must have been heard (start-up) and keep going. With none
+/// (no heater linked anywhere, or all Off) there's nothing on it to protect, so heating isn't held up waiting
 /// for it. Returns false while it's still awaited.
 bool WatchLogic::check_bus_(const std::vector<WatchedZone> &zones, uint32_t bus_age_ms, std::string &waiting,
                             std::string &first_cut) {
-  const bool needs_bus = std::any_of(zones.begin(), zones.end(), [](const WatchedZone &z) { return z.probe; });
-  this->had_probe_ = this->had_probe_ || needs_bus;
+  const bool needs_bus =
+      std::any_of(zones.begin(), zones.end(), [](const WatchedZone &z) { return z.probe && !z.held; });
   if (bus_age_ms == NEVER) {
     if (needs_bus && waiting.empty())
       waiting = "the bus";
     return !needs_bus;
   }
-  if (bus_age_ms > this->t_.bus_quiet && this->had_probe_)
-    this->trip_("Bus quiet: the main controller has stopped polling", first_cut);
+  if (bus_age_ms > this->t_.bus_quiet && needs_bus)
+    this->trip_("Bus quiet: no probe has answered", first_cut);
   return true;
 }
 
@@ -103,6 +103,11 @@ bool WatchSet::recently_heard_(const WatchEntry &e, uint32_t now) const {
   return e.heard && now - e.last_ms <= this->t_.probe_silent;
 }
 
+/// It's silent, and until now that didn't matter.
+bool WatchSet::silent_unminded_(const WatchEntry &e, uint32_t now) const {
+  return (e.held || e.probe.may_be_silent) && !this->recently_heard_(e, now);
+}
+
 void WatchSet::load(const WatchConfig &c) {
   this->config_ = sanitised(c);
   this->entries_.clear();
@@ -118,6 +123,8 @@ void WatchSet::apply(const WatchConfig &c, uint32_t now, bool running) {
   std::vector<WatchEntry> next;
   for (const WatchProbe &p : this->config_.probes) {
     const WatchEntry *had = this->find_(p.address);
+    if (had != nullptr && !p.may_be_silent && this->silent_unminded_(*had, now))
+      had = nullptr;  // its silence matters again: as if it had just joined
     WatchEntry e = had != nullptr ? *had : WatchEntry{};
     e.probe = p;
     e.held = false;
@@ -167,7 +174,7 @@ std::vector<WatchedZone> WatchSet::zones(uint32_t now) const {
   for (const WatchEntry &e : this->entries_) {
     WatchedZone z;
     z.name = e.probe.zone;
-    z.held = e.held;
+    z.held = e.held || e.probe.may_be_silent;
     z.age_ms = e.counting ? now - e.last_ms : NEVER;
     z.temp = e.temp;
     z.cut_off = e.probe.cut_off;

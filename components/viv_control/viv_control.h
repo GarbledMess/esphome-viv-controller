@@ -5,7 +5,6 @@
 
 #include "esphome/core/defines.h"
 
-#include <array>
 #include <functional>
 #include <map>
 #include <string>
@@ -34,6 +33,8 @@
 #include "esphome/components/viv_core/controller.h"
 #include "esphome/components/viv_core/probe_poll.h"
 #include "probe_bus.h"
+#include "kept_settings.h"
+#include "probe_gaps.h"
 #include "zero_cross.h"
 
 namespace esphome {
@@ -81,7 +82,11 @@ class PidAdapter : public PidPort {
   PidAdapter(pid::PIDClimate *pid, sensor::Sensor *input) : pid_(pid), input_(input) {}
   float kp() const override { return this->pid_->get_kp(); }
   float ki() const override { return this->pid_->get_ki(); }
-  float target() const override { return this->pid_->target_temperature; }
+  /// The climate entity can be turned off in Home Assistant: then it has no target, so the
+  /// controller sets one, which turns it on again (a dimmer is switched off by its mode).
+  float target() const override {
+    return this->pid_->mode == climate::CLIMATE_MODE_HEAT ? this->pid_->target_temperature : NAN;
+  }
   void set_gains(float kp, float ki) override;
   void set_target(float target) override;
   void reset_integral() override { this->pid_->reset_integral_term(); }
@@ -89,6 +94,7 @@ class PidAdapter : public PidPort {
   void start_autotune(float noise_band, float positive, float negative) override {
     this->pid_->start_autotune(noise_band, positive, negative);
   }
+  void stop_autotune() override;
   void feed(float regulated) override { this->input_->publish_state(regulated); }
 
  protected:
@@ -220,8 +226,9 @@ class VivControl : public Component,
  protected:
   // Home Assistant actions
   void api_play_tune(std::string tune);
-  void api_set_heater_links(int32_t heater, std::vector<int32_t> zones);
+  void api_set_dimmer_links(int32_t heater, std::vector<int32_t> zones);
 
+  void restore_settings_();
   void read_inputs_(uint32_t now);
   void update_probe_use_(const Inputs &in);
   void read_zones_(Inputs &in);
@@ -243,16 +250,17 @@ class VivControl : public Component,
   Inputs in_;
   Timing timing_;
   Persistent load_();
-  void migrate_v1_(Persistent &p);
-  bool migrated_{false};
   ESPPreferenceObject pref_;                     // StoredFlags
   std::vector<ESPPreferenceObject> tune_prefs_;  // one TuneRecord per heater
+
+  KeptSettings kept_;
+  ProbeGaps gaps_;
 
   viv_schedule::VivSchedule *sched_{nullptr};
   time::RealTimeClock *clock_{nullptr};
   time::RealTimeClock *network_time_{nullptr};
   std::vector<HeaterEntities> heaters_;
-  std::vector<uint8_t> probe_addresses_;  // polled now, one per zone
+  std::vector<uint8_t> probe_addresses_;  // polled now: every zone's
   std::vector<uint8_t> probe_used_;       // of those, the ones a heater uses
   std::map<uint16_t, bool> zone_fault_;   // by zone id: its probe fault, as last logged
 #ifdef VIV_PROBE_BUS

@@ -20,7 +20,6 @@ from esphome.components import (
 from esphome.components.viv_core import entity, sections, web_section
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ADDRESS,
     CONF_ID,
     CONF_INTERNAL,
     CONF_NAME,
@@ -41,6 +40,7 @@ CONF_ZONES = "zones"
 CONF_HEATERS = "heaters"
 CONF_MIN = "min"
 CONF_MAX = "max"
+CONF_PROBES = "probes"
 CONF_OUTPUT = "output"
 CONF_SCHEDULE = "schedule"
 CONF_WEB_UI = "web_ui"
@@ -50,7 +50,6 @@ CONF_SWITCH = "switch"
 CONF_SD_CARD = "sd_card"
 CONF_JOBS = "jobs"
 CONF_FIRST_BOOT = "first_boot"
-CONF_OLD_JOB_SLOTS = "old_job_slots"
 CONF_HA_ACTION_STATUS = "ha_action_status"
 CONF_TEST_SCHEDULE = "test_schedule"
 CONF_WATCHER = "watcher"
@@ -74,9 +73,10 @@ VivSchedule = viv_schedule_ns.class_("VivSchedule", cg.PollingComponent)
 StartingZone = viv_schedule_ns.struct("StartingZone")
 HaZoneEntities = viv_schedule_ns.struct("HaZoneEntities")
 HaJobEntities = viv_schedule_ns.struct("HaJobEntities")
+HaProbeEntities = viv_schedule_ns.struct("HaProbeEntities")
 JobEnableSwitch = viv_schedule_ns.class_("JobEnableSwitch", switch.Switch)
 JobRunButton = viv_schedule_ns.class_("JobRunButton", button.Button)
-HA_ZONE_SCHEMA, HA_JOB_SCHEMA = ha_items.entity_schemas(JobEnableSwitch, JobRunButton)
+HA_ZONE_SCHEMA, HA_JOB_SCHEMA, HA_PROBE_SCHEMA = ha_items.entity_schemas(JobEnableSwitch, JobRunButton)
 WebEntry = viv_schedule_ns.class_("WebEntry", cg.Component)
 WatcherLink = viv_schedule_ns.class_("WatcherLink")
 WatcherTestSwitch = viv_schedule_ns.class_("WatcherTestSwitch", switch.Switch)
@@ -90,7 +90,7 @@ MAX_JOBS = 32
 STARTING_ZONE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_NAME): cv.All(cv.string, cv.Length(min=1, max=24)),
-        cv.Required(CONF_ADDRESS): cv.hex_int_range(min=1, max=247),
+        cv.Required(CONF_PROBES): cv.All(cv.ensure_list(cv.hex_int_range(min=1, max=247)), cv.Length(min=1, max=8)),
         cv.Optional(CONF_MIN, default=20): cv.float_range(min=5, max=50),
         cv.Optional(CONF_MAX, default=40): cv.float_range(min=20, max=55),
         cv.Optional(CONF_SCHEDULE, default=""): cv.string,
@@ -101,10 +101,11 @@ STARTING_ZONE_SCHEMA = cv.Schema(
 
 
 def _distinct_zones(zones):
-    for key in (CONF_NAME, CONF_ADDRESS):
-        seen = [str(z[key]).lower() for z in zones]
+    names = [z[CONF_NAME].lower() for z in zones]
+    probes = [a for z in zones for a in z[CONF_PROBES]]
+    for what, seen in (("name", names), ("probes", probes)):
         if len(seen) != len(set(seen)):
-            raise cv.Invalid(f"first_boot zones: each needs its own {key}")
+            raise cv.Invalid(f"first_boot zones: each needs its own {what}")
     return zones
 
 
@@ -115,9 +116,6 @@ FIRST_BOOT_SCHEMA = cv.Schema(
             cv.ensure_list(STARTING_ZONE_SCHEMA), cv.Length(max=MAX_ZONES), _distinct_zones
         ),
         cv.Optional(CONF_JOBS, default=[]): cv.All(cv.ensure_list(cv.string), cv.Length(max=MAX_JOBS)),
-        # The "Job N" slots the firmware before had (packages/controller/job.yaml): their stored
-        # text and on/off are imported once. 0 for a device that never had them.
-        cv.Optional(CONF_OLD_JOB_SLOTS, default=0): cv.int_range(min=0, max=MAX_JOBS),
     }
 )
 
@@ -204,9 +202,8 @@ def _add_ha_items(config):
     # per-item entities, and fingerprint 0, which no real list has, so the page asks for a rebuild.
     data = ha_items.read_lists(source) or {"fingerprint": 0, "zones": [], "jobs": []}
     config = dict(config)
-    config[ha_items.CONF_HA_ZONES], config[ha_items.CONF_HA_JOBS] = ha_items.item_configs(
-        data, HA_ZONE_SCHEMA, HA_JOB_SCHEMA
-    )
+    made = ha_items.item_configs(data, HA_ZONE_SCHEMA, HA_JOB_SCHEMA, HA_PROBE_SCHEMA)
+    config[ha_items.CONF_HA_ZONES], config[ha_items.CONF_HA_JOBS], config[ha_items.CONF_HA_PROBES] = made
     config[ha_items.CONF_BUILT_LISTS] = data["fingerprint"]
     config[CONF_BUILT_NAMES] = entity_names.renamed_from(data)
     return config
@@ -234,7 +231,7 @@ def _add_first_boot(var, config):
                 cg.StructInitializer(
                     StartingZone,
                     ("name", z[CONF_NAME]),
-                    ("address", z[CONF_ADDRESS]),
+                    ("probes", cg.ArrayInitializer(*z[CONF_PROBES])),
                     ("min", z[CONF_MIN]),
                     ("max", z[CONF_MAX]),
                     ("schedule", z[CONF_SCHEDULE]),
@@ -244,7 +241,6 @@ def _add_first_boot(var, config):
         )
     for job in first[CONF_JOBS]:
         cg.add(var.add_starting_job(job))
-    cg.add(var.set_old_job_slots(first[CONF_OLD_JOB_SLOTS]))
     # Ask Home Assistant to confirm each job's action, so a mistyped action or entity is reported.
     if config[CONF_HA_ACTION_STATUS] and "api" in CORE.loaded_integrations:
         cg.add_define("USE_API_HOMEASSISTANT_ACTION_RESPONSES")
@@ -340,6 +336,12 @@ async def _add_ha_entities(var, config):
             await web_section(e, "Zone entities")
         fields = [("id", z[ha_items.CONF_ITEM]), *zip(("temperature", "humidity", "target"), made, strict=True)]
         cg.add(var.add_ha_zone(cg.StructInitializer(HaZoneEntities, *fields, ("probe_fault", fault))))
+    for p in config[ha_items.CONF_HA_PROBES]:
+        made = [await sensor.new_sensor(p[k]) for k in ("temperature", "humidity")]
+        for e in made:
+            await web_section(e, "Zone entities")
+        fields = [("address", p[ha_items.CONF_ITEM]), *zip(("temperature", "humidity"), made, strict=True)]
+        cg.add(var.add_ha_probe(cg.StructInitializer(HaProbeEntities, *fields)))
     for j in config[ha_items.CONF_HA_JOBS]:
         job = j[ha_items.CONF_ITEM]
         running = await binary_sensor.new_binary_sensor(j["running"])
@@ -357,7 +359,14 @@ async def _add_ha_entities(var, config):
 WEB_DIR = Path(__file__).parent / "web"
 # Served from web/. The font is Atkinson Hyperlegible Next (SIL Open Font License, the licence
 # text is web/OFL-atkinson-hyperlegible-next.txt).
-CONTENT_TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2"}
+# The icons are Lucide's (ISC, web/ISC-lucide.txt), in one file.
+CONTENT_TYPES = {
+    ".html": "text/html",
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+}
 
 
 def _add_web_assets(var):

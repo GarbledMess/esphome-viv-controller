@@ -25,7 +25,7 @@ NO_CONTACT = "No contact with the watcher, by wire or Wi-Fi"
 def built(name: str) -> Path:
     path = HERE / f".esphome/build/{name}/.pioenvs/{name}/program"
     if not path.exists():
-        pytest.skip(f"host build not found at {path} (esphome compile tests/integration/{name[4:]}.yaml)")
+        pytest.fail(f"host build not found at {path} (esphome compile tests/integration/{name[4:]}.yaml)")
     return path
 
 
@@ -146,7 +146,8 @@ def test_wifi_takes_over_and_says_so(wire, to_watcher, to_controller, fault):
         await asyncio.sleep(12)
         zone = (await wait_link(controller, sync="in_step", wifi=True))["zones"][2]
         assert zone["cut_off"] != before
-        assert zone["applied"] == zone["cut_off"], "what the watcher itself says it holds"
+        applied = [p["applied"] for p in zone["probes"]]
+        assert applied == [zone["cut_off"]] * len(applied), "what the watcher itself says it holds, for each probe"
         # And Reset, exactly once.
         watcher.logs.clear()
         await controller.fake("watcher_reset")

@@ -9,13 +9,6 @@ using namespace esphome::viv_core;
 using jobs::Limits;
 
 namespace {
-struct Heard : ListPublisher {
-  std::vector<std::string> said;
-  void added(uint16_t id) override { this->said.push_back("added " + std::to_string(id)); }
-  void changed(uint16_t id) override { this->said.push_back("changed " + std::to_string(id)); }
-  void removed(uint16_t id) override { this->said.push_back("removed " + std::to_string(id)); }
-};
-
 JobDef job(const std::string &text, bool enabled = true) {
   JobDef j;
   j.text = text;
@@ -72,38 +65,6 @@ TEST_CASE("job list: a job another job reads can't be removed until that one cha
   CHECK(l.check_remove(fog, lim).empty());
 }
 
-TEST_CASE("job list: the old job slots are imported once, each keeping its number as its id") {
-  JobList l;
-  const std::vector<JobSlot> slots{
-      {"name=Lights;run=window;from=08:00;to=20:00;do=aux1", true},
-      {"", false},
-      {"name=Fog;run=when;if=job1;do=aux2", false},
-      {"   ", true},
-  };
-  CHECK(import_job_slots(l, slots) == 2);
-  CHECK(l.ids() == std::vector<uint16_t>{1, 3});
-  CHECK(l.find(1)->enabled);
-  CHECK_FALSE(l.find(3)->enabled);
-  CHECK(l.next_id() == 5);  // past every old slot number
-  Limits lim;
-  lim.jobs = l.named();
-  CHECK(jobs::parse_job(l.find(3)->text, lim).valid);  // "job1" still means Lights
-  CHECK(lim.jobs[0].name == "Lights");
-}
-
-TEST_CASE("job list: publishers hear of each change") {
-  JobList l;
-  Heard heard;
-  l.add_publisher(&heard);
-  uint16_t a = 0;
-  REQUIRE(l.add(job("run=always;do=aux1", false), &a).empty());
-  REQUIRE(l.set_enabled(a, true).empty());
-  REQUIRE(l.set_enabled(a, true).empty());  // no change: nothing said
-  REQUIRE(l.set_text(a, "run=always;do=aux2").empty());
-  REQUIRE(l.remove(a).empty());
-  CHECK(heard.said == std::vector<std::string>{"added 1", "changed 1", "changed 1", "removed 1"});
-}
-
 TEST_CASE("jobs engine: follows the list by id, keeping each job's state") {
   jobs::Engine e;
   e.set_ids({1, 2});
@@ -143,12 +104,12 @@ TEST_CASE("jobs engine: new limits re-read every job, so one naming a removed zo
   CHECK(e.status(0, 0) == "Error: if: e.g. z1h<60, z2t>32, alarm, !job2, ha:sensor.room_temperature<18");
 }
 
-TEST_CASE("jobs: a heater's own name in labels") {
+TEST_CASE("jobs: a dimmer's own name in labels") {
   Limits lim;
   lim.zones = {{4, "Basking"}};
   const jobs::Job j = jobs::parse_job("run=when;if=h2>50;do=aux1", lim);
   REQUIRE(j.valid);
-  CHECK(jobs::source_name(j, j.src, lim) == "Heater 2 output");
+  CHECK(jobs::source_name(j, j.src, lim) == "Dimmer 2 output");
   lim.heater_names = {"Basking lamp", "Cool end mat", "", ""};
   CHECK(jobs::source_name(j, j.src, lim) == "Cool end mat output");
 }
@@ -185,7 +146,7 @@ TEST_CASE("lists fingerprint: changes with an id or a name, not with anything el
   CHECK(f != lists_fingerprint({{1, "Hot end"}}, {{2, "Cool end"}, {1, "Lights"}}));  // a zone isn't a job
 }
 
-TEST_CASE("jobs: naming a heater or relay changes the lists' fingerprint; no names leaves it as it was") {
+TEST_CASE("jobs: naming a dimmer or relay changes the lists' fingerprint; no names leaves it as it was") {
   const std::vector<jobs::Named> zones{{1, "Hot end"}};
   const std::vector<jobs::Named> js{{3, "Lights"}};
   const uint32_t before = lists_fingerprint(zones, js);

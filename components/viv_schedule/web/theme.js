@@ -1,6 +1,6 @@
 // Dark by default; the header button switches to light, remembered in this browser.
 
-import { $ } from './dom.js';
+import { $, fill, h, icon } from './dom.js';
 
 const KEY = 'viv-theme';
 
@@ -24,7 +24,7 @@ function apply(light) {
   const root = document.documentElement;
   if (light) root.dataset.theme = 'light';
   else delete root.dataset.theme;
-  $('#theme').textContent = light ? 'Dark mode' : 'Light mode';
+  fill($('#theme'), icon(light ? 'moon' : 'sun'), h('span', {}, light ? 'Dark mode' : 'Light mode'));
 }
 
 /** Applies the remembered theme; `redraw` repaints whatever reads the colours (the charts). */

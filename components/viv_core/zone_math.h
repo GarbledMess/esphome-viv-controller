@@ -2,6 +2,7 @@
 // How a heater sees the zones it's linked to: limits for the output stage, and the single
 // temperature/target pair its PID regulates on.
 
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -11,11 +12,12 @@ namespace esphome::viv_core {
 
 /// One zone as the heaters see it this instant.
 struct ZoneReading {
-  float temp;    ///< NAN if no reading
+  float temp;    ///< what the heating follows, NAN if no reading
   float target;  ///< NAN if no schedule
   float min;
   float max;
-  bool fresh;  ///< reporting recently and not stuck
+  bool fresh;        ///< its probes report, or others stand in for a lost one
+  float scram{NAN};  ///< what its max is compared with; NAN: temp
 };
 
 /// Linked to zone `zone`.

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #include "zone_guard.h"
 #include "zone_list.h"
@@ -10,7 +11,7 @@
 namespace esphome::viv_core::watch {
 
 static_assert(CUT_OFF_MAX == TRIP_CEILING, "the watcher's top cut-off is the controller's SCRAM ceiling");
-static_assert(MAX_WATCHED == MAX_ZONES, "the watcher can watch every zone");
+static_assert(MAX_WATCHED == MAX_ZONES, "the watcher can watch every zone's probes");
 
 namespace {
 
@@ -38,19 +39,20 @@ uint32_t tenths(float v) { return static_cast<uint32_t>(static_cast<int32_t>(std
 
 bool printable(char c) { return static_cast<unsigned char>(c) >= 0x20 && c != 0x7F; }
 
-std::string clean_name(const std::string &name, uint8_t address) {
-  std::string out;
-  for (const char c : name)
-    if (printable(c) && out.size() < WATCH_NAME_MAX)
-      out += c;
-  return out.empty() ? "Probe " + std::to_string(address) : out;
+/// At most `max` bytes of `s`, never part of a character (UTF-8): Home Assistant drops the connection over one.
+std::string cut_text(const std::string &s, size_t max) {
+  if (s.size() <= max)
+    return s;
+  while (max > 0 && (static_cast<unsigned char>(s[max]) & 0xC0U) == 0x80U)
+    max--;
+  return s.substr(0, max);
 }
 
-bool heated(const ZoneList &zones, uint16_t id) {
-  for (int h = 0; h < zones.heaters(); h++)
-    if (zones.linked(h, id))
-      return true;
-  return false;
+std::string clean_name(const std::string &name, uint8_t address) {
+  std::string out;
+  std::copy_if(name.begin(), name.end(), std::back_inserter(out), printable);
+  out = cut_text(out, WATCH_NAME_MAX);
+  return out.empty() ? "Probe " + std::to_string(address) : out;
 }
 
 }  // namespace
@@ -69,6 +71,13 @@ float zone_cut_off(const ZoneDef &z, float scram_margin) {
   return std::isnan(z.watch_cut) ? default_cut_off(z.max, scram_margin) : clamp_cut_off(z.watch_cut);
 }
 
+float probe_cut_off(const ZoneDef &z, uint8_t address, float scram_margin) {
+  const ProbeChoice &follows = z.rules.scram;
+  const bool counts =
+      follows.pick == ProbePick::HOTTEST || (follows.pick == ProbePick::ONE && follows.address == address);
+  return counts || !std::isnan(z.watch_cut) ? zone_cut_off(z, scram_margin) : CUT_OFF_MAX;
+}
+
 WatchConfig sanitised(const WatchConfig &c) {
   WatchConfig out;
   out.box_cut_off = clamp_box_cut_off(c.box_cut_off);
@@ -77,7 +86,7 @@ WatchConfig sanitised(const WatchConfig &c) {
         std::any_of(out.probes.begin(), out.probes.end(), [&p](const WatchProbe &q) { return q.address == p.address; });
     if (p.address < PROBE_ADDRESS_MIN || p.address > PROBE_ADDRESS_MAX || repeated || out.probes.size() >= MAX_WATCHED)
       continue;
-    out.probes.push_back({p.address, clean_name(p.zone, p.address), clamp_cut_off(p.cut_off)});
+    out.probes.push_back({p.address, clean_name(p.zone, p.address), clamp_cut_off(p.cut_off), p.may_be_silent});
   }
   std::sort(out.probes.begin(), out.probes.end(),
             [](const WatchProbe &a, const WatchProbe &b) { return a.address < b.address; });
@@ -90,6 +99,7 @@ uint32_t fingerprint(const WatchConfig &c) {
     h = mix(h, p.address);
     h = mix(h, p.zone);
     h = mix(h, tenths(p.cut_off));
+    h = mix(h, p.may_be_silent ? 1U : 0U);
   }
   return mix(h, tenths(c.box_cut_off));
 }
@@ -104,6 +114,7 @@ WatchRecord to_record(const WatchConfig &c) {
     WatchRecord::Probe &p = r.probes[i];
     p.address = safe.probes[i].address;
     p.cut_off10 = static_cast<int16_t>(std::lround(safe.probes[i].cut_off * 10.0f));
+    r.may_be_silent |= static_cast<uint16_t>((safe.probes[i].may_be_silent ? 1U : 0U) << i);
     safe.probes[i].zone.copy(p.zone, WATCH_NAME_MAX);
   }
   return r;
@@ -116,19 +127,31 @@ bool from_record(const WatchRecord &r, WatchConfig &c) {
   out.box_cut_off = static_cast<float>(r.box_cut_off10) / 10.0f;
   for (int i = 0; i < r.count; i++) {
     const WatchRecord::Probe &p = r.probes[i];
-    out.probes.push_back(
-        {p.address, std::string(p.zone, strnlen(p.zone, WATCH_NAME_MAX)), static_cast<float>(p.cut_off10) / 10.0f});
+    out.probes.push_back({p.address, std::string(p.zone, strnlen(p.zone, WATCH_NAME_MAX)),
+                          static_cast<float>(p.cut_off10) / 10.0f, ((r.may_be_silent >> i) & 1U) != 0});
   }
   c = sanitised(out);
   return true;
 }
 
-WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off) {
+std::string watch_name(const ZoneDef &z, uint8_t address) {
+  if (z.probes.size() < 2)
+    return z.name;
+  const std::string number = " #" + std::to_string(address);
+  return cut_text(z.name, WATCH_NAME_MAX - number.size()) + number;
+}
+
+WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
+                              const std::vector<uint8_t> &may_be_silent) {
   WatchConfig c;
   c.box_cut_off = clamp_box_cut_off(box_cut_off);
-  for (const ZoneDef &z : zones.zones())
-    if (heated(zones, z.id))
-      c.probes.push_back({z.address, z.name, zone_cut_off(z, scram_margin)});
+  for (const ZoneDef &z : zones.zones()) {
+    if (!zones.heated(z.id))
+      continue;
+    for (const uint8_t a : z.probes)
+      c.probes.push_back({a, watch_name(z, a), probe_cut_off(z, a, scram_margin),
+                          std::find(may_be_silent.begin(), may_be_silent.end(), a) != may_be_silent.end()});
+  }
   return sanitised(c);
 }
 

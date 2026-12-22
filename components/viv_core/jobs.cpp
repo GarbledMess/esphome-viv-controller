@@ -79,8 +79,8 @@ bool parse_float(const std::string &s, float &out) {
   return end != nullptr && *end == '\0' && std::isfinite(out);
 }
 
-/// HH:MM -> minute of day (24:00 = 00:00).
-bool parse_hhmm(const std::string &s, int &m) {
+/// HH:MM -> minute of day; 24:00 is `midnight`.
+bool parse_hhmm(const std::string &s, int &m, int midnight = 0) {
   const std::string t = trim(s);
   int h = 0;
   int mi = 0;
@@ -89,7 +89,7 @@ bool parse_hhmm(const std::string &s, int &m) {
     return false;
   if (h < 0 || h > 24 || mi < 0 || mi > 59 || (h == 24 && mi != 0))
     return false;
-  m = (h * 60 + mi) % MINUTES_PER_DAY;
+  m = h == 24 ? midnight : h * 60 + mi;
   return true;
 }
 
@@ -116,28 +116,19 @@ bool parse_duration(const std::string &s, uint32_t unit_s, uint32_t &out) {
     t.pop_back();
   }
   float v = 0;
-  if (!parse_float(t, v) || v < 0 || v > static_cast<float>(MAX_DURATION_S))
+  if (!parse_float(t, v) || v < 0 || v * static_cast<float>(mult) > static_cast<float>(MAX_DURATION_S))
     return false;
   out = static_cast<uint32_t>(lroundf(v * static_cast<float>(mult)));
   return true;
 }
 
-/// "7" -> 7, if it's 1..max (one or two digits).
-bool parse_index(const std::string &digits, int max, int &n) {
-  if (digits.empty() || digits.size() > 2 ||
-      !std::all_of(digits.begin(), digits.end(), [](char c) { return isdigit(static_cast<unsigned char>(c)); }))
-    return false;
-  n = std::stoi(digits);
-  return n >= 1 && n <= max;
-}
-
-/// "12" -> 12: a zone or job id, 1..65535 (up to five digits).
-bool parse_id(const std::string &digits, int &n) {
+/// "12" -> 12, if it's 1..max (up to five digits: a zone or job id by default).
+bool parse_id(const std::string &digits, int &n, int max = UINT16_MAX) {
   if (digits.empty() || digits.size() > 5 ||
       !std::all_of(digits.begin(), digits.end(), [](char c) { return isdigit(static_cast<unsigned char>(c)); }))
     return false;
   n = std::stoi(digits);
-  return n >= 1 && n <= UINT16_MAX;
+  return n >= 1 && n <= max;
 }
 
 bool has_id(const std::vector<Named> &list, int id) {
@@ -154,7 +145,7 @@ std::string name_in(const std::vector<Named> &list, int id, const char *prefix) 
 
 /// Points "x=y,x=y": time-of-day x "08:00=70,20:00=85" or numeric "0=30,3=100", sorted by input.
 template <typename X>
-bool parse_points(const std::string &text, bool by_time, std::vector<std::pair<X, float>> &out) {
+bool parse_points(const std::string &text, bool by_time, std::vector<std::pair<X, float>> &out, int end_of_day = 0) {
   for (const std::string &p : split(text, ',')) {
     std::string xs;
     std::string ys;
@@ -164,7 +155,7 @@ bool parse_points(const std::string &text, bool by_time, std::vector<std::pair<X
     if (!split_pair(p, xs, ys, true) || !parse_float(ys, y))
       return false;
     if (by_time) {
-      if (!parse_hhmm(xs, m))
+      if (!parse_hhmm(xs, m, end_of_day))
         return false;
       x = static_cast<float>(m);
     } else if (!parse_float(xs, x)) {
@@ -228,7 +219,15 @@ bool parse_ha(const std::string &t, Job &j, Source &s, std::string &err) {
   return true;
 }
 
-/// z<N>t, z<N>h, z<N>d (zone temperature, humidity, above target), h<N> (heater output),
+/// "<now>N" (relay2, d1), or as jobs written by earlier firmware have it ("<before>N": aux2, h1).
+bool parse_output(const std::string &t, const char *now, const char *before, int count, int &n) {
+  for (const std::string prefix : {now, before})
+    if (starts_with(t, prefix.c_str()) && parse_id(t.substr(prefix.size()), n, count))
+      return true;
+  return false;
+}
+
+/// z<N>t, z<N>h, z<N>d (zone temperature, humidity, above target), d<N> (dimmer output; h<N> before),
 /// job<N> (running), alarm, scram.
 bool parse_source(const std::string &raw, const Limits &lim, Source &s) {
   const std::string t = lower(trim(raw));
@@ -249,7 +248,7 @@ bool parse_source(const std::string &raw, const Limits &lim, Source &s) {
     s = {Src::JOB, n};
     return true;
   }
-  if (starts_with(t, "h") && parse_index(t.substr(1), lim.heaters, n)) {
+  if (parse_output(t, "d", "h", lim.heaters, n)) {
     s = {Src::HEAT, n - 1};
     return true;
   }
@@ -356,8 +355,8 @@ bool parse_times(const Fields &f, Job &j, std::string &err) {
     return true;
   uint32_t s = 0;
   if (!parse_duration(field(f, "every"), SECONDS_PER_MINUTE, s) || s < SECONDS_PER_MINUTE ||
-      s % SECONDS_PER_MINUTE != 0) {
-    err = "every: whole minutes, at least 1";
+      s % SECONDS_PER_MINUTE != 0 || s > MINUTES_PER_DAY * SECONDS_PER_MINUTE) {
+    err = "every: whole minutes, 1 to 1440 (a day)";
     return false;
   }
   j.every = static_cast<int>(s / SECONDS_PER_MINUTE);
@@ -528,7 +527,7 @@ bool parse_level_source(const std::string &src, const Limits &lim, Job &j, std::
   if (parse_any_source(src, lim, j, j.level_src, err) && !is_flag(j.level_src.kind))
     return true;
   if (err.empty())
-    err = "source is time, a zone reading (z1t, z1h, z1d), a heater (h1) or ha:entity";
+    err = "source is time, a zone reading (z1t, z1h, z1d), a dimmer (d1) or ha:entity";
   err = "level: " + err;
   return false;
 }
@@ -550,7 +549,7 @@ bool parse_level(const Fields &f, const Limits &lim, Job &j, std::string &err) {
   const bool by_time = src == "time";
   if (!parse_level_source(src, lim, j, err))
     return false;
-  if (!parse_points(level.substr(colon + 1), by_time, j.level_pts) || j.level_pts.size() < 2) {
+  if (!parse_points(level.substr(colon + 1), by_time, j.level_pts, MINUTES_PER_DAY) || j.level_pts.size() < 2) {
     err = by_time ? "level: at least two time points, e.g. 07:00=0,08:00=100"
                   : "level: at least two points, e.g. 0=30,3=100";
     return false;
@@ -634,12 +633,12 @@ bool parse_target(const Fields &f, const Limits &lim, Job &j, std::string &err) 
     j.target = Target::HA;
   } else if (d == "sound") {
     j.target = Target::SOUND;
-  } else if (starts_with(d, "aux") && parse_index(d.substr(3), lim.aux, n)) {
+  } else if (parse_output(d, "relay", "aux", lim.aux, n)) {
     j.target = Target::AUX;
     j.aux = n - 1;
   } else {
-    err = d.empty() ? "do is missing (an aux relay, ha, or sound)"
-                    : "do: an aux relay (aux1 to aux" + std::to_string(lim.aux) + "), ha, or sound";
+    err = d.empty() ? "do is missing (a relay, ha, or sound)"
+                    : "do: a relay (relay1 to relay" + std::to_string(lim.aux) + "), ha, or sound";
     return false;
   }
   if (!parse_sound(f, j, err) || !parse_data(f, j, err))
@@ -711,7 +710,7 @@ std::vector<Named> numbered(const char *prefix, int n) {
 /// What heater `h` (0-based) is called: its own name, or "Heater <h + 1>".
 static std::string heater_label(const Limits &limits, int h) {
   const bool named = h < static_cast<int>(limits.heater_names.size()) && !limits.heater_names[h].empty();
-  return named ? limits.heater_names[h] : "Heater " + std::to_string(h + 1);
+  return named ? limits.heater_names[h] : "Dimmer " + std::to_string(h + 1);
 }
 
 std::string source_name(const Job &j, const Source &s, const Limits &limits) {
@@ -868,9 +867,12 @@ void Engine::set_def(int i, const std::string &text) {
     return;
   if (this->set_[i] && text == this->text_[i])
     return;  // republished unchanged: keep its state
+  const bool same = this->text_[i] == text;
   this->set_[i] = true;
   this->text_[i] = text;
   this->jobs_[i] = parse_job(text, this->limits_);
+  if (same)
+    return;  // only read again because a zone or job was renamed: keep its state
   auto &s = this->st_[i];
   s.cond = false;
   s.max_latched = false;
@@ -884,10 +886,12 @@ void Engine::set_enabled(int i, bool en) {
 }
 
 void Engine::run_now(int i, uint32_t now_ms) {
-  if (i < 0 || i >= this->n_ || !this->jobs_[i].valid)
+  if (i < 0 || i >= this->n_ || !this->jobs_[i].valid || !this->st_[i].enabled)
     return;
   auto &s = this->st_[i];
-  const uint32_t len = this->jobs_[i].for_s ? this->jobs_[i].for_s : RUN_NOW_DEFAULT_S;
+  uint32_t len = this->jobs_[i].for_s ? this->jobs_[i].for_s : RUN_NOW_DEFAULT_S;
+  if (this->jobs_[i].max_s != 0)
+    len = std::min(len, this->jobs_[i].max_s);
   if (!s.running)
     this->start_(i, now_ms, "run now", len);
   s.manual = true;
@@ -1065,22 +1069,38 @@ void Engine::advance_(int i, uint32_t now, const Want &w) {
   State &s = this->st_[i];
   if (!w.level)
     s.max_latched = false;
-  if (s.running)
+  if (s.running) {
     this->stop_if_done_(i, now, w);
-  else if (w.event && s.resting)
+  } else if (w.event && s.resting) {
     s.note = w.reason + " skipped: resting";
-  else if (w.event || (w.level && !s.resting && !s.max_latched))
+    s.last_event = -1;  // it may still run within this minute
+  } else if (w.event || (w.level && !s.resting && !s.max_latched)) {
     this->start_(i, now, w.reason, this->jobs_[i].for_s);  // for_s set: a pulse, repeated after rest while wanted
+  }
+}
+
+/// A "Run now", once it has had its time: it stops, or carries on if the job is wanted on anyway.
+void Engine::end_run_now_(int i, uint32_t now, const Want &w) {
+  State &s = this->st_[i];
+  if (static_cast<int32_t>(now - s.end) < 0)
+    return;
+  if (!w.level || this->jobs_[i].for_s != 0) {
+    this->stop_(i, now, "run-now time up");
+    return;
+  }
+  s.manual = false;
+  s.end = 0;
 }
 
 /// A running job: stops when its run-now or pulse time is up, at max run, or when no longer wanted.
 void Engine::stop_if_done_(int i, uint32_t now, const Want &w) {
   const Job &j = this->jobs_[i];
   State &s = this->st_[i];
+  if (s.end == 0 && j.for_s != 0)  // for= added while it was running
+    s.end = deadline(now, j.for_s);
   const bool pulse_over = s.end != 0 && static_cast<int32_t>(now - s.end) >= 0;
   if (s.manual) {
-    if (pulse_over)
-      this->stop_(i, now, "run-now time up");
+    this->end_run_now_(i, now, w);
   } else if (j.max_s && now - s.since >= j.max_s * 1000) {
     s.max_latched = w.level;
     this->stop_(i, now, "max run reached");
@@ -1095,10 +1115,14 @@ void Engine::stop_if_done_(int i, uint32_t now, const Want &w) {
   }
 }
 
-/// Level jobs, while running: send again whenever the level has moved by "step".
+/// Level jobs, while running: send again whenever the level has moved by "step", or got to an end of its line.
 void Engine::send_level_(int i, uint32_t now, float level) {
   const State &s = this->st_[i];
-  if (std::isnan(level) || fabsf(level - s.sent_level) < this->jobs_[i].step || now - s.sent_ms < LEVEL_RESEND_MS)
+  if (std::isnan(level) || level == s.sent_level)
+    return;
+  const auto &line = this->jobs_[i].level_pts;
+  const bool at_end = !line.empty() && (level == line.front().second || level == line.back().second);
+  if ((!at_end && fabsf(level - s.sent_level) < this->jobs_[i].step) || now - s.sent_ms < LEVEL_RESEND_MS)
     return;
   char why[32];
   snprintf(why, sizeof(why), "level %.0f", level);

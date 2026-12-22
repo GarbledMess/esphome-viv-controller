@@ -19,28 +19,40 @@
       <span class="sp"></span>
       <button class="status offline" id="status" aria-live="polite" aria-expanded="false" aria-controls="alarms" disabled>Connecting</button>
       <div class="tools">
-        <button class="btn icon" id="theme" aria-pressed="false">Light mode</button>
-        <a class="btn icon" href="/?entities" id="devsettings">All entities</a>
+        <button class="btn icon" id="theme"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#sun"></use></svg><span>Light mode</span></button>
+        <a class="btn icon" href="/?entities=1" id="devsettings" title="The plain list of everything on this controller, made by ESPHome"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#external"></use></svg><span>ESPHome page</span></a>
       </div>
     </div>
     <nav class="views" role="tablist" aria-label="Views" id="viewtabs">
-      <a href="#overview" role="tab" id="tab-overview" data-tab="overview" aria-controls="view-overview">Overview</a>
-      <a href="#zones" role="tab" id="tab-zones" data-tab="zones" aria-controls="view-zones">Zones</a>
-      <a href="#probes" role="tab" id="tab-probes" data-tab="probes" aria-controls="view-probes">Probes</a>
-      <a href="#heaters" role="tab" id="tab-heaters" data-tab="heaters" aria-controls="view-heaters">Heaters</a>
-      <a href="#aux" role="tab" id="tab-aux" data-tab="aux" aria-controls="view-aux">Aux relays</a>
-      <a href="#jobs" role="tab" id="tab-jobs" data-tab="jobs" aria-controls="view-jobs">Jobs</a>
-      <a href="#tests" role="tab" id="tab-tests" data-tab="tests" aria-controls="view-tests">Tests</a>
-      <a href="#settings" role="tab" id="tab-settings" data-tab="settings" aria-controls="view-settings">Settings</a>
-      <a href="#logs" role="tab" id="tab-logs" data-tab="logs" aria-controls="view-logs">Logs</a>
+      <a href="#overview" role="tab" id="tab-overview" data-tab="overview" aria-controls="view-overview"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#overview"></use></svg><span>Overview</span></a>
+      <a href="#zones" role="tab" id="tab-zones" data-tab="zones" aria-controls="view-zones"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#zone"></use></svg><span>Zones</span></a>
+      <a href="#probes" role="tab" id="tab-probes" data-tab="probes" aria-controls="view-probes"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#probe"></use></svg><span>Probes</span></a>
+      <a href="#dimmers" role="tab" id="tab-dimmers" data-tab="dimmers" aria-controls="view-dimmers"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#dimmer"></use></svg><span>Dimmers</span></a>
+      <a href="#relays" role="tab" id="tab-relays" data-tab="relays" aria-controls="view-relays"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#relay"></use></svg><span>Relays</span></a>
+      <a href="#jobs" role="tab" id="tab-jobs" data-tab="jobs" aria-controls="view-jobs"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#job"></use></svg><span>Jobs</span></a>
+      <a href="#tests" role="tab" id="tab-tests" data-tab="tests" aria-controls="view-tests"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#test"></use></svg><span>Tests</span></a>
+      <a href="#settings" role="tab" id="tab-settings" data-tab="settings" aria-controls="view-settings"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#settings"></use></svg><span>Settings</span></a>
+      <a href="#logs" role="tab" id="tab-logs" data-tab="logs" aria-controls="view-logs"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#log"></use></svg><span>Logs</span></a>
     </nav>
   </header>
 
+  <div class="danger-note" id="dangernote" hidden>
+    <div>
+      <svg class="i" aria-hidden="true"><use href="/ui/icons.svg#warning"></use></svg>
+      <div>
+        <h2>Danger: mains electricity and heat</h2>
+        <p>This is a home-made controller, not a certified product. A mistake in building it, wiring it, setting it up or in this software can cause electric shock, fire, and the injury or death of people and animals.</p>
+        <p>You use it entirely at your own risk, and you alone are responsible for anything that goes wrong. Never rely on it as the only protection: fit a separate thermostat or cut-out, and a smoke alarm. If you aren't competent with mains wiring, get a qualified electrician.</p>
+        <button class="btn danger" id="dangerok">I understand</button>
+      </div>
+    </div>
+  </div>
+
   <div class="banner" id="banner" hidden>
     <div>
-      <b id="bannertitle">SCRAM tripped</b>
+      <b id="bannertitle">SCRAM tripped</b><span class="q" tabindex="0" data-tip="SCRAM is the emergency stop: it has cut the power to every dimmer and relay. Find out why before you reset it."></span>
       <p id="bannertext"></p>
-      <button class="btn danger" id="bannerreset">Reset SCRAM</button>
+      <button class="btn danger" id="bannerreset"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#reset"></use></svg>Reset SCRAM</button>
     </div>
   </div>
 
@@ -61,11 +73,11 @@
           <div class="settings" id="ovstatus"></div>
         </div>
         <div class="card">
-          <h3>Heaters</h3>
+          <h3>Dimmers</h3>
           <div class="lamps" id="kpis"></div>
         </div>
         <div class="card">
-          <h3>Aux relays</h3>
+          <h3>Relays</h3>
           <div class="lamps" id="ovrelays"></div>
         </div>
         <div class="card">
@@ -78,30 +90,31 @@
     <!-- Zones ------------------------------------------------------------------------------>
     <section id="view-zones" role="tabpanel" aria-labelledby="tab-zones" data-view="zones" hidden>
       <div class="view-head">
-        <h2>Zones</h2>
-        <p>One per probe. Open a zone to see its day, edit its schedule, look back over its history or change its settings.</p>
+        <h2>Zones</h2><span class="q" tabindex="0" data-tip="A zone is an area you want held at a temperature, such as a basking spot. Each has one or more probes, a schedule, and a lowest and highest temperature."></span>
         <span class="sp"></span>
         <span class="st" id="zcount"></span>
-        <button class="btn pri" id="zadd">Add zone</button>
+        <button class="btn pri" id="zadd"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#plus"></use></svg>Add zone</button>
       </div>
-      <p class="note" id="zhanote" role="status" hidden>Home Assistant doesn't have these changes yet: rebuild and install from ESPHome. <span class="tip" tabindex="0" data-tip="Home Assistant's entities for each zone and job are made when the firmware is built, from the lists then. The controller already uses the changes; until a rebuild, a new zone or job has no entities and a removed one's stop reporting.">Why</span></p>
+      <p class="note" id="zhanote" role="status" hidden>Home Assistant doesn't have these changes yet: rebuild and install from ESPHome. <span class="q" tabindex="0" data-tip="The controller is already using your changes. Home Assistant only finds out about new, renamed or removed zones and jobs when the firmware is rebuilt."></span></p>
       <div class="card" id="znew" hidden>
         <h3>New zone</h3>
         <div class="jg zone-form">
           <label>Name<input type="text" id="znname" maxlength="24" placeholder="e.g. Basking spot"></label>
-          <label><span class="tip" tabindex="0" data-tip="The probe's Modbus address, 2–247 (the Probes tab lists them; 1 is where new probes arrive).">Probe address</span><input type="number" id="znaddr" min="2" max="247" step="1"></label>
+          <div class="field wide"><span class="lbl">Probes <span class="q" tabindex="0" data-tip="Tick the probes that measure this zone. With several, the zone can still be controlled if one fails."></span></span>
+            <div class="picker" id="znprobes"></div>
+          </div>
           <label>Min (°C)<input type="number" id="znmin" min="5" max="50" step="0.5" value="20"></label>
           <label>Max (°C)<input type="number" id="znmax" min="20" max="55" step="0.5" value="40"></label>
         </div>
-        <p class="note">It starts with the first zone's schedule and no heater: choose the heaters that heat it under Heaters.</p>
+        <p class="note">It starts with a copy of the first zone's schedule, and nothing heating it. Choose its dimmers under Dimmers.</p>
         <div class="btns">
           <button class="btn" id="zncancel">Cancel</button>
           <span class="sp"></span>
           <span class="msg" id="znmsg"></span>
-          <button class="btn pri" id="znsave">Add zone</button>
+          <button class="btn pri" id="znsave"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#plus"></use></svg>Add zone</button>
         </div>
       </div>
-      <p class="msg" id="zempty" hidden>No zones yet. Add one for each probe.</p>
+      <p class="msg" id="zempty" hidden>No zones yet. Add one for each area you want to control.</p>
       <ul class="items" id="zonelist" aria-label="Zones"></ul>
       <div class="park" id="zpark" hidden>
         <div id="zdetail">
@@ -123,53 +136,56 @@
             </div>
 
             <div class="card">
-              <h3>Limits</h3>
+              <h3>Limits</h3><span class="q" tabindex="0" data-tip="The lowest and highest temperatures this zone should ever reach. Change them under Settings."></span>
               <div class="figures" id="figures"></div>
-              <h4>Heated by</h4>
+              <h4>Probes</h4><span class="q" tabindex="0" data-tip="What each of this zone's probes reads now. By default the heating follows the hottest."></span>
+              <div class="lamps" id="zreadings"></div>
+              <h4>Heated by</h4><span class="q" tabindex="0" data-tip="The dimmers heating this zone now, and how hard each is working."></span>
               <div class="lamps" id="zheaters"></div>
             </div>
             <div class="card wide">
               <div class="card-head">
-                <h3>Schedule</h3>
+                <h3>Schedule</h3><span class="q" tabindex="0" data-tip="The target through the day. Each row moves to a new temperature and holds it until the next."></span>
                 <span class="sp"></span>
                 <span class="msg" id="msg"></span>
               </div>
               <table class="stack sched">
                 <thead>
                   <tr>
-                    <th><span class="tip" tabindex="0" data-tip="When this step starts.">From</span></th>
-                    <th><span class="tip" tabindex="0" data-tip="The target it moves to. Targets always stay between the zone's min and 1 °C below its max.">Move to (°C)</span></th>
-                    <th><span class="tip" tabindex="0" data-tip="Step: at once. Linear: a straight line. Smooth: an S-curve. Ease-in: starts slowly, like a sunrise. Ease-out: settles gently.">Ramp style</span></th>
-                    <th><span class="tip" tabindex="0" data-tip="How long the move takes. 0 is at once.">Ramp (min)</span></th>
+                    <th><span class="lbl">From <span class="q" tabindex="0" data-tip="The time this step starts."></span></span></th>
+                    <th><span class="lbl">Move to (°C) <span class="q" tabindex="0" data-tip="The new target. It's always kept between the zone's min and 1 °C below its max."></span></span></th>
+                    <th><span class="lbl">Ramp style <span class="q" tabindex="0" data-tip="How it gets there. Step: at once. Linear: steadily. Smooth: gently at both ends. Ease-in: slowly at first, like a sunrise. Ease-out: slowing at the end."></span></span></th>
+                    <th><span class="lbl">Ramp (min) <span class="q" tabindex="0" data-tip="How long the change takes. 0 is at once."></span></span></th>
                     <th><span class="vh">Remove</span></th>
                   </tr>
                 </thead>
                 <tbody id="rows"></tbody>
               </table>
               <div class="btns">
-                <button class="btn" id="add">Add step</button>
-                <button class="btn" id="copy">Copy to all zones</button>
+                <button class="btn" id="add"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#plus"></use></svg>Add step</button>
+                <button class="btn" id="copy"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#copy"></use></svg>Copy to all zones</button>
                 <span class="sp"></span>
-                <button class="btn" id="revert">Revert</button>
-                <button class="btn pri" id="save">Save schedule</button>
+                <button class="btn" id="revert"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#undo"></use></svg>Revert</button>
+                <button class="btn pri" id="save"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#save"></use></svg>Save schedule</button>
               </div>
             </div>
           </div>
           <div id="zp-history" role="tabpanel" aria-labelledby="ztab-history" hidden>
           <div class="grid two zone-history">
             <div class="card">
-              <h3 id="histhead">Last 24 hours</h3>
+              <h3 id="histhead">Last 24 hours</h3><span class="q" tabindex="0" data-tip="Kept in memory, so it starts again after a restart."></span>
               <canvas id="chist" role="img" aria-label="Temperature and target, last 24 hours"></canvas>
               <div class="legend">
                 <span><i class="sw acc"></i>Temperature</span>
                 <span><i class="sw mute"></i>Target</span>
+                <span id="histprobes" class="probes"></span>
               </div>
               <canvas id="cout" role="img" aria-label="Lamp outputs, last 24 hours"></canvas>
               <div class="legend" id="outleg"></div>
             </div>
 
             <div class="card">
-              <h3 id="longhead">Long-term history</h3>
+              <h3 id="longhead">Long-term history</h3><span class="q" tabindex="0" data-tip="Read from the SD card, which needs to have been in at the time."></span>
               <div class="btns tight">
                 <select id="lr" aria-label="Period">
                   <option value="7">Last 7 days</option>
@@ -182,12 +198,12 @@
               </div>
               <canvas id="clong" role="img" aria-label="Long-term history"></canvas>
               <div class="legend" id="longleg"></div>
-              <h4><span class="tip" tabindex="0" data-tip="Finds the days a reading went above or below a value. Open a day to see it minute by minute.">Search the last year</span></h4>
+              <h4><span class="lbl">Search the last year <span class="q" tabindex="0" data-tip="Finds the days a reading went above or below a number. Open a day to see it minute by minute."></span></span></h4>
               <div class="btns tight">
                 <select id="qn" aria-label="Reading"></select>
                 <select id="qop" aria-label="Above or below"><option value="&gt;">above</option><option value="&lt;">below</option></select>
                 <input type="number" id="qv" step="0.5" value="40" aria-label="Value">
-                <button class="btn" id="qgo">Search</button>
+                <button class="btn" id="qgo"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#search"></use></svg>Search</button>
               </div>
               <div id="qres" class="msg"></div>
               <div id="qspan" class="msg"></div>
@@ -198,15 +214,25 @@
             <div class="card">
               <div class="jg zone-form">
                 <label>Name<input type="text" id="zsname" maxlength="24"></label>
-                <label><span class="tip" tabindex="0" data-tip="The probe's Modbus address, 2–247. A new address is treated as a lost probe until a probe answers on it: the heaters on this zone stay at 0 until then.">Probe address</span><input type="number" id="zsaddr" min="2" max="247" step="1"></label>
-                <label><span class="tip" tabindex="0" data-tip="Below this, the heaters on this zone run flat out until it's 0.5 °C above.">Min (°C)</span><input type="number" id="zsmin" min="5" max="50" step="0.5"></label>
-                <label><span class="tip" tabindex="0" data-tip="Heaters on this zone throttle to 0 over the last 1 °C below it. SCRAM trips at max plus the SCRAM margin (58 °C at most).">Max (°C)</span><input type="number" id="zsmax" min="20" max="55" step="0.5"></label>
+                <label><span class="lbl">Min (°C) <span class="q" tabindex="0" data-tip="If the zone is colder than this, its dimmers go to full power until it is 0.5 °C above it."></span></span><input type="number" id="zsmin" min="5" max="50" step="0.5"></label>
+                <label><span class="lbl">Max (°C) <span class="q" tabindex="0" data-tip="The dimmers turn down as the zone gets within 1 °C of this, and are off by the time it gets there. If it still climbs past this by the SCRAM margin, all power is cut."></span></span><input type="number" id="zsmax" min="20" max="55" step="0.5"></label>
               </div>
+              <fieldset class="probe-rules">
+                <legend>Probes</legend>
+                <div class="picker" id="zsprobes"></div>
+                <div class="jg" id="zsrules">
+                  <label><span class="lbl">Heating follows <span class="q" tabindex="0" data-tip="Which reading the dimmers hold at the target. Hottest is the safest choice, as it keeps the hottest spot at the target."></span></span><select id="zsheat"></select></label>
+                  <label><span class="lbl">SCRAM follows <span class="q" tabindex="0" data-tip="Which reading is compared with the max, and cuts all power if it goes too far over."></span></span><select id="zsscram"></select></label>
+                  <label><span class="lbl">If one probe fails <span class="q" tabindex="0" data-tip="What happens when a probe stops answering or sticks at one number. You always get an alarm."></span></span><select id="zslost"><option value="stand_in">Carry on with the rest</option><option value="stop">Stop heating this zone</option></select></label>
+                  <label id="lgap"><span class="lbl">Only if they're within (°C) <span class="q" tabindex="0" data-tip="If the failed probe was hotter than the rest by more than this at any time in the last day, they can't stand in for it and the zone stops heating. While they do stand in, its spot could be hotter than this page shows by up to this much."></span></span><input type="number" id="zsgap" min="1" max="20" step="0.5"></label>
+                </div>
+                <p class="msg err" id="zsscramwarn" hidden>With SCRAM on anything but the hottest probe, one spot can overheat without the power being cut.</p>
+              </fieldset>
               <div class="btns">
-                <button class="btn danger" id="zsremove">Remove zone</button>
+                <button class="btn danger" id="zsremove"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#trash"></use></svg>Remove zone</button>
                 <span class="sp"></span>
                 <span class="msg" id="zsmsg"></span>
-                <button class="btn pri" id="zssave">Save zone</button>
+                <button class="btn pri" id="zssave"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#save"></use></svg>Save zone</button>
               </div>
             </div>
           </div>
@@ -217,16 +243,15 @@
     <!-- Probes ----------------------------------------------------------------------------->
     <section id="view-probes" role="tabpanel" aria-labelledby="tab-probes" data-view="probes" hidden>
       <div class="view-head">
-        <h2>Probes</h2>
-        <p>Every probe on the bus, and which zone uses it. Plug in a new probe and the controller gives it the next free address: unplug it and plug it back in to finish, then add it as a zone. Plug new probes in one at a time.</p>
+        <h2>Probes</h2><span class="q" tabindex="0" data-tip="Every temperature and humidity probe plugged into the controller. Plug new ones in one at a time: each is given an address (a number of its own), which it starts using once you unplug it and plug it back in. Then add it to a zone."></span>
       </div>
       <div class="grid">
         <div class="card">
           <div class="card-head">
-            <h3>On the bus</h3>
+            <h3>Plugged in</h3><span class="q" tabindex="0" data-tip="Probes that are answering now, or have since the controller started."></span>
             <span class="st" id="pcount"></span>
             <span class="sp"></span>
-            <button class="btn pri" id="pfind">Find probes</button>
+            <button class="btn pri" id="pfind"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#search"></use></svg>Find probes</button><span class="q" tabindex="0" data-tip="Looks for probes at every possible address, 1 to 247. It takes about a minute and a half, and heating carries on."></span>
           </div>
           <div id="pprogress" role="status" hidden>
             <progress id="pbar" max="247" value="0"></progress>
@@ -235,52 +260,49 @@
           <p class="msg" id="pmsg" aria-live="polite"></p>
           <p class="note" id="pre" role="status" hidden></p>
           <ul class="items" id="probelist" aria-label="Probes on the bus"></ul>
-          <p class="msg" id="pnone" hidden>Nothing found yet. New probes show up here by themselves within a few seconds, and so do probes this controller has had before. Find probes asks every address up to 247, which takes about a minute and a half.</p>
+          <p class="msg" id="pnone" hidden>Nothing found yet. New probes show up here by themselves within a few seconds of being plugged in. For any other, press Find probes.</p>
           <p class="msg err" id="pnobus" hidden>This build has no probe bus.</p>
         </div>
         <div class="card" id="pkept" hidden>
-          <div class="card-head"><h3>Kept for probes not plugged in</h3></div>
-          <p class="note">These addresses aren't given to a new probe, so a probe on the shelf never finds another at its address. Free one only if its probe is gone for good.</p>
+          <div class="card-head"><h3>Addresses kept for other probes</h3><span class="q" tabindex="0" data-tip="Addresses belonging to probes that aren't plugged in now. They're kept so two probes never end up with the same one. Only free an address if its probe is gone for good."></span></div>
           <ul class="kept-list" id="pkeptlist" aria-label="Addresses kept for probes not plugged in"></ul>
           <p class="msg" id="pkeptmsg" aria-live="polite"></p>
         </div>
       </div>
     </section>
 
-    <!-- Heaters ---------------------------------------------------------------------------->
-    <section id="view-heaters" role="tabpanel" aria-labelledby="tab-heaters" data-view="heaters" hidden>
+    <!-- Dimmers ---------------------------------------------------------------------------->
+    <section id="view-dimmers" role="tabpanel" aria-labelledby="tab-dimmers" data-view="dimmers" hidden>
       <div class="view-head">
-        <h2>Heaters</h2>
-        <p>One per dimmer channel. Open one for its mode, the zones it heats and its tuning.</p>
+        <h2>Dimmers</h2><span class="q" tabindex="0" data-tip="The controller has four dimmers. Each turns a heat lamp up and down to keep its zones at the right temperature."></span>
       </div>
-<p class="note" id="hhanote" role="status" hidden>Home Assistant doesn't have the new names yet: rebuild and install from ESPHome. <span class="tip" tabindex="0" data-tip="Home Assistant's entities for each heater and aux relay are named after it when the firmware is built. The controller already uses the new name; after a rebuild Home Assistant has entities under it, and the old ones are left unavailable (remove them there).">Why</span></p>
-      <ul class="items" id="heaterlist" aria-label="Heaters"></ul>
+      <p class="note" id="dhanote" role="status" hidden>Home Assistant doesn't have the new names yet: rebuild and install from ESPHome. <span class="q" tabindex="0" data-tip="The controller is already using the new names. After a rebuild Home Assistant has new entries under them, and you can delete the old ones there."></span></p>
+      <ul class="items" id="dimmerlist" aria-label="Dimmers"></ul>
     </section>
 
-    <!-- Aux relays ------------------------------------------------------------------------->
-    <section id="view-aux" role="tabpanel" aria-labelledby="tab-aux" data-view="aux" hidden>
+    <!-- Relays ------------------------------------------------------------------------->
+    <section id="view-relays" role="tabpanel" aria-labelledby="tab-relays" data-view="relays" hidden>
       <div class="view-head">
-        <h2>Aux relays</h2>
-        <p>One per relay on the board. Jobs switch them; open one to switch it by hand or see its use.</p>
+        <h2>Relays</h2><span class="q" tabindex="0" data-tip="The controller has four relays: on/off switches for things like lights, foggers and pumps. Jobs switch them, or you can switch them by hand. They all go off if SCRAM trips."></span>
       </div>
-<p class="note" id="ahanote" role="status" hidden>Home Assistant doesn't have the new names yet: rebuild and install from ESPHome. <span class="tip" tabindex="0" data-tip="Home Assistant's entities for each heater and aux relay are named after it when the firmware is built. The controller already uses the new name; after a rebuild Home Assistant has entities under it, and the old ones are left unavailable (remove them there).">Why</span></p>
-      <ul class="items" id="auxlist" aria-label="Aux relays"></ul>
+      <p class="note" id="rhanote" role="status" hidden>Home Assistant doesn't have the new names yet: rebuild and install from ESPHome. <span class="q" tabindex="0" data-tip="The controller is already using the new names. After a rebuild Home Assistant has new entries under them, and you can delete the old ones there."></span></p>
+      <ul class="items" id="relaylist" aria-label="Relays"></ul>
     </section>
 
     <!-- Jobs ------------------------------------------------------------------------------->
     <section id="view-jobs" role="tabpanel" aria-labelledby="tab-jobs" data-view="jobs" hidden>
       <div class="view-head">
-        <h2>Jobs</h2>
-        <p>Lights, foggers, rain, watering, fans and alerts, on a timer or a reading. Jobs on an aux relay run on the controller with or without Home Assistant.</p>
+        <h2>Jobs</h2><span class="q" tabindex="0" data-tip="A job switches something for you, on a timer or when a reading changes: lights, foggers, rain, fans or alerts. Jobs on a relay keep working without Home Assistant."></span>
       </div>
-      <p class="note" id="jhanote" role="status" hidden>Home Assistant doesn't have these changes yet: rebuild and install from ESPHome. <span class="tip" tabindex="0" data-tip="Home Assistant's entities for each zone and job are made when the firmware is built, from the lists then. The controller already uses the changes; until a rebuild, a new zone or job has no entities and a removed one's stop reporting.">Why</span></p>
+      <p class="note" id="jhanote" role="status" hidden>Home Assistant doesn't have these changes yet: rebuild and install from ESPHome. <span class="q" tabindex="0" data-tip="The controller is already using your changes. Home Assistant only finds out about new, renamed or removed zones and jobs when the firmware is rebuilt."></span></p>
       <div class="card">
         <div class="card-head">
           <h3>Your jobs</h3>
           <span class="st" id="jcount"></span>
           <span class="sp"></span>
-          <button class="btn pri" id="jadd">Add job</button>
+          <button class="btn pri" id="jadd"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#plus"></use></svg>Add job</button>
         </div>
+        <p class="msg err" id="jfail" role="status"></p>
         <ul class="items" id="jobs" aria-label="Jobs"></ul>
         <p class="msg" id="jempty" hidden>No jobs yet. Add one for lights, a fogger, rain, a fan or an alert.</p>
         <div id="jpark" hidden>
@@ -298,12 +320,12 @@
                     <option value="always">All the time</option>
                   </select>
                 </label>
-                <div class="field" id="lwin"><span class="tip" tabindex="0" id="winhint" data-tip="">Between</span>
+                <div class="field" id="lwin"><span class="lbl">Between <span class="q" id="winhint" tabindex="0" data-tip=""></span></span>
                   <span><input type="time" id="jfrom" aria-label="From"> and <input type="time" id="jto" aria-label="To"></span>
                 </div>
                 <label id="lat">At<input type="text" id="jat" placeholder="08:00, 13:00, 18:30"></label>
                 <label id="levery">Every (minutes)<input type="number" id="jevery" min="1" max="1440"></label>
-                <div class="field" id="lif"><span class="tip" tabindex="0" id="ifhint" data-tip="">When</span>
+                <div class="field" id="lif"><span class="lbl">When <span class="q" id="ifhint" tabindex="0" data-tip=""></span></span>
                   <span>
                     <select id="jsrc" aria-label="Reading"></select>
                     <input type="text" id="jha" aria-label="Home Assistant entity" placeholder="sensor.room_temperature">
@@ -311,52 +333,52 @@
                     <input type="text" id="jthr" aria-label="Threshold" placeholder="60 or 08:00=70, 20:00=85">
                   </span>
                 </div>
-                <label id="lhys"><span class="tip" tabindex="0" data-tip="How far back past the threshold the reading must go before the job stops. Blank for the default.">Hysteresis</span><input type="number" id="jhys" step="0.5" min="0" placeholder="default"></label>
+                <label id="lhys"><span class="lbl">Stop margin <span class="q" tabindex="0" data-tip="How far back the reading must go before the job stops, so it doesn't keep switching on and off. Leave blank for the usual amount."></span></span><input type="number" id="jhys" step="0.5" min="0" placeholder="default"></label>
               </div>
             </fieldset>
             <fieldset>
               <legend>How long</legend>
               <div class="jg">
-                <div class="field" id="lfor"><span class="tip" tabindex="0" id="forhint" data-tip="">Each run lasts</span>
+                <div class="field" id="lfor"><span class="lbl">Each run lasts <span class="q" id="forhint" tabindex="0" data-tip=""></span></span>
                   <span><input type="number" id="jfor" min="1" step="1" aria-label="Run length">
                     <select id="jforu" aria-label="Unit"><option value="s">seconds</option><option value="m">minutes</option></select></span>
                 </div>
-                <label>Longest run (min)<input type="number" id="jmax" min="0" step="1" placeholder="no limit"></label>
-                <label>Rest between runs (min)<input type="number" id="jrest" min="0" step="0.5" placeholder="none"></label>
+                <label><span class="lbl">Longest run (min) <span class="q" tabindex="0" data-tip="Stops the job after this long, even if its reason to run is still there."></span></span><input type="number" id="jmax" min="0" step="1" placeholder="no limit"></label>
+                <label><span class="lbl">Rest between runs (min) <span class="q" tabindex="0" data-tip="The least time off before it can run again."></span></span><input type="number" id="jrest" min="0" step="0.5" placeholder="none"></label>
               </div>
             </fieldset>
             <fieldset>
               <legend>What it does</legend>
               <div class="jg">
-                <label><span class="tip" tabindex="0" data-tip="Home Assistant jobs need &quot;Allow the device to perform Home Assistant actions&quot; ticked for this device in Home Assistant.">Switches</span>
+                <label><span class="lbl">Switches <span class="q" tabindex="0" data-tip="What the job turns on and off. For something in Home Assistant, first tick &quot;Allow the device to perform Home Assistant actions&quot; for this controller in Home Assistant."></span></span>
                   <select id="jdo"></select>
                 </label>
-                <label><span class="tip" tabindex="0" data-tip="Played on the buzzer when the job starts: chirp, chime, alert, scram, or an RTTTL tune. Blank for none.">Start sound</span>
+                <label><span class="lbl">Start sound <span class="q" tabindex="0" data-tip="Played on the buzzer, if one is fitted: chirp, chime, alert, scram, or a ringtone in RTTTL format. Leave blank for none."></span></span>
                   <input type="text" id="jsound" placeholder="none"></label>
                 <label class="ha">Home Assistant entity
                   <input type="text" id="jent" placeholder="switch.viv1_fogger"></label>
-                <label class="ha"><span class="tip" tabindex="0" data-tip="Blank: homeassistant.turn_on on the entity.">Action at start</span><input type="text" id="jstart" placeholder="automatic"></label>
-                <label class="ha"><span class="tip" tabindex="0" data-tip="Blank: the matching turn_off. none for no action.">Action at end</span>
+                <label class="ha"><span class="lbl">Action at start <span class="q" tabindex="0" data-tip="The Home Assistant action to run when the job starts. Leave blank to simply turn the entity on."></span></span><input type="text" id="jstart" placeholder="automatic"></label>
+                <label class="ha"><span class="lbl">Action at end <span class="q" tabindex="0" data-tip="The action to run when the job ends. Leave blank to turn the entity off, or type none to do nothing."></span></span>
                   <input type="text" id="jstop" placeholder="automatic"></label>
-                <label class="ha"><span class="tip" tabindex="0" data-tip="Worked out continuously while it runs and sent as {level} whenever it moves by the step, e.g. brightness_pct={level}.">Send a level</span>
+                <label class="ha"><span class="lbl">Send a level <span class="q" tabindex="0" data-tip="A number that changes while the job runs, such as a brightness that follows the time of day. Use it in Data below as {level}."></span></span>
                   <select id="jlsrc"></select>
                 </label>
                 <label class="ha jl" id="ljlha">Level from entity<input type="text" id="jlha" placeholder="sensor.outdoor_temperature"></label>
-                <label class="ha jl"><span class="tip" tabindex="0" data-tip="input=level pairs, comma separated. In between, the level follows a straight line.">Level points</span><input type="text" id="jlpts"></label>
+                <label class="ha jl"><span class="lbl">Level points <span class="q" tabindex="0" data-tip="Pairs such as 07:00=0, 08:00=100. In between, the level moves steadily from one to the next."></span></span><input type="text" id="jlpts"></label>
                 <label class="ha jl">Send again when it moves by
                   <input type="number" id="jlstep" min="0.1" step="0.5" placeholder="1"></label>
-                <label class="ha wide"><span class="tip" tabindex="0" data-tip="One key=value per line. {value}, {level}, {name}, {job} and {alarms} are filled in when it's sent.">Data</span>
+                <label class="ha wide"><span class="lbl">Data <span class="q" tabindex="0" data-tip="Extra details for the action, one per line, such as brightness_pct=50. {value}, {level}, {name}, {job} and {alarms} are filled in for you."></span></span>
                   <textarea id="jdata" rows="3" placeholder="message=Reptiles: {alarms}"></textarea></label>
               </div>
             </fieldset>
-            <label class="raw"><span class="tip" tabindex="0" data-tip="The job as one line of text, as the controller stores it. Edit it here if you prefer: the fields above follow.">As text</span>
+            <label class="raw"><span class="lbl">As text <span class="q" tabindex="0" data-tip="The whole job written as one line, handy for copying. If you change it here, the boxes above follow."></span></span>
               <textarea id="jraw" rows="2" maxlength="255"></textarea></label>
             <div class="btns">
               <button class="btn" id="jcancel">Cancel</button>
-              <button class="btn danger" id="jclear">Remove job</button>
+              <button class="btn danger" id="jclear"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#trash"></use></svg>Remove job</button>
               <span class="sp"></span>
               <span class="msg" id="jmsg"></span>
-              <button class="btn pri" id="jsave">Save job</button>
+              <button class="btn pri" id="jsave"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#save"></use></svg>Save job</button>
             </div>
           </div>
         </div>
@@ -366,8 +388,7 @@
     <!-- Tests ------------------------------------------------------------------------------>
     <section id="view-tests" role="tabpanel" aria-labelledby="tab-tests" data-view="tests" hidden>
       <div class="view-head">
-        <h2>Tests</h2>
-        <p>The checks the controller runs on itself, what each one does, and its settings. Changes save as you make them.</p>
+        <h2>Tests</h2><span class="q" tabindex="0" data-tip="Checks the controller runs on itself to catch faults early. Open one to see how it is and change its settings. Changes save as you make them."></span>
       </div>
       <div class="items" id="testcards">
         <div class="card" id="selftest">
@@ -375,7 +396,7 @@
             <h3>Relay self-test</h3>
             <span class="chip" id="proofchip">–</span>
           </div>
-          <p class="what">Sets the lamps to 0, opens the SCRAM relay (and the watcher's, if fitted), checks mains really goes, then closes them. Heat and aux outputs are off for 15–35 s, so pick a quiet time.</p>
+          <p class="what">Checks that the emergency cut-off really can cut the power. It turns everything off, opens the SCRAM relay (and the watcher's, if fitted), checks that the mains has gone, then closes them again. The dimmers and relays are off for 15–35 seconds, so pick a quiet time.</p>
           <div class="jg">
             <label>How often
               <select id="tmode">
@@ -388,14 +409,14 @@
             <div class="field wide" id="ldays"><span>On</span>
               <span class="days" id="tdays"></span>
             </div>
-            <label id="lcron"><span class="tip" tabindex="0" data-tip="minute hour day-of-month month day-of-week, e.g. 30 3 * * 0 for 03:30 on Sundays, or 0 12 1 * * for noon on the 1st of each month. The minute must be a single number.">Cron</span><input type="text" id="tcron" maxlength="64" placeholder="0 12 * * *"></label>
+            <label id="lcron"><span class="lbl">Cron <span class="q" tabindex="0" data-tip="Five parts: minute, hour, day of month, month, day of week. For example 30 3 * * 0 is 03:30 on Sundays, and 0 12 1 * * is noon on the 1st of each month. The minute must be a single number."></span></span><input type="text" id="tcron" maxlength="64" placeholder="7 12 * * *"></label>
           </div>
           <div class="btns">
             <span class="msg" id="tdesc"></span>
             <span class="sp"></span>
             <span class="msg" id="tmsg"></span>
-            <button class="btn" id="trun">Run now</button>
-            <button class="btn pri" id="tsave">Save schedule</button>
+            <button class="btn" id="trun"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#play"></use></svg>Run now</button>
+            <button class="btn pri" id="tsave"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#save"></use></svg>Save schedule</button>
           </div>
           <div class="result" id="proofresult"></div>
         </div>
@@ -405,8 +426,7 @@
     <!-- Settings ------------------------------------------------------------------------>
     <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
       <div class="view-head">
-        <h2>Settings</h2>
-        <p>Everything else the controller has, in groups. Changes save as you make them.</p>
+        <h2>Settings</h2><span class="q" tabindex="0" data-tip="Everything that isn't on another tab, in groups. Changes save as you make them."></span>
       </div>
       <ul class="items" id="settinglist" aria-label="Settings"></ul>
     </section>
@@ -421,6 +441,7 @@
       </div>
       <div class="card" id="lp-events" role="tabpanel" aria-labelledby="ltab-events">
         <div class="logbar">
+          <span class="q" tabindex="0" data-tip="What the controller has done lately: alarms, trips, switching and changes. Older events are on the SD card."></span>
           <input type="search" id="efilter" placeholder="Filter" aria-label="Filter the events">
           <span class="st" id="ecount"></span>
         </div>
@@ -428,6 +449,7 @@
       </div>
       <div class="card" id="lp-device" role="tabpanel" aria-labelledby="ltab-device" hidden>
         <div class="logbar">
+          <span class="q" tabindex="0" data-tip="Technical messages from inside the controller, for finding faults. Only since you opened this page, up to 500 lines."></span>
           <input type="search" id="dfilter" placeholder="Filter" aria-label="Filter the device log">
           <select id="dlevel" aria-label="Level">
             <option value="E">Errors</option>
@@ -435,25 +457,36 @@
             <option value="I" selected>Info and above</option>
             <option value="D">Everything</option>
           </select>
-          <button class="btn" id="dpause" aria-pressed="false">Pause</button>
-          <button class="btn" id="dclear">Clear</button>
+          <button class="btn" id="dpause" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#pause"></use></svg><span>Pause</span></button>
+          <button class="btn" id="dclear"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#clear"></use></svg>Clear</button>
           <span class="st" id="dcount"></span>
         </div>
         <ol class="loglines" id="devlog" aria-label="Device log, newest first"></ol>
-        <p class="note">Live from the controller since this page was opened, newest first; the last 500 lines are kept.</p>
       </div>
       <div class="card" id="lp-sd" role="tabpanel" aria-labelledby="ltab-sd" hidden>
         <div class="kpis" id="sdk"></div>
-        <h4>Log files</h4>
-        <div id="files" class="files msg">–</div>
+        <p class="msg" id="nofiles" hidden></p>
+        <section class="files" id="filedays" hidden>
+          <h4>Readings, day by day</h4><span class="q" tabindex="0" data-tip="One file for each day, with a line for every minute: each zone's temperature, humidity and target, how hard each dimmer was working, and which relays were on."></span>
+          <table class="stack"><thead><tr><th>Day</th><th><span class="lbl">Spreadsheet <span class="q" tabindex="0" data-tip="Opens in Excel, Google Sheets or LibreOffice."></span></span></th><th><span class="lbl">Original <span class="q" tabindex="0" data-tip="The file exactly as it is on the card. You only need it for a backup, or for the rlog2csv tool."></span></span></th><th class="num">Size</th></tr></thead><tbody></tbody></table>
+        </section>
+        <section class="files" id="filemonths" hidden>
+          <h4>Events, month by month</h4><span class="q" tabindex="0" data-tip="A plain list of what happened and when: alarms, SCRAM trips and resets, relays switching, changes to zones, schedules, jobs and names, and restarts."></span>
+          <table class="stack"><thead><tr><th>Month</th><th>Text file</th><th class="num">Size</th></tr></thead><tbody></tbody></table>
+        </section>
+        <section class="files" id="fileothers" hidden>
+          <h4>Other files</h4><span class="q" tabindex="0" data-tip="Files on the card that this controller didn't make, or doesn't recognise."></span>
+          <table class="stack"><thead><tr><th>Name</th><th>File</th><th class="num">Size</th></tr></thead><tbody></tbody></table>
+        </section>
       </div>
       <div class="card" id="lp-relays" role="tabpanel" aria-labelledby="ltab-relays" hidden>
         <table>
-          <thead><tr><th>Relay</th><th>State</th><th class="num">Switch-ons</th><th class="num">On-time (h)</th></tr></thead>
+          <thead><tr><th>Relay</th><th>State</th><th class="num"><span class="lbl">Times switched on <span class="q" tabindex="0" data-tip="Counted since the relay statistics began. Relays wear out with switching, so a very high number is a reason to replace one."></span></span></th><th class="num">Hours on</th></tr></thead>
           <tbody id="relays"></tbody>
         </table>
       </div>
     </section>
   </main>
+  <footer class="foot"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#warning"></use></svg><p>Home-made mains equipment: use it at your own risk. You alone are responsible for anything that goes wrong. <button class="link" id="dangershow">Read the full warning</button></p></footer>
 </body>
 </html>

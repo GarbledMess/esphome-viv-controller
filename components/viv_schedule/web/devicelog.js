@@ -1,7 +1,7 @@
 // The device log (Logs > Device log): ESPHome's log lines, live from /events, newest first, with a
 // level and a text filter. The last 500 lines are kept.
 
-import { $, fill, h, pad } from './dom.js';
+import { $, fill, h, icon, pad } from './dom.js';
 import { onLog } from './live.js';
 
 const KEEP = 500;
@@ -57,7 +57,7 @@ export function initDeviceLog() {
   $('#dpause').onclick = () => {
     paused = !paused;
     $('#dpause').setAttribute('aria-pressed', paused ? 'true' : 'false');
-    $('#dpause').textContent = paused ? 'Resume' : 'Pause';
+    fill($('#dpause'), icon(paused ? 'play' : 'pause'), h('span', {}, paused ? 'Resume' : 'Pause'));
     renderDeviceLog();
   };
 }

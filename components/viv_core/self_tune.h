@@ -27,17 +27,6 @@ struct TuneRecord {
   uint32_t day{0};  ///< UTC day number, 0 = unknown
 };
 
-/// A tune record as firmware before unlimited zones stored it: zone and peer heaters as 8-bit
-/// masks, links 0xFF = never tuned. Read once so an update doesn't make every heater retune.
-struct TuneRecordV1 {
-  uint8_t links{0xFF};
-  uint8_t peers{0};
-  float hold{0.0f};
-  float target{0.0f};
-  uint32_t day{0};
-};
-TuneRecord upgrade(const TuneRecordV1 &old);
-
 struct TuneSituation {
   uint32_t links;  ///< fingerprint of its zone links now
   uint32_t peers;  ///< fingerprint of the Auto heaters sharing its zones now

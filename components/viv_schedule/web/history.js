@@ -3,7 +3,7 @@
 import { getJson } from './api.js';
 import { bounds, clearChart, dayLabel, dayTicks, drawChart, gaps, hourTicks, ymd } from './chart.js';
 import { $, cssVar, fill, h, legendItem, pad, setOptions, show } from './dom.js';
-import { app } from './state.js';
+import { app, probeClass, probeColumn, probeLabel, probesApart } from './state.js';
 
 const HALF_DAY = 43200;
 const DAILY_GAP = 129600;  // 1.5 days
@@ -15,13 +15,22 @@ let shownKey = '';
 /** pairs: [colour name from style.css (warn, mute, cool, ink), label] */
 const legend = (pairs) => fill($('#longleg'), pairs.map(([colour, label]) => legendItem(colour, label)));
 
+/** A logged value as people know it: a probe's by its name, if it has one ("Probe 5 temperature"). */
+function spoken(column) {
+  const [, address, what] = /^Probe (\d+) (temperature|humidity)$/.exec(column) || [];
+  const probe = app.state.zones.flatMap((z) => z.probes).find((p) => p.address === Number(address));
+  return probe && probe.name ? `${probe.name} ${what} (probe ${address})` : column;
+}
+
 function setValueNames(names, count) {
-  if (!names || valueNames) return;
-  valueNames = names.slice(0, count);
+  const all = [...new Set([...names.slice(0, count), ...(valueNames || [])])];
+  if (all.length === valueNames?.length) return;
+  const first = !valueNames;
+  valueNames = all;
   const select = $('#qn');
-  setOptions(select, valueNames.map((n) => [n, n]));
+  setOptions(select, valueNames.map((n) => [n, spoken(n)]));
   const i = valueNames.indexOf(`${app.state.zones[app.zone].name} temperature`);
-  if (i >= 0) select.selectedIndex = i;
+  if (first && i >= 0) select.selectedIndex = i;
 }
 
 /** Columns `wanted` from /api/logdata days, as [time, value] lists. */
@@ -45,29 +54,31 @@ function showEmpty(message) {
   clearChart($('#clong'));
 }
 
-async function detailedRange(days, temperature, target) {
+async function detailedRange(days, temperature, target, probes) {
   const reply = await getJson(`/api/logdata?days=${days}&step=${days <= 7 ? 5 : 15}`);
-  const [temp, targ] = columns(reply, [temperature, target]);
-  if (!temp.length) return null;
+  const [temp, targ, ...own] = columns(reply, [temperature, target, ...probes.map(probeColumn)]);
+  if (!temp.some(([, v]) => v !== null)) return null;
   const limit = reply.step * 60 * 3;
   return {
     series: [
       { pts: gaps(targ, limit), c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
-      { pts: gaps(temp, limit), c: cssVar('--heat'), w: 1.6 },
+      { pts: gaps(temp, limit), c: cssVar('--heat'), w: 2 },
+      ...own.map((pts, i) => ({ pts: gaps(pts, limit), c: cssVar(`--${probeClass(i)}`), w: 1.2 })),
     ],
-    legend: [['acc', 'Temperature'], ['mute', 'Target']],
+    legend: [['acc', 'Temperature'], ['mute', 'Target'], ...probes.map((p, i) => [probeClass(i), probeLabel(p)])],
     x0: temp[0][0],
     x1: temp[temp.length - 1][0],
     message: `${temp.length} points, every ${reply.step} min`,
   };
 }
 
-async function dailyRange(days, temperature, target) {
+async function dailyRange(days, temperature, target, probes) {
   const reply = await getJson(`/api/logsummary?days=${days}`);
   let names = [];
   const highs = [];
   const lows = [];
   const targets = [];
+  const own = probes.map(() => []);
   for (const day of reply.days) {
     if (day.names) {
       ({ names } = day);
@@ -81,6 +92,7 @@ async function dailyRange(days, temperature, target) {
       lows.push([noon, day.min[a]]);
     }
     if (b >= 0) targets.push([noon, day.max[b]]);
+    probes.forEach((p, i) => own[i].push([noon, day.max[names.indexOf(probeColumn(p))] ?? null]));
   }
   if (!highs.length) return null;
   return {
@@ -88,8 +100,10 @@ async function dailyRange(days, temperature, target) {
       { pts: gaps(targets, DAILY_GAP), c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
       { pts: gaps(highs, DAILY_GAP), c: cssVar('--heat'), w: 1.8 },
       { pts: gaps(lows, DAILY_GAP), c: cssVar('--cool'), w: 1.8 },
+      ...own.map((pts, i) => ({ pts: gaps(pts, DAILY_GAP), c: cssVar(`--${probeClass(i)}`), w: 1.2 })),
     ],
-    legend: [['acc', 'Daily max'], ['cool', 'Daily min'], ['mute', 'Highest target']],
+    legend: [['acc', 'Daily max'], ['cool', 'Daily min'], ['mute', 'Highest target'],
+      ...probes.map((p, i) => [probeClass(i), `${probeLabel(p)} max`])],
     x0: highs[0][0] - HALF_DAY,
     x1: highs[highs.length - 1][0] + HALF_DAY,
     message: `${highs.length} days`,
@@ -99,7 +113,8 @@ async function dailyRange(days, temperature, target) {
 export async function loadLongTerm(force = false) {
   if (!app.state) return;
   const days = +$('#lr').value;
-  const key = `${days}/${app.zone}`;
+  const probes = probesApart(app.state.zones[app.zone]);
+  const key = [days, app.zone, ...probes.map(probeColumn)].join('/');
   if (!force && (app.dayView || key === shownKey)) return;
   shownKey = key;
   app.dayView = false;
@@ -113,9 +128,10 @@ export async function loadLongTerm(force = false) {
   const target = `${z.name} target`;
   $('#longmsg').textContent = 'Loading…';
   try {
-    const view = days <= 30 ? await detailedRange(days, temperature, target) : await dailyRange(days, temperature, target);
+    const view = days <= 30 ? await detailedRange(days, temperature, target, probes) : await dailyRange(days, temperature, target, probes);
+    if (key !== shownKey) return;  // another zone or period since
     if (!view) {
-      showEmpty('No logged data in this period yet');
+      showEmpty('Nothing logged under this name in this period yet. If you\'ve renamed the zone, its earlier history is under the old name: search for it below.');
       return;
     }
     const all = view.series.flatMap((s) => s.pts.map((p) => p[1])).concat([z.min, z.max]);
@@ -176,7 +192,7 @@ async function showDay(day, name, above, threshold) {
     hlines: [{ y: threshold, c: cssVar('--ink') }],
     series: [{ pts: gaps(points, MERGE_GAP), c: cssVar('--heat'), w: 1.6 }],
   });
-  legend([['acc', `${name}, ${dayLabel(ymd(day))}`], ['ink', 'Threshold']]);
+  legend([['acc', `${spoken(name)}, ${dayLabel(ymd(day))}`], ['ink', 'Threshold']]);
   $('#longmsg').textContent = `Minute-by-minute view of ${dayLabel(ymd(day))} ·`;
   show($('#lback'), true);
   app.dayView = true;

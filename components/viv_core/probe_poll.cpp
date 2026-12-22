@@ -30,7 +30,7 @@ void ProbePoller::set_addresses(const std::vector<uint8_t> &addresses) {
   std::vector<Due> due;
   for (const uint8_t a : addresses) {
     const auto old = std::find_if(this->due_.begin(), this->due_.end(), [a](const Due &d) { return d.address == a; });
-    due.push_back(old != this->due_.end() ? *old : Due{a, 0});
+    due.push_back(old != this->due_.end() ? *old : Due{a, this->now_});
   }
   this->due_ = due;
 }
@@ -65,6 +65,7 @@ ProbeRequest ProbePoller::ask_(uint8_t address, Ask why) {
 }
 
 ProbeRequest ProbePoller::next(uint32_t now) {
+  this->now_ = now;
   if (this->waiting_)
     return {};
   const int i = this->most_overdue_(now);

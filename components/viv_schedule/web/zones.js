@@ -2,9 +2,9 @@
 
 import { postForm } from './api.js';
 import { bounds, clearChart, drawChart, hourTicks } from './chart.js';
-import { $, cssVar, fill, h, hm, legendItem } from './dom.js';
+import { $, cssVar, fill, h, hm, icon, legendItem } from './dom.js';
 import { clampTarget, scheduleAt, scheduleText, sortedPoints } from './schedule-math.js';
-import { app, seriesClass, seriesVar } from './state.js';
+import { app, probeClass, probeLabel, probesApart, seriesClass, seriesVar } from './state.js';
 
 const MAX_POINTS = 12;
 const MINUTES_PER_DAY = 1440;
@@ -45,11 +45,15 @@ function zoneTile(z) {
   h('span', { class: 'range-ends', 'aria-hidden': 'true' }, h('span', {}, fmtTemp(z.min)), h('span', {}, fmtTemp(z.max))));
 }
 
-/** The overview's zone tiles; each opens its zone. */
+let tilesOf = null;  // the state the tiles show
+
+/** The overview's zone tiles; each opens its zone. Only made again for a new state: replacing them
+ *  whenever any entity changes loses a click that's under way. */
 export function renderTiles() {
+  if (tilesOf === app.state) return;
+  tilesOf = app.state;
   const zones = app.state.zones;
   fill($('#tiles'), zones.length ? zones.map(zoneTile) : h('a', { class: 'msg', href: '#zones' }, 'No zones yet: add one'));
-  if (zones[app.zone]) $('#dayhead').textContent = `${zones[app.zone].name} today`;
 }
 
 function lampRow(ht, i) {
@@ -63,18 +67,27 @@ function lampRow(ht, i) {
     h('span', { class: 'bar-track', role: 'meter', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': out ?? 0, 'aria-label': `${ht.label || ht.name} output` }, bar));
 }
 
+/** One of the zone's probes and its reading. */
+function probeRow(p) {
+  const humidity = isNum(p.humidity) ? ` · ${p.humidity.toFixed(0)} % RH` : '';
+  return h('div', { class: 'ov-line' }, h('span', {}, probeLabel(p)),
+    isNum(p.temp) ? h('span', { class: 'on' }, fmtTemp(p.temp) + humidity) : h('span', { class: 'bad' }, 'Not reporting'));
+}
+
 const figure = (value, label) => h('div', { class: 'figure' }, h('b', {}, value), h('span', {}, label));
 
-/** Whether heater `ht` heats zone `z`. */
+/** Whether dimmer `ht` heats zone `z`. */
 const heats = (ht, z) => (ht.links || []).includes(z.id);
 
 export function renderKpis() {
   fill($('#kpis'), app.state.heaters.map(lampRow));
   const z = app.state.zones[app.zone];
   if (!z) return;
+  $('#dayhead').textContent = `${z.name} today`;
   fill($('#figures'), figure(fmtTemp(z.min), 'Zone min'), figure(fmtTemp(z.max), 'Zone max'));
+  fill($('#zreadings'), z.probes.map(probeRow));
   const mine = app.state.heaters.map((ht, i) => [ht, i]).filter(([ht]) => heats(ht, z));
-  fill($('#zheaters'), mine.length ? mine.map(([ht, i]) => lampRow(ht, i)) : h('p', { class: 'msg' }, 'No heater is linked to this zone.'));
+  fill($('#zheaters'), mine.length ? mine.map(([ht, i]) => lampRow(ht, i)) : h('p', { class: 'msg' }, 'Nothing heats this zone yet. Choose its dimmers under Dimmers.'));
 }
 
 function changed() {
@@ -114,7 +127,7 @@ function pointRow(p, i) {
       changed();
       renderRows();
     },
-  }, '✕');
+  }, icon('close'));
   const labels = ['From', 'Move to (°C)', 'Ramp style', 'Ramp (min)', ''];
   return h('tr', {}, [time, temp, style, ramp, remove].map((c, k) =>
     h('td', labels[k] ? { dataset: { label: labels[k] } } : { class: 'actions' }, c)));
@@ -168,6 +181,13 @@ export function drawDay() {
   });
 }
 
+/** A probe's own readings in the 24 h history: its columns follow the zones' and the dimmers'. */
+function probeRows(rows, address) {
+  const i = (app.history.probes || []).indexOf(address);
+  const col = 1 + app.state.zones.length * 2 + app.state.heaters.length + i;
+  return i < 0 ? [] : rows.map((r) => [r[0], r[col]]);
+}
+
 export function drawLast24h() {
   const rows = app.history ? app.history.rows.filter((r) => r[0]) : [];
   if (!rows.length) {
@@ -181,14 +201,18 @@ export function drawLast24h() {
   const ticks = hourTicks(x0, x1);
   const temp = rows.map((r) => [r[0], r[1 + col]]);
   const target = rows.map((r) => [r[0], r[2 + col]]);
-  const [lo, hi] = bounds(temp.map((p) => p[1]).concat(target.map((p) => p[1])), 1);
+  const probes = probesApart(app.state.zones[app.zone]);
+  const lines = probes.map((p, i) => ({ pts: probeRows(rows, p.address), c: cssVar(`--${probeClass(i)}`), w: 1.3 }));
+  const [lo, hi] = bounds([temp, target, ...lines.map((s) => s.pts)].flat().map((p) => p[1]), 1);
   drawChart($('#chist'), {
     xmin: x0, xmax: x1, ymin: lo, ymax: hi, unit: '°', xticks: ticks,
     series: [
       { pts: target, c: cssVar('--mute'), w: 1.5, dash: [4, 3] },
-      { pts: temp, c: cssVar('--heat'), w: 2 },
+      { pts: temp, c: cssVar('--heat'), w: 2.5 },
+      ...lines,
     ],
   });
+  fill($('#histprobes'), probes.map((p, i) => legendItem(probeClass(i), probeLabel(p))));
   const firstOutput = app.state.zones.length * 2;
   drawChart($('#cout'), {
     xmin: x0, xmax: x1, ymin: 0, ymax: 100, ystep: 25, unit: '%', xticks: ticks,
@@ -201,6 +225,7 @@ export function drawLast24h() {
 
 /** Why the device would refuse these steps, or "" if it wouldn't. */
 function invalidReason(points) {
+  if (points.some((p) => Number.isNaN(p.m))) return 'Every step needs a time';
   if (new Set(points.map((p) => p.m)).size !== points.length) return 'Two steps share the same time';
   if (points.some((p) => Number.isNaN(p.t) || p.t < TEMP_MIN || p.t > TEMP_MAX)) {
     return `Temperatures must be ${TEMP_MIN}–${TEMP_MAX} °C`;
@@ -209,21 +234,18 @@ function invalidReason(points) {
   return '';
 }
 
-async function postSchedule(zone, text) {
-  const { ok } = await postForm('/api/schedule', { zone: app.state.zones[zone].id, s: text });
-  return ok;
-}
-
 /** Validates the edited steps, then sends them to `zones`; returns the message to show. */
 async function saveTo(zones) {
   const problem = invalidReason(app.edit);
   if (problem) return problem;
   const text = scheduleText(app.edit);
-  let ok = true;
-  for (const zone of zones) ok = (await postSchedule(zone, text)) && ok;
-  if (!ok) return zones.length > 1 ? 'Some zones refused the schedule' : 'The controller refused the schedule';
-  app.dirty = false;
-  app.edit = null;
+  const refused = [];
+  for (const { id, name } of zones) {
+    const { ok, data } = await postForm('/api/schedule', { zone: id, s: text });
+    if (!ok) refused.push(`${name}: ${data.error || 'refused'}`);
+  }
+  if (refused.length) return refused.join('. ');
+  app.dirty = scheduleText(app.edit) !== text;  // changed again while it was being saved
   setTimeout(hooks.reload, 800);
   return zones.length > 1 ? 'Copied to all zones' : 'Saved';
 }
@@ -250,12 +272,12 @@ export function initScheduleEditor(callbacks) {
   };
   $('#save').onclick = async () => {
     $('#msg').textContent = 'Saving…';
-    $('#msg').textContent = await saveTo([app.zone]);
+    $('#msg').textContent = await saveTo([app.state.zones[app.zone]]);
   };
   $('#copy').onclick = async () => {
     // eslint-disable-next-line no-alert
     if (!window.confirm('Copy this schedule to every zone?')) return;
     $('#msg').textContent = 'Copying…';
-    $('#msg').textContent = await saveTo(app.state.zones.map((_, i) => i));
+    $('#msg').textContent = await saveTo(app.state.zones);
   };
 }
