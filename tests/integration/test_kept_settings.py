@@ -51,7 +51,7 @@ STORED = {
 @pytest.fixture
 def updated(tmp_path):
     if not binary().exists():
-        pytest.skip(f"host build not found at {binary()}")
+        pytest.fail(f"host build not found at {binary()}")
     prefs = tmp_path / "prefs"
     prefs.mkdir()
     records = b"".join(struct.pack("<IB", k, len(v)) + v for k, v in STORED.items())

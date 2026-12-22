@@ -164,6 +164,8 @@ TEST_CASE("a probe stuck at one value for an hour while its dimmer swings is tre
   v.run(1200);
   v.in.heaters[0].manual = 0.9f;
   v.run(2500);
+  CHECK_FALSE(v.ctl->zone_stuck(0));  // an hour from the swing, not from its last change
+  v.run(1200);
   CHECK(v.ctl->zone_stuck(0));
   CHECK(v.logged("Zone 1 probe stuck at 30.0 C for 1 h"));
   CHECK(v.ctl->self_test_summary().find("Zone 1 probe stuck") != std::string::npos);
@@ -503,7 +505,7 @@ TEST_CASE("alarms: below min, at max, job faults") {
     h.mode = HeaterMode::OFF;
   v.in.zones[0].min = 25.0f;
   v.in.zones[2].max = 43.0f;
-  v.temp[2] = 44.5f;
+  v.temp[2] = 47.0f;
   v.run(6);  // past the probes' first answers
   v.in.job_faults = "Job 2: switch.fogger didn't turn on";
   v.run(1);
@@ -608,7 +610,7 @@ TEST_CASE("tests settings: a welded SCRAM relay set to stop holds dimmers at 0 a
   v.relay_welded = true;
   v.ctl->request_self_test();
   REQUIRE(v.run_until([&] { return v.ctl->relay_fault() == RelayFault::STUCK_CLOSED; }, 60));
-  v.run(5);
+  v.run(60);  // past the self-test, which holds everything off anyway
   for (int h = 0; h < 4; h++)
     CHECK(v.ctl->applied(h) == 0.0f);
   CHECK_FALSE(v.aux[0]);
@@ -830,4 +832,18 @@ TEST_CASE("zones: a dimmer's tune stays valid when another zone is removed, and 
   v.run(1800);
   CHECK(v.pids[2].autotunes == tunes);  // nothing it heats changed: no retune
   CHECK(v.stored.tuned[2].links == tuned_links);
+}
+
+TEST_CASE("buzzer: a second SCRAM after a silenced one beeps, whatever other alarm stays") {
+  BuzzerPolicy b;
+  const Timing t;
+  CHECK(b.update(BuzzerMode::ALL, true, "SCRAM tripped: x; Hide below min", 1000, t) == "scram");
+  b.silence(true, "SCRAM tripped: x; Hide below min");
+  CHECK(b.update(BuzzerMode::ALL, true, "SCRAM tripped: x; Hide below min", 100000, t).empty());
+  CHECK(b.update(BuzzerMode::ALL, false, "Hide below min", 101000, t).empty());  // reset
+  CHECK(b.update(BuzzerMode::ALL, true, "SCRAM tripped: x; Hide below min", 102000, t) == "scram");
+  // An alarm whose text is part of another's is still new.
+  BuzzerPolicy c;
+  CHECK(c.update(BuzzerMode::ALL, false, "Wet hide below min", 1000, t) == "alert");
+  CHECK(c.update(BuzzerMode::ALL, false, "Wet hide below min; hide below min", 2000, t) == "alert");
 }

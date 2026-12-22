@@ -80,7 +80,7 @@ const noSpaces = (s) => s.replaceAll(/\s+/g, '');
 
 function timingParts(run) {
   const parts = [];
-  if (val('#jfrom') && val('#jto')) parts.push(`from=${val('#jfrom')}`, `to=${val('#jto')}`);
+  if (val('#jfrom') || val('#jto')) parts.push(`from=${val('#jfrom')}`, `to=${val('#jto')}`);
   if (run === 'times') parts.push(`at=${noSpaces(val('#jat'))}`);
   if (run === 'every') parts.push(`every=${val('#jevery')}`);
   if (val('#jfor') && run !== 'window') parts.push(`for=${val('#jfor')}${$('#jforu').value}`);
@@ -196,6 +196,9 @@ function runLength(text) {
   return [dur[1], dur[2] === 'm' ? 'm' : 's'];
 }
 
+/** "8:00" or "24:00" as a time box takes it. */
+const clockTime = (t) => (t || '').padStart(5, '0').replace(/^0{5}$/, '').replace('24:', '00:');
+
 /** "90", "30s" or "2h" -> minutes, for the fields that are in minutes. */
 function minutes(text) {
   const t = /^(\d+(?:\.\d+)?)([smh]?)$/.exec(text || '');
@@ -237,8 +240,8 @@ function fillEditor(text) {
   const [forValue, forUnit] = runLength(f.for);
   setVal('#jn', f.name);
   $('#jrun').value = f.run || 'window';
-  setVal('#jfrom', f.from);
-  setVal('#jto', f.to);
+  setVal('#jfrom', clockTime(f.from));
+  setVal('#jto', clockTime(f.to));
   setVal('#jat', spaced(f.at));
   setVal('#jevery', minutes(f.every));
   setVal('#jfor', forValue);
@@ -330,6 +333,7 @@ function openEditor(id) {
   parkEditor();
   renderJobs();
   $('#jmsg').textContent = '';
+  $('#jsave').disabled = false;
   if (limits) setLimitOptions();  // names may have arrived since
   fillEditor(id === NEW ? '' : byId(id).def);
   show($('#jclear'), id !== NEW);
@@ -388,7 +392,10 @@ function jobItem(job) {
 /** The jobs, and the one being added. */
 function renderJobs() {
   if (!jobs) return;
-  if (editing !== null && editing !== NEW && !byId(editing)) editing = null;  // removed meanwhile
+  if (editing !== null && editing !== NEW && !byId(editing)) {  // removed meanwhile
+    editing = null;
+    parkEditor();
+  }
   const open = editing !== null && $('#jed').parentElement !== $('#jpark');
   if (open) $('#jpark').append($('#jed'));
   const items = jobs.jobs.map(jobItem);
@@ -424,14 +431,14 @@ function setLimitOptions() {
   ]);
 }
 
-export async function loadJobs() {
+export async function loadJobs(render = true) {
   try {
     jobs = await getJson('/api/jobs');
     if (jobs.limits) {
       limits = jobs.limits;
       if (editing === null) setLimitOptions();
     }
-    renderJobs();
+    if (render) renderJobs();
     onChange();
   } catch {
     // shown again on the next poll
@@ -446,8 +453,10 @@ async function saveEditor() {
     return;
   }
   message.textContent = 'Saving…';
+  $('#jsave').disabled = true;  // until it's opened again, or refused
   const error = await postJob(editing === NEW ? { op: 'add', def: text, en: 1 } : { op: 'edit', id: editing, def: text });
   if (error) {
+    $('#jsave').disabled = false;
     fill(message, h('span', { class: 'err' }, error));
     return;
   }
@@ -483,7 +492,5 @@ export function initJobs(changed) {
   $('#jsave').onclick = saveEditor;
   $('#jadd').onclick = () => openEditor(NEW);
   loadJobs();
-  setInterval(() => {
-    if (editing === null) loadJobs();
-  }, REFRESH_EVERY);
+  setInterval(() => loadJobs(editing === null), REFRESH_EVERY);
 }

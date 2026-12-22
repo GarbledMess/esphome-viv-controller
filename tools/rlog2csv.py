@@ -105,7 +105,18 @@ def expand(paths):
     out = []
     for p in paths:
         out.extend(sorted(glob.glob(p)) if any(c in p for c in "*?[") else [p])
-    return sorted(set(out), key=os.path.basename)
+    good = [p for p in sorted(set(out), key=os.path.basename) if readable(p)]
+    return good or sys.exit("No log files to read")
+
+
+def readable(path):
+    """Whether it's a log file: an empty or damaged one is said so and left out."""
+    try:
+        Rlog(path)
+    except (ValueError, struct.error) as e:
+        print(f"Left out {path}: {e}", file=sys.stderr)
+        return False
+    return True
 
 
 def to_csv(files, dest):

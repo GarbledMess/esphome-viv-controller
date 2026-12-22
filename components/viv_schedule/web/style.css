@@ -84,6 +84,7 @@ body {
   font: 400 16px/1.5 var(--font);
   background: var(--bg);
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 a { color: var(--heat); text-underline-offset: 2px; }
@@ -641,6 +642,8 @@ label.raw { margin-top: 12px; }
 .loglines .tag { color: var(--cool); }
 .loglines li.warn { color: var(--heat); }
 .loglines li.err { color: var(--danger); }
+
+th, .num { overflow-wrap: normal; }
 
 /* Overview lines: a name, its state; each opens its view */
 .ov-line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; }

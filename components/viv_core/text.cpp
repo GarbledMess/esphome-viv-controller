@@ -1,5 +1,6 @@
 #include "text.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 
@@ -43,18 +44,22 @@ std::string join(const std::vector<std::string> &items) {
   return out;
 }
 
-bool has_new_item(const std::string &current, const std::string &seen) {
-  size_t pos = 0;
-  while (pos < current.size()) {
-    const size_t end = current.find(SEPARATOR, pos);
-    const std::string item = current.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
-    if (!item.empty() && seen.find(item) == std::string::npos)
-      return true;
-    if (end == std::string::npos)
-      break;
+namespace {
+bool has_item(const std::string &list, const std::string &item) {
+  return (SEPARATOR + list + SEPARATOR).find(SEPARATOR + item + SEPARATOR) != std::string::npos;
+}
+}  // namespace
+
+std::string items_in(const std::string &list, const std::string &other, bool in) {
+  std::vector<std::string> out;
+  for (size_t pos = 0; pos < list.size();) {
+    const size_t end = std::min(list.find(SEPARATOR, pos), list.size());
+    const std::string item = list.substr(pos, end - pos);
+    if (!item.empty() && has_item(other, item) == in)
+      out.push_back(item);
     pos = end + 2;
   }
-  return false;
+  return join(out);
 }
 
 }  // namespace esphome::viv_core

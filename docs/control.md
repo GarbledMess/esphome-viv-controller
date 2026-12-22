@@ -14,7 +14,7 @@
   - a **schedule** (up to 12 points per day)
   - a **min temperature** (5–50 °C) and a **max temperature** (20–55 °C), at least 1 °C apart
 - **Dimmers 1–4** are the four dimmer channels, fixed by the hardware.
-  - **Linking:** each dimmer can heat **any combination of zones**, and a zone can be heated by several dimmers: tick them under **Dimmers → Heats** on the page. A new controller starts with dimmer 1 ↔ zone 1, 2 ↔ 2 and 3 ↔ 3, with dimmer 4 unlinked.
+  - **Linking:** each dimmer can heat **any combination of zones**, and a zone can be heated by several dimmers: tick them under **Dimmers → Heats** on the page. A new controller has no zones and no links.
   - **Mode:** Off, Auto or Manual.
   - **Regulation:** an Auto dimmer regulates on the **average**, **coolest** or **hottest** of its linked zones ("Dimmer N regulates on"), against that zone's target (or the average target).
   - **Shared zones:** when several Auto dimmers regulate the same zone, their efforts add up. Each dimmer's gains are divided by the number of Auto dimmers on its busiest zone, so two lamps on one zone push no harder together than one would alone. In simulation, two self-tuned dimmers on one zone without this oscillated by up to 12.5 °C peak to peak.
@@ -171,7 +171,7 @@ given addresses: move it (**Change its address to**) to turn that back on.
 
 ## Names
 
-Everything can be given a name of its own, up to 24 characters: zones and jobs (their own forms),
+Everything can be given a name of its own, up to 24 characters (40 for a job): zones and jobs (their own forms),
 and dimmers, relays and probes (**Name**, at the top of each one's settings). The name is kept
 on the controller and used everywhere: the page, the event log, alarms, SCRAM's reasons and job
 labels. Clearing a dimmer's or relay's name puts it back to its own ("Dimmer 2", "Relay 1"); a probe

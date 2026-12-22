@@ -194,6 +194,7 @@ class Engine {
   bool event_due_(int i, const Inputs &in);
   bool in_window_(const Job &j, int m) const;
   void advance_(int i, uint32_t now, const Want &w);
+  void end_run_now_(int i, uint32_t now, const Want &w);
   void stop_if_done_(int i, uint32_t now, const Want &w);
   void send_level_(int i, uint32_t now, float level);
   void start_(int i, uint32_t now, const std::string &why, uint32_t for_s);

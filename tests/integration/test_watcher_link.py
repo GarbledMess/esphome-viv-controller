@@ -25,7 +25,7 @@ NO_CONTACT = "No contact with the watcher, by wire or Wi-Fi"
 def built(name: str) -> Path:
     path = HERE / f".esphome/build/{name}/.pioenvs/{name}/program"
     if not path.exists():
-        pytest.skip(f"host build not found at {path} (esphome compile tests/integration/{name[4:]}.yaml)")
+        pytest.fail(f"host build not found at {path} (esphome compile tests/integration/{name[4:]}.yaml)")
     return path
 
 

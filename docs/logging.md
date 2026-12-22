@@ -32,7 +32,7 @@ Data is stored as compact binary (RLOG v2), one file per day. The layout makes e
 
 Files, in `/logs` on the card:
 - `YYYYMMDD.rlg`: one day of minute data.
-- `undated.rlg`: records made before the clock was set, stamped with time since boot. These are appended in order.
+- `undated.rlg`: records made before the clock was set, stamped with time since boot. These are appended in order; if the zones change in between, the earlier file is kept as `undated-1.rlg`.
 - `events-YYYYMM.txt` (`events.txt` while the clock isn't set): plain text, one line per event. Events are SCRAM trips and resets, alarms raised and cleared, relay switching, schedule changes, and controller starts. They're written immediately.
 
 ## Viewing and downloading

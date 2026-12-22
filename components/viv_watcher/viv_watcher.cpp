@@ -208,6 +208,7 @@ void VivWatcher::read_link_(uint32_t now) {
   int budget = READ_BUDGET;
   while (budget-- > 0 && this->link_->available() && this->link_->read_byte(&b)) {
     this->link_bytes_++;
+    this->reader_.arrived(now);
     if (this->reader_.feed(b)) {
       this->link_messages_++;
       this->link_heard_ = true;

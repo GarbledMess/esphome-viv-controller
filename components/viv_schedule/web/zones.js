@@ -54,7 +54,6 @@ export function renderTiles() {
   tilesOf = app.state;
   const zones = app.state.zones;
   fill($('#tiles'), zones.length ? zones.map(zoneTile) : h('a', { class: 'msg', href: '#zones' }, 'No zones yet: add one'));
-  if (zones[app.zone]) $('#dayhead').textContent = `${zones[app.zone].name} today`;
 }
 
 function lampRow(ht, i) {
@@ -84,6 +83,7 @@ export function renderKpis() {
   fill($('#kpis'), app.state.heaters.map(lampRow));
   const z = app.state.zones[app.zone];
   if (!z) return;
+  $('#dayhead').textContent = `${z.name} today`;
   fill($('#figures'), figure(fmtTemp(z.min), 'Zone min'), figure(fmtTemp(z.max), 'Zone max'));
   fill($('#zreadings'), z.probes.map(probeRow));
   const mine = app.state.heaters.map((ht, i) => [ht, i]).filter(([ht]) => heats(ht, z));
@@ -214,6 +214,7 @@ export function drawLast24h() {
 
 /** Why the device would refuse these steps, or "" if it wouldn't. */
 function invalidReason(points) {
+  if (points.some((p) => Number.isNaN(p.m))) return 'Every step needs a time';
   if (new Set(points.map((p) => p.m)).size !== points.length) return 'Two steps share the same time';
   if (points.some((p) => Number.isNaN(p.t) || p.t < TEMP_MIN || p.t > TEMP_MAX)) {
     return `Temperatures must be ${TEMP_MIN}–${TEMP_MAX} °C`;
@@ -233,8 +234,7 @@ async function saveTo(zones) {
     if (!ok) refused.push(`${name}: ${data.error || 'refused'}`);
   }
   if (refused.length) return refused.join('. ');
-  app.dirty = false;
-  app.edit = null;
+  app.dirty = scheduleText(app.edit) !== text;  // changed again while it was being saved
   setTimeout(hooks.reload, 800);
   return zones.length > 1 ? 'Copied to all zones' : 'Saved';
 }

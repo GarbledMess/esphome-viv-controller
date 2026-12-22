@@ -8,16 +8,17 @@ entity is bound to its zone's or job's id, never to a position in the list. The 
 the lists' fingerprint at build time, so the page can say when Home Assistant is behind.
 """
 
+import http.client
 import json
 import logging
 from pathlib import Path
-import urllib.error
 import urllib.request
 
 from esphome.components import binary_sensor, button, sensor, switch, text_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_PASSWORD, CONF_TIMEOUT, CONF_USERNAME
 from esphome.core import CORE
+from esphome.helpers import sanitize, snake_case
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ def read_lists(source):
     host = host_of(source)
     try:
         data = fetch_lists(source)
-    except (OSError, ValueError, urllib.error.URLError) as err:
+    except (OSError, ValueError, http.client.HTTPException) as err:
         data = _cached()
         if data is None:
             _LOGGER.warning(
@@ -152,9 +153,14 @@ def read_lists(source):
     return data
 
 
+def _key(name: str) -> str:
+    """What ESPHome tells entities apart by: "Fan 1" and "fan/1" are the same to it."""
+    return sanitize(snake_case(name))
+
+
 def _unique(name: str, used: set, job_id: int) -> str:
     """Entity names must differ: a job with a name already used gets its id added."""
-    return name if name not in used else f"{name} (job {job_id})"
+    return name if _key(name) not in used else f"{name} (job {job_id})"
 
 
 def item_configs(data, zone_schema, job_schema):
@@ -171,11 +177,11 @@ def item_configs(data, zone_schema, job_schema):
         )
         for z in data["zones"]
     ]
-    used: set = {z["name"] for z in data["zones"]}
+    used: set = {_key(z["name"]) for z in data["zones"]}
     jobs = []
     for j in data["jobs"]:
         name = _unique(j["name"], used, j["id"])
-        used.add(name)
+        used.add(_key(name))
         jobs.append(
             job_schema(
                 {

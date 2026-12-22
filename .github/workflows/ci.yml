@@ -93,7 +93,7 @@ jobs:
           cache: pip
       - name: Install
         run: |
-          pip install pytest pytest-cov pytest-xdist playwright
+          pip install pytest pytest-cov pytest-xdist playwright esphome
           playwright install --with-deps chromium
       - name: rlog2csv and the /schedule page (Chromium, against a mock device)
         run: pytest tests/python tests/web -n auto -rs --cov=tools --cov-report=xml:build/coverage-python.xml

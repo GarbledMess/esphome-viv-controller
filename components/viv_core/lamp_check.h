@@ -46,7 +46,12 @@ class LampCheck {
   LampFault fault() const { return this->fault_; }
   /// The runaway rule named this heater as stuck on.
   void set_stuck_on() { this->fault_ = LampFault::STUCK_ON; }
-  /// The lamp check is turned off: stop any check and forget its findings (a stuck-on channel,
+  /// SCRAM was reset: it's found again if it's still so.
+  void clear_stuck_on() {
+    if (this->fault_ == LampFault::STUCK_ON)
+      this->fault_ = LampFault::NONE;
+  }
+  /// The lamp check, or the heater, is turned off: stop any check and forget its findings (a stuck-on channel,
   /// found by the runaway rule, stays).
   void disable() {
     this->phase_ = Phase::WATCHING;

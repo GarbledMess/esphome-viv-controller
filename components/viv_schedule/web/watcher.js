@@ -76,6 +76,7 @@ async function resetWatcher() {
 }
 
 async function saveCut(item, z, value) {
+  if (item.input.validity.badInput) return;
   const { ok, data } = await postForm('/api/watcher', { op: 'cut', zone: z.id, cut: value });
   item.msg.textContent = ok ? 'Saved' : data.error || 'Not saved';
   item.msg.className = ok ? 'msg ok' : 'msg err';

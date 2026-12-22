@@ -16,12 +16,14 @@ let shownKey = '';
 const legend = (pairs) => fill($('#longleg'), pairs.map(([colour, label]) => legendItem(colour, label)));
 
 function setValueNames(names, count) {
-  if (!names || valueNames) return;
-  valueNames = names.slice(0, count);
+  const all = [...new Set([...names.slice(0, count), ...(valueNames || [])])];
+  if (all.length === valueNames?.length) return;
+  const first = !valueNames;
+  valueNames = all;
   const select = $('#qn');
   setOptions(select, valueNames.map((n) => [n, n]));
   const i = valueNames.indexOf(`${app.state.zones[app.zone].name} temperature`);
-  if (i >= 0) select.selectedIndex = i;
+  if (first && i >= 0) select.selectedIndex = i;
 }
 
 /** Columns `wanted` from /api/logdata days, as [time, value] lists. */
@@ -114,6 +116,7 @@ export async function loadLongTerm(force = false) {
   $('#longmsg').textContent = 'Loading…';
   try {
     const view = days <= 30 ? await detailedRange(days, temperature, target) : await dailyRange(days, temperature, target);
+    if (key !== shownKey) return;  // another zone or period since
     if (!view) {
       showEmpty('Nothing logged under this name in this period yet. If you\'ve renamed the zone, its earlier history is under the old name: search for it below.');
       return;

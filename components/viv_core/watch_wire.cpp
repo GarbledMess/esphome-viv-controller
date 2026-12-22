@@ -129,6 +129,12 @@ std::vector<uint8_t> wire_frame(WireType type, const std::vector<uint8_t> &paylo
 // ---------------------------------------------------------------------------
 // Reading frames
 // ---------------------------------------------------------------------------
+void WireReader::arrived(uint32_t now) {
+  if (this->step_ != Step::START && now - this->last_ms_ > 1000)
+    this->drop_();
+  this->last_ms_ = now;
+}
+
 bool WireReader::feed(uint8_t b) {
   switch (this->step_) {
     case Step::START:

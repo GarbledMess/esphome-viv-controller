@@ -114,7 +114,7 @@ void SdLogger::wait_for_card_() {
   }
   this->batch_n_ = 0;
   const TickType_t now = xTaskGetTickCount();
-  if (now >= this->next_mount_try_) {
+  if (viv_core::reached(now, this->next_mount_try_)) {
     if (this->try_mount_()) {
       this->next_check_ = now + pdMS_TO_TICKS(CHECK_EVERY_MS);
       this->next_space_ = now;
@@ -160,7 +160,7 @@ const char *SdLogger::add_record_(const SdMessage &m, const uint8_t *record) {
 /// Now and then: is the card still answering, and how much room is left?
 void SdLogger::check_card_() {
   const TickType_t t = xTaskGetTickCount();
-  if (t >= this->next_check_) {
+  if (viv_core::reached(t, this->next_check_)) {
     this->next_check_ = t + pdMS_TO_TICKS(CHECK_EVERY_MS);
     bool ok = true;  // if a download holds the card, it's answering
     if (this->lock()) {
@@ -172,7 +172,7 @@ void SdLogger::check_card_() {
       return;
     }
   }
-  if (t >= this->next_space_) {
+  if (viv_core::reached(t, this->next_space_)) {
     this->next_space_ = t + pdMS_TO_TICKS(SPACE_EVERY_MS);
     this->refresh_space_();
   }
@@ -231,7 +231,7 @@ bool SdLogger::try_mount_() {
 
 void SdLogger::unmount_() {
   this->mounted_ = false;
-  if (this->lock()) {
+  if (this->lock(portMAX_DELAY)) {  // after any download
     if (this->card_ != nullptr)
       esp_vfs_fat_sdcard_unmount(SD_MOUNT, this->card_);
     this->card_ = nullptr;
@@ -242,11 +242,31 @@ void SdLogger::unmount_() {
   this->total_mb_ = NAN;
 }
 
+/// Keeps a file whose columns (or their names) aren't today's under another name.
+void SdLogger::set_aside_(const std::string &path) {
+  for (int i = 1; i < MAX_RENAMES; i++) {
+    const std::string alt = path.substr(0, path.size() - 4) + "-" + std::to_string(i) + ".rlg";
+    struct stat st{};
+    if (stat(alt.c_str(), &st) != 0) {
+      rename(path.c_str(), alt.c_str());
+      ESP_LOGW(TAG, "Log layout changed; kept the old file as %s", alt.c_str());
+      return;
+    }
+  }
+}
+
 /// Appends the batch to undated.rlg (the clock isn't set). Card lock held.
 bool SdLogger::append_undated_() {
-  char path[48];
-  snprintf(path, sizeof(path), "%s/undated.rlg", SD_LOG_DIR);
-  FILE *f = fopen(path, "ab");
+  const std::string path = std::string(SD_LOG_DIR) + "/undated.rlg";
+  FILE *f = fopen(path.c_str(), "rb");
+  if (f != nullptr) {
+    rlog::Info info;
+    const bool same = rlog::read_info(f, info, true) && rlog::same_columns(info, this->layout_);
+    fclose(f);
+    if (!same)
+      this->set_aside_(path);
+  }
+  f = fopen(path.c_str(), "ab");
   if (f == nullptr)
     return false;
   bool ok = true;
@@ -265,19 +285,10 @@ FILE *SdLogger::open_day_file_(const std::string &path) {
   FILE *f = fopen(path.c_str(), "r+b");
   if (f != nullptr) {
     rlog::Info info;
-    if (rlog::read_info(f, info, false) && rlog::matches(info, this->layout_))
+    if (rlog::read_info(f, info, true) && rlog::matches(info, this->layout_))
       return f;
     fclose(f);
-    // Configuration changed today: keep the old file under a new name.
-    for (int i = 1; i < MAX_RENAMES; i++) {
-      const std::string alt = path.substr(0, path.size() - 4) + "-" + std::to_string(i) + ".rlg";
-      struct stat st{};
-      if (stat(alt.c_str(), &st) != 0) {
-        rename(path.c_str(), alt.c_str());
-        ESP_LOGW(TAG, "Log layout changed; kept the old file as %s", alt.c_str());
-        break;
-      }
-    }
+    this->set_aside_(path);
   }
   // New day: create the full-size file once (47 kB for the default setup).
   f = fopen(path.c_str(), "w+b");

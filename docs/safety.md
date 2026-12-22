@@ -24,7 +24,7 @@
 | Relay wanted | SCRAM closes for it (dimmers off is fine); the relay closes 2 s after SCRAM, and opens before SCRAM does: on a trip, for the proof test, and when nothing needs SCRAM |
 
 - A SCRAM trip latches and survives reboots, including a power cut straight after the trip (the latch is written to flash at once, not at the next periodic save). Only "SCRAM reset" clears it. The watcher's own cut is saved the same way.
-- A probe that no active dimmer is linked to never trips anything: it raises "probe not reporting", and any job using it stops.
+- Losing a probe that no active dimmer is linked to never trips anything (a zone that gets too hot does, whatever heats it): it raises "probe not reporting", and any job using it stops.
 - Zones are added and removed at run time. A new zone's probes count as not reporting until they answer. Removing a zone sets the dimmers that heat it to 0 before their links go: it never counts as a lost probe and trips nothing. A probe added to a zone is a lost probe until it answers. Every rule here applies to whatever zones there are, exactly as to a fixed set.
 
 ## Lost probe response
@@ -50,7 +50,7 @@ The controller checks its own safety hardware, with no extra wiring. The dimmer'
 | Check | When | On failure |
 |---|---|---|
 | SCRAM relay stuck closed (welded): relay off, but mains still at the dimmer | Every boot (the relay starts open), whenever no dimmer is active and no relay is on, after every trip, and a proof test on the **Self-test schedule** (12:00 daily by default) | "SCRAM relay fault" alarm. By default heating carries on under normal control, with the watcher's relay (if fitted) as the only cut-off until it's replaced; the **Welded SCRAM relay** setting can stop dimmers and relays instead |
-| Watcher relay stuck closed or bypassed (if fitted): the watcher has opened, but mains still reaches the dimmer | Daily proof test, and whenever the watcher is open | "SCRAM relay fault" alarm, "Watcher relay stuck closed" |
+| Watcher relay stuck closed or bypassed (if fitted): the watcher has opened, but mains still reaches the dimmer | Daily proof test | "SCRAM relay fault" alarm, "Watcher relay stuck closed" |
 | No mains at the dimmer with the relay on: relay not closing, blown fuse, loose wire | Continuously while the relay is on | "SCRAM relay fault" alarm |
 | Stuck probe: reading unchanged by even 0.1 °C for an hour while its lamps' output swung by 30 points or more | Continuously | Treated exactly like a lost probe |
 | Clock battery: the DS3231 came up without valid time after being set before | At the first network time sync after boot | "Clock battery fault" alarm |

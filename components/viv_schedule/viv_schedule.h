@@ -355,6 +355,7 @@ class VivSchedule : public PollingComponent
   void jobs_resync() {
     this->resync_at_ = millis() + 5000;
     this->resync_pending_ = true;
+    this->ha_unanswered_ = 0;
   }
   /// Thread-safe (web server task): checks the change and makes it on the main loop.
   /// Returns "" or why it was refused.
@@ -554,18 +555,23 @@ class VivSchedule : public PollingComponent
   std::function<void(const std::string &)> sound_handler_;
   /// What was last sent for a Home Assistant entity, and how to switch it off once its job is gone.
   struct HaSent {
-    bool on;
+    std::string on;  // ha_run_() of the job it was sent for, "" = off
     std::string entity;
     std::string stop;  // the action, "" if there's none
   };
   void ha_stop_(const HaSent &sent);
+  std::string ha_run_(int i) const;
+  void count_alarms_();
   std::map<std::string, HaSent> ha_sent_;  // by entity (or one-shot key)
   uint32_t ha_seen_ms_{0};                 // Home Assistant was last connected
   uint32_t jobs_tick_ms_{0};
   uint32_t jobs_pub_ms_{0};
   uint32_t resync_at_{0};
   bool resync_pending_{false};
+  bool ha_first_sync_{true};
   int ha_unanswered_{0};
+  std::string alarms_told_;  // since they were last all clear
+  uint32_t alarms_told_n_{0};
   std::mutex jobs_json_mutex_;
   // Held while the zone or job list changes (main loop) and while the web server task reads them.
   std::mutex lists_mutex_;

@@ -151,3 +151,13 @@ TEST_CASE("watcher wire: a corrupted length on a short message loses only that m
     got = r.feed(b);
   CHECK(got);
 }
+
+TEST_CASE("watcher wire: a corrupted length loses one message, not the ones after it") {
+  WireReader r;
+  std::vector<uint8_t> bad = wire_frame(WireType::CONFIG, config_payload(two_probes()));
+  bad[3] ^= 0x02;  // 512 bytes longer
+  r.arrived(1000);
+  CHECK(feed_all(r, bad) == 0);
+  r.arrived(3000);
+  CHECK(feed_all(r, wire_frame(WireType::POLL)) == 1);
+}

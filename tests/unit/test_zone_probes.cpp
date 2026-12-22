@@ -262,7 +262,7 @@ TEST_CASE("several probes: one stuck is stood in for like one that's silent") {
   v.run(1800);
   v.in.zones[0].scheduled = 25.0f;
   v.in.zones[0].min = 18.0f;
-  v.run(3000);
+  v.run(4000);
   CHECK(v.logged("Zone 1 probe 1 stuck at 30.0 C"));
   CHECK_FALSE(v.ctl->scram_latched());
   CHECK(v.ctl->zone_fresh(0));

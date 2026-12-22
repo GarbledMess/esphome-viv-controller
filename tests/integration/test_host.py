@@ -134,6 +134,38 @@ def test_nothing_is_left_on_when_a_job_changes_or_goes(device):
     run(scenario())
 
 
+def test_a_job_taking_over_an_entity_sends_its_own_setting(device):
+    """Day and night set-points on one entity, with nothing to switch off: each is sent, and so is an edit."""
+
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+
+            def sent(value: str) -> bool:
+                return any(dict(c.data_template).get("temperature") == value for c in ha.calls)
+
+            async def set_point(name: str, value: str, enabled: bool = True) -> None:
+                await ha.action(
+                    "set_job",
+                    name=name,
+                    definition="run=always;do=ha;entity=climate.room;start=climate.set_temperature;stop=none;"
+                    f"data=temperature={value}",
+                    enabled=enabled,
+                )
+
+            await asyncio.sleep(6)
+            await set_point("Day", "26")
+            await ha.wait_for(lambda: sent("26"), 20, "the day's setting")
+            await set_point("Night", "21")
+            await ha.wait_for(lambda: sent("21"), 20, "the night's setting")
+            await set_point("Night", "22")
+            await ha.wait_for(lambda: sent("22"), 20, "the changed setting")
+            for name in ("Day", "Night"):
+                await ha.action("remove_job", name=name)
+            await ha.wait_log("Job removed: Night")
+
+    run(scenario())
+
+
 def test_job_reads_a_home_assistant_entity(device):
     async def scenario():
         async with FakeHomeAssistant() as ha:

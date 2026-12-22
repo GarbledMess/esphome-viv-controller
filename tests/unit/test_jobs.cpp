@@ -286,3 +286,27 @@ TEST_CASE("jobs: 24:00 ends the day in a level, and is midnight elsewhere") {
   CHECK(j.level_pts.back().first == 1440.0f);
   CHECK(parse_job("run=window;from=20:00;to=24:00;do=aux1").to == 0);
 }
+
+TEST_CASE("engine: run now keeps to max=, for= added to a running job counts, and a rest never eats a run") {
+  Runner r;
+  r.e.resize(1);
+  r.e.set_def(0, "run=when;if=z1h<10;max=30s;do=aux1");
+  r.e.set_enabled(0, true);
+  r.step(1);
+  r.e.run_now(0, r.t);
+  CHECK(r.e.running(0));
+  r.step(32);
+  CHECK_FALSE(r.e.running(0));
+
+  r.e.set_def(0, "run=always;do=aux1");
+  r.step(5);
+  REQUIRE(r.e.running(0));
+  r.e.set_def(0, "run=always;for=45s;rest=20;do=aux1");
+  r.step(60);
+  CHECK_FALSE(r.e.running(0));
+
+  r.e.set_enabled(0, false);
+  r.step(1);
+  r.e.run_now(0, r.t);  // disabled: stays off
+  CHECK_FALSE(r.e.running(0));
+}

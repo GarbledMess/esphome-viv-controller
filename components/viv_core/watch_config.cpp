@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #include "zone_guard.h"
 #include "zone_list.h"
@@ -38,11 +39,19 @@ uint32_t tenths(float v) { return static_cast<uint32_t>(static_cast<int32_t>(std
 
 bool printable(char c) { return static_cast<unsigned char>(c) >= 0x20 && c != 0x7F; }
 
+/// At most `max` bytes of `s`, never part of a character (UTF-8): Home Assistant drops the connection over one.
+std::string cut_text(const std::string &s, size_t max) {
+  if (s.size() <= max)
+    return s;
+  while (max > 0 && (static_cast<unsigned char>(s[max]) & 0xC0U) == 0x80U)
+    max--;
+  return s.substr(0, max);
+}
+
 std::string clean_name(const std::string &name, uint8_t address) {
   std::string out;
-  for (const char c : name)
-    if (printable(c) && out.size() < WATCH_NAME_MAX)
-      out += c;
+  std::copy_if(name.begin(), name.end(), std::back_inserter(out), printable);
+  out = cut_text(out, WATCH_NAME_MAX);
   return out.empty() ? "Probe " + std::to_string(address) : out;
 }
 
@@ -129,7 +138,7 @@ std::string watch_name(const ZoneDef &z, uint8_t address) {
   if (z.probes.size() < 2)
     return z.name;
   const std::string number = " #" + std::to_string(address);
-  return z.name.substr(0, WATCH_NAME_MAX - number.size()) + number;
+  return cut_text(z.name, WATCH_NAME_MAX - number.size()) + number;
 }
 
 WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,

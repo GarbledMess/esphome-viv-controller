@@ -17,8 +17,11 @@ export function nameRow(id, kind, n, saved) {
     const name = input.value.trim();
     const { ok, data } = await postForm('/api/names', { kind, n, name });
     showSaved(status, ok, data.error);
-    if (ok) saved(name);
+    if (!ok) return;
+    row.typed = false;
+    saved(name);
   };
+  input.addEventListener('input', () => { row.typed = true; });
   input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') save(); });
   const row = h('div', { class: 'setting name' },
     h('label', { class: 'label', for: id }, 'Name'),
@@ -30,5 +33,5 @@ export function nameRow(id, kind, n, saved) {
 /** Shows `name` in the row, unless it's being typed in. */
 export function showName(row, name, placeholder) {
   row.input.placeholder = placeholder;
-  if (document.activeElement !== row.input) row.input.value = name;
+  if (!row.typed && document.activeElement !== row.input) row.input.value = name;
 }

@@ -88,7 +88,7 @@ function newProbeText() {
   const { to } = probes.readdress || {};
   const texts = {
     checking: `Setting it to address ${to}…`,
-    power_cycle: `Set to address ${to}, which it uses from its next power-up. You can unplug it now and plug in the next one.`,
+    power_cycle: `Set to address ${to}, which it uses from its next power-up. You can unplug it now, wait 5 seconds and plug in the next one.`,
     unconfirmed: `Told to use address ${to}, but it didn't confirm it. Unplug it and plug it back in to check: it should come up as probe ${to}.`,
   };
   return texts[newProbeState()] || 'Found: giving it an address of its own in a moment…';

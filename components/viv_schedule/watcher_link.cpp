@@ -126,6 +126,7 @@ void WatcherLink::read_(uint32_t now) {
   while (budget-- > 0 && this->uart_->available() && this->uart_->read_byte(&b)) {
     any = true;
     WireStatus s;
+    this->reader_.arrived(now);
     if (this->reader_.feed(b) && this->reader_.type() == WireType::STATUS && read_status(this->reader_.payload(), s))
       this->on_status_(s, false, now);
   }

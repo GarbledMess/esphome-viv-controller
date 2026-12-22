@@ -139,6 +139,7 @@ class ZoneProbes {
     uint32_t last_ok{0};
     StuckProbe stuck;
   };
+  void expire_(uint32_t now, const Timing &t);
   bool covered_(size_t lost, float gap) const;
   float pick_(const ProbeChoice &c, float Probe::*value) const;
   float average_(float Probe::*value) const;

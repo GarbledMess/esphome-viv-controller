@@ -204,6 +204,7 @@ function showRoute() {
   ROUTES[name]?.(parts.slice(1));
   renderLists();
   if (name === 'zones') redraw();
+  if (name === 'logs') loadFiles();
 }
 
 /** Everything drawn on a canvas, again (new size or colours). */
@@ -240,10 +241,9 @@ startLive();
 
 loadState();
 loadHistory();
-loadFiles();
 loadStatus();
 setInterval(loadState, STATE_EVERY);
 setInterval(loadStatus, STATE_EVERY);
 setInterval(loadHistory, HISTORY_EVERY);
-setInterval(loadFiles, FILES_EVERY);
+setInterval(() => { if (view() === 'logs') loadFiles(); }, FILES_EVERY);  // slow with years of files on the card
 setInterval(refreshLongTerm, LONG_TERM_EVERY);

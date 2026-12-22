@@ -17,6 +17,8 @@ bool valid(float v) { return !std::isnan(v) && v > PROBE_VALID_MIN && v < PROBE_
 // StuckProbe
 // ---------------------------------------------------------------------------
 StuckProbe::Change StuckProbe::update(float temp, float power, uint32_t now, const Timing &t) {
+  if (this->stuck_ && std::isnan(temp))
+    return Change::NONE;  // silence doesn't show it's working again
   // NAN never equals itself, so a missing reading restarts the watch.
   if (std::isnan(temp) || temp != this->value_) {
     this->value_ = temp;
@@ -30,8 +32,9 @@ StuckProbe::Change StuckProbe::update(float temp, float power, uint32_t now, con
   }
   this->power_min_ = std::min(this->power_min_, power);
   this->power_max_ = std::max(this->power_max_, power);
-  if (!this->stuck_ && elapsed(now, this->since_, t.probe_stuck) &&
-      this->power_max_ - this->power_min_ > STUCK_POWER_SWING) {
+  if (this->power_max_ - this->power_min_ <= STUCK_POWER_SWING)
+    this->since_ = now;  // timed from the swing: one that was steady all night isn't stuck when the lamp comes on
+  if (!this->stuck_ && elapsed(now, this->since_, t.probe_stuck)) {
     this->stuck_ = true;
     return Change::STUCK;
   }
@@ -167,11 +170,18 @@ void ZoneProbes::track_gaps_(uint32_t now) {
     p.changed = false;
 }
 
+/// Forgets what a silent probe said, so it can't look fresh when the clock wraps.
+void ZoneProbes::expire_(uint32_t now, const Timing &t) {
+  for (Probe &p : this->probes_)
+    p.heard = p.heard && now - p.last_ok < t.probe_fresh;
+}
+
 void ZoneProbes::refresh(const ProbeRules &rules, uint32_t now, const Timing &t) {
   this->now_ = ZoneNow{};
+  this->expire_(now, t);
   for (size_t i = 0; i < this->probes_.size(); i++) {
     const Probe &p = this->probes_[i];
-    if (p.heard && !p.stuck.stuck() && now - p.last_ok < t.probe_fresh)
+    if (p.heard && !p.stuck.stuck())
       this->now_.live |= 1U << i;
   }
   this->track_gaps_(now);
@@ -187,7 +197,8 @@ void ZoneProbes::refresh(const ProbeRules &rules, uint32_t now, const Timing &t)
   this->now_.fresh = !this->probes_.empty() && this->lost_ < 0;
   this->now_.standing_in = this->now_.fresh && any_lost;
   this->now_.heat = this->pick_(rules.heat, &Probe::temp);
-  this->now_.scram = this->pick_(rules.scram, &Probe::temp);
+  // With a probe lost that the rest can't stand in for, its choice can't be trusted: the hottest left.
+  this->now_.scram = this->now_.fresh ? this->pick_(rules.scram, &Probe::temp) : this->extreme_(&Probe::temp, true);
   const bool one = rules.heat.pick == ProbePick::ONE;
   this->now_.humidity = one ? this->pick_(rules.heat, &Probe::humidity) : this->average_(&Probe::humidity);
 }

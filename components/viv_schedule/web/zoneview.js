@@ -97,7 +97,7 @@ export function showZones(parts, hooks) {
     return;
   }
   if (!pickZone(zone, hooks)) {
-    history.replaceState(null, '', `#zones/${app.state.zones[shown.zone]?.id}/${shown.tab}`);
+    history.replaceState(null, '', `#zones/${app.editZone}/${shown.tab}`);
     return;
   }
   const tab = TABS.includes(parts[1]) ? parts[1] : 'schedule';

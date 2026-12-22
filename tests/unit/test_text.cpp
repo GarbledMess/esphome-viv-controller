@@ -17,12 +17,13 @@ TEST_CASE("join") {
   CHECK(join({"a", "b", "c"}) == "a; b; c");
 }
 
-TEST_CASE("has_new_item") {
-  CHECK_FALSE(has_new_item("", ""));
-  CHECK(has_new_item("a", ""));
-  CHECK_FALSE(has_new_item("a; b", "b; a"));
-  CHECK(has_new_item("a; c", "a; b"));
-  CHECK_FALSE(has_new_item("a", "a; b"));
+TEST_CASE("items_in: whole items, in any order") {
+  CHECK(items_in("", "", false).empty());
+  CHECK(items_in("a", "", false) == "a");
+  CHECK(items_in("a; b", "b; a", false).empty());
+  CHECK(items_in("a; c", "a; b", false) == "c");
+  CHECK(items_in("a; c", "a; b", true) == "a");
+  CHECK(items_in("below min", "Wet below min", false) == "below min");
 }
 
 TEST_CASE("duration") {

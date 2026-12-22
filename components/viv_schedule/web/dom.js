@@ -51,6 +51,13 @@ export function fill(el, ...children) {
   append(el, children);
 }
 
+/** Like fill, but left alone if nothing changed: a redraw under a click or the keyboard would lose it. */
+export function refill(el, ...children) {
+  const next = el.cloneNode(false);
+  append(next, children);
+  if (!next.isEqualNode(el)) el.replaceChildren(...next.childNodes);
+}
+
 export function show(el, visible) {
   el.hidden = !visible;
 }

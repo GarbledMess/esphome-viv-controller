@@ -35,6 +35,7 @@ inline void add_number(JsonArray a, float v, int decimals = 1) {
 
 inline std::string serialize(const JsonDocument &doc) {
   std::string out;
+  out.reserve(measureJson(doc));  // growing it bit by bit takes twice the room
   serializeJson(doc, out);
   return out;
 }

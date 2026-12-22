@@ -89,20 +89,7 @@ esphome run viv-controller.yaml           # first time over USB
 
 ## Commissioning
 
-1. **Re-address the probes.** Flash the probe re-addressing tool (table at the top), connect probe 2 alone and set its address to 2, then do the same for probe 3. Power-cycle each probe after the change.
-2. **Flash the main firmware.** Read the warning on its page. Every dimmer starts **Off**.
-3. **Set the clock.** It sets itself over SNTP and is stored in the DS3231. "Clock not set" should clear.
-4. **Test SCRAM before connecting lamps:**
-   - Set dimmer 1 to Manual at 0 %.
-   - After about 15 s, "Output power (SCRAM closed)" turns on and "Dimmer mains (zero-cross)" reads about 100 Hz.
-   - Press **SCRAM test**: the relay drops and the reading falls to 0.
-   - Press **SCRAM reset**: it closes again.
-5. **Bench-test each dimmer channel** with a lamp at 10–15 % in a warm enclosure.
-   Then press **Run self-test**: the log should say "Relay self-test: SCRAM relay passed" (and, with a watcher, "watcher back, passed").
-6. **Set up the zones** on the page: a new controller has none. **Probes** → **Find probes** lists
-   every probe on the bus; open one and **Add as zone** (or **Zones** → **Add zone**). Then the
-   dimmers' **Heats**, each
-   zone's min/max and schedule, and the SCRAM margin. Then switch dimmers to **Auto**. Build and
-   install once more so Home Assistant gets an entity set per zone and job (see
-   [interface.md](interface.md#home-assistant)).
-7. **Watcher (if fitted).** Flash the watcher to the C3 (table at the top), wire it as in [watcher.md](watcher.md) (including the serial pair to LOLIN pins 42 and 18), and give it the same `web_username` and `web_password` secrets as the controller for its own page. Turn on **Fitted** on the controller's page (Tests, Independent watcher): the controller sends it the probes to watch (those of zones a dimmer heats) and their cut-offs, and the card should say "Up to date". Its state should read "Allowing heating" once the probes have answered. Then press **Run self-test**: the log should end with "watcher back, passed". Test it once for real: set a zone's watcher cut-off (on that card) just above its max but below its current temperature, or briefly lower the zone's max; the watcher should cut, the main controller should trip SCRAM, and both resets bring it back.
+Read the warning on the page first. Then follow the steps, in order, under **Commissioning** at the end of
+[design-and-wiring.html](design-and-wiring.html#commissioning) (download it and open it in a browser):
+they cover the relays, probes, zones, lamps, the watcher and Home Assistant. Don't connect lamps
+before the relay checks there pass.

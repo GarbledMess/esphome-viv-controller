@@ -57,7 +57,7 @@ const urlOf = (file) => `/logs?f=${encodeURIComponent(file.name)}`;
 
 /** A readings file's day in words: 20261221.rlg, 20261221-1.rlg (the layout changed that day) or undated.rlg. */
 function dayName(name) {
-  if (name === 'undated.rlg') return 'Before the clock was set';
+  if (name.startsWith('undated')) return 'Before the clock was set';
   const m = /^(\d{8})(-\d+)?\.rlg$/.exec(name);
   if (!m) return '';
   const part = m[2] ? ` (earlier part ${m[2].slice(1)})` : '';

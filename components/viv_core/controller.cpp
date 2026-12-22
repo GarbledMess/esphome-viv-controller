@@ -215,7 +215,7 @@ bool Controller::zone_below_min(int zone) const {
 
 bool Controller::zone_at_max(int zone) const {
   const float temp = this->zs_[zone].probes.now().scram;
-  return !std::isnan(temp) && temp >= this->zs_[zone].last_in.max - MAX_THROTTLE_BAND;
+  return !std::isnan(temp) && temp >= this->zs_[zone].last_in.max;
 }
 
 bool Controller::any_tuning_() const {
@@ -386,7 +386,7 @@ void Controller::step_supervisor(const Inputs &in) {
     this->zs_[z].last_in = in.zones[z];
   bool any_active = false;
   for (int h = 0; h < this->nh_; h++) {
-    any_active |= in.heaters[h].mode != HeaterMode::OFF;
+    any_active |= in.heaters[h].mode != HeaterMode::OFF && !in.heaters[h].links.empty();
   }
 
   this->apply_test_settings_(in.tests);
@@ -412,6 +412,8 @@ void Controller::step_supervisor(const Inputs &in) {
   const bool watcher_open = in.watcher_fitted && !in.watcher_ok;
   this->relay_.update(this->relay_on_, watcher_open, in.mains_hz, in.now, this->boot_ms_, this->t_,
                       [this](const std::string &m) { this->log_(m); });
+  if (!in.watcher_fitted)
+    this->relay_.forget_watcher();
   if (manual)
     this->proof_.cancel();  // the relay is held by hand: no scheduled test meanwhile
   else
@@ -495,6 +497,15 @@ bool Controller::probes_changed_(const Inputs &in, int h) const {
 }
 
 /// Lamp and dimmer checks, from the heat.
+/// Another heater on one of its zones is switched off to check its lamp: one at a time, or neither
+/// could be told from the other.
+bool Controller::peer_lamp_check_(const Inputs &in, int h) const {
+  for (int k = 0; k < this->nh_; k++)
+    if (k != h && this->hs_[k].lamp.forcing_off() && in.heaters[k].links.intersects(in.heaters[h].links))
+      return true;
+  return false;
+}
+
 void Controller::check_lamps_(const Inputs &in) {
   if (!in.tests.lamp_check) {
     for (Heater &heater : this->hs_)
@@ -504,9 +515,13 @@ void Controller::check_lamps_(const Inputs &in) {
   const bool heat_settled =
       this->scram_closed_ && !this->proof_.running() && elapsed(in.now, this->scram_close_ms_, this->t_.lamp_settle);
   for (int h = 0; h < this->nh_; h++) {
+    if (in.heaters[h].mode == HeaterMode::OFF || in.heaters[h].links.empty()) {
+      this->hs_[h].lamp.disable();
+      continue;
+    }
     LampCheck::Input li{};
-    li.usable = heat_settled && in.heaters[h].mode == HeaterMode::AUTO && !this->hs_[h].tuning &&
-                this->hs_[h].freeze < 0.0f && !this->probes_changed_(in, h);
+    li.usable = heat_settled && !this->peer_lamp_check_(in, h) && in.heaters[h].mode == HeaterMode::AUTO &&
+                !this->hs_[h].tuning && this->hs_[h].freeze < 0.0f && !this->probes_changed_(in, h);
     li.temp = this->hs_[h].reg_temp;
     li.target = this->hs_[h].reg_target;
     li.applied = this->hs_[h].out.applied();
@@ -620,8 +635,7 @@ void Controller::close_scram_if_safe_(const Inputs &in) {
   this->set_relay_(true);
   this->scram_closed_ = true;
   this->scram_close_ms_ = in.now;
-  this->scram_reason_ = "Normal";
-  this->io_.scram_reason(this->scram_reason_);
+  this->set_reason_("Normal");
 }
 
 // ---------------------------------------------------------------------------
@@ -633,8 +647,11 @@ bool Controller::manual_relay_(const Inputs &in) const {
 
 void Controller::track_relay_test_(const Inputs &in) {
   if (in.tests.relay_test == RelayTest::AUTOMATIC) {
-    if (this->relay_test_since_ != 0)
+    if (this->relay_test_since_ != 0) {
       this->log_("Manual relay test ended");
+      if (!this->persist_.scram_latched)
+        this->set_reason_("Normal");
+    }
     this->relay_test_since_ = 0;
     this->relay_test_timed_out_ = false;
     return;
@@ -652,6 +669,8 @@ void Controller::track_relay_test_(const Inputs &in) {
 }
 
 void Controller::hold_relay_for_test_(const Inputs &in) {
+  if (this->scram_closed_ && this->any_aux_closed_())
+    return;  // the aux relays open first, or SCRAM would break their load
   // A latched trip always wins. Close only once every output is at 0 and every aux relay has
   // dropped, so the contacts never make onto a load.
   bool want =
@@ -664,8 +683,7 @@ void Controller::hold_relay_for_test_(const Inputs &in) {
   this->scram_closed_ = want;
   if (want)
     this->scram_close_ms_ = in.now;
-  this->scram_reason_ = "Manual relay test";
-  this->io_.scram_reason(this->scram_reason_);
+  this->set_reason_("Manual relay test");
 }
 
 void Controller::run_proof_test_(const Inputs &in) {
@@ -720,10 +738,16 @@ void Controller::update_alarms_(const Inputs &in) {
   this->device_alarms_(in, items);
 
   this->alarms_ = join(items);
-  const bool any = !this->alarms_.empty();
-  if (any != this->alarm_logged_)
-    this->log_(any ? "Alarm raised: " + this->alarms_ : std::string("All alarms cleared"));
-  this->alarm_logged_ = any;
+  // Each alarm once, until they've all cleared (one hovering at a limit would fill the log).
+  const std::string raised = items_in(this->alarms_, this->alarms_logged_, false);
+  if (!raised.empty())
+    this->log_("Alarm raised: " + raised);
+  else if (this->alarms_.empty() && !this->alarms_logged_.empty())
+    this->log_("All alarms cleared");
+  if (this->alarms_.empty())
+    this->alarms_logged_.clear();
+  else if (!raised.empty())
+    this->alarms_logged_ = join({this->alarms_logged_, raised});
 }
 
 /// The alarms that aren't about a zone or heater: relays, watcher, jobs, clock, schedule.
@@ -899,14 +923,22 @@ void Controller::end_tune_(int h) {
     heater.freeze = -1.0f;
 }
 
+/// A heater held for another's test has a new target of its own.
+bool Controller::held_target_moved_() const {
+  return std::any_of(this->hs_.begin(), this->hs_.end(), [](const Heater &k) {
+    return k.freeze >= 0.0f && fabsf(k.freeze_target - k.reg_target) >= TUNE_SAME_TARGET;
+  });
+}
+
 /// A test holds the target still and puts off the relay self-test, so it mustn't outlast its
 /// conditions: it's dropped, and the old gains kept, if the heater leaves Auto or loses power or its
 /// reading, its target moves on, or it takes too long (then it isn't tried again until something changes).
 void Controller::stop_tune_if_overtaken_(const Inputs &in, int h) {
   PidPort &pid = this->io_.pid(h);
   const bool too_long = elapsed(in.now, this->hs_[h].tune_start_ms, this->t_.tune_max);
-  const bool as_started = in.heaters[h].mode == HeaterMode::AUTO && this->heater_power_ok_(in.now) &&
-                          !this->manual_relay_(in) && fabsf(pid.target() - this->hs_[h].reg_target) < TUNE_SAME_TARGET;
+  const bool as_started =
+      in.heaters[h].mode == HeaterMode::AUTO && this->heater_power_ok_(in.now) && !this->manual_relay_(in) &&
+      fabsf(pid.target() - this->hs_[h].reg_target) < TUNE_SAME_TARGET && !this->held_target_moved_();
   if (as_started && !too_long)
     return;
   if (as_started)
@@ -974,11 +1006,14 @@ bool Controller::track_hold_(const Inputs &in, int h) {
 /// Starts heater h's relay test. Auto heaters sharing its zones (`peers`) hold their output
 /// during it, so it measures this heater alone.
 void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, const char *why) {
-  const float hold = this->hs_[h].hold_power >= 0.0f ? this->hs_[h].hold_power : this->hs_[h].demand;
+  const float hold = this->hs_[h].hold_power >= 0.0f ? this->hs_[h].hold_power : 0.5f;  // not known: the whole range
   const RelayBand band = relay_band(hold);
-  for (int k = 0; k < this->nh_; k++)
-    if (peers.has(k))
-      this->hs_[k].freeze = this->hs_[k].demand;
+  for (int k = 0; k < this->nh_; k++) {
+    if (!peers.has(k))
+      continue;
+    this->hs_[k].freeze = this->hs_[k].demand;
+    this->hs_[k].freeze_target = this->hs_[k].reg_target;
+  }
   PidPort &pid = this->io_.pid(h);
   pid.start_autotune(TUNE_NOISE_BAND, band.positive, band.negative);
   this->hs_[h].tuning = true;
@@ -995,6 +1030,11 @@ void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, con
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
+void Controller::set_reason_(const std::string &reason) {
+  this->scram_reason_ = reason;
+  this->io_.scram_reason(reason);
+}
+
 /// Outputs and aux relays off first, then open the relay.
 void Controller::cut_power_() {
   for (int h = 0; h < this->nh_; h++) {
@@ -1013,8 +1053,7 @@ void Controller::trip(const std::string &reason) {
   this->persist_.scram_latched = true;
   if (first) {
     this->io_.save();
-    this->scram_reason_ = reason;
-    this->io_.scram_reason(reason);
+    this->set_reason_(reason);
     this->log_("SCRAM TRIP: " + reason);
   }
 }
@@ -1022,8 +1061,9 @@ void Controller::trip(const std::string &reason) {
 void Controller::reset_scram() {
   this->persist_.scram_latched = false;
   this->io_.save();
-  this->scram_reason_ = "Reset by user";
-  this->io_.scram_reason(this->scram_reason_);
+  for (Heater &heater : this->hs_)
+    heater.lamp.clear_stuck_on();
+  this->set_reason_("Reset by user");
   this->log_("SCRAM reset by user");
   this->io_.stop_sound();
 }

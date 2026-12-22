@@ -36,7 +36,7 @@ A **?** in a circle has a short explanation: hover over it, or tap or tab to it.
 
 **Login:** every page and API on the device (`/`, `/?entities=1`, `/ui/*`, `/api/*`, `/events`, `/logs`) asks for the username and password set as `web_username` / `web_password` in your secrets (the ESPHome instance's, or `packages/standalone/secrets.yaml`). It uses digest authentication, so the password is never sent over the network in plain form. Home Assistant uses its own encrypted API key and isn't affected. The fallback Wi-Fi access point has its own password.
 
-The controller also uses that login to reach the independent watcher's web server (the same two secrets on both), to send it what to watch and pass on a reset.
+The controller and the independent watcher need the same `web_password`: it signs what they send each other over Wi-Fi when the wire between them fails.
 
 The graphs use the last 24 h, kept in RAM at 1-minute resolution, so they reset on reboot. Long-term records go to the SD card (see [logging.md](logging.md)).
 
@@ -70,7 +70,7 @@ the zone's Settings):
 |---|---|
 | `esphome.viv_controller_set_zone_schedule` | `zone: 1`, `schedule: "07:30=34/ease-in/90;19:30=24/smooth/90"` |
 | `esphome.viv_controller_set_dimmer_links` | `dimmer: 2`, `zones: [1, 3]` |
-| `esphome.viv_controller_set_job` | `name: Fogger`, `definition: "run=when;if=z1h<70;for=45s;do=relay2"`, `enabled: true` |
+| `esphome.viv_controller_set_job` | `name: Fogger`, `definition: "run=when;if=z1h<70;for=45s;rest=20;do=relay2"`, `enabled: true` |
 | `esphome.viv_controller_remove_job` | `name: Fogger` |
 | `esphome.viv_controller_run_job` | `name: Fogger` |
 | `esphome.viv_controller_play_tune` | `tune: chime` |

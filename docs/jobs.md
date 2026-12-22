@@ -47,7 +47,7 @@ Each job has a stable id that never changes or gets reused, and that's how other
 | Fan speed following how hot zone 2 runs: 30 % at target, 100 % at 3 °C over | `name=Fan;run=when;if=z2d>0;do=ha;entity=fan.viv2;start=fan.turn_on;level=z2d:0=30,3=100;step=5;data=percentage={level}` |
 | UVB light with a one-hour sunrise and sunset | `name=Sun;run=window;from=07:00;to=20:00;do=ha;entity=light.viv1_uvb;start=light.turn_on;level=time:07:00=0,08:00=100,19:00=100,20:00=0;step=5;data=brightness_pct={level}` |
 | Room heating up when the room sensor reads under 18 °C | `name=Room;run=when;if=ha:sensor.reptile_room_temperature<18;do=ha;entity=climate.reptile_room;start=climate.set_temperature;stop=none;data=temperature=21` |
-| Mister off while the house is in "away" mode | `name=Away;run=when;if=ha:input_select.house_mode=away;do=relay3` |
+| Mister off while the house is in "away" mode | `name=Away;run=when;if=ha:input_select.house_mode!=away;do=relay3` |
 | Spoken announcement on a smart speaker when anything's wrong, plus a beep here | `name=Announce;run=when;if=alarm;do=ha;entity=tts.piper;start=tts.speak;sound=alert;data=media_player_entity_id=media_player.kitchen&message=Reptiles: {alarms}` |
 | A chime at feeding time | `name=Feed;run=times;at=18:00;for=1s;do=sound;sound=chime` |
 

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "esphome/components/viv_core/text.h"
 #include "esphome/core/log.h"
 #include "esphome/core/version.h"
 
@@ -29,7 +30,7 @@ using viv_core::JobDef;
 using viv_core::MAX_JOBS;
 
 static constexpr uint32_t FEEDBACK_WAIT_MS = 20000;      // an on/off action has this long to show in HA
-static constexpr uint32_t OFF_AGAIN_MS = 5 * 60 * 1000;  // one that didn't switch off is told again this often
+static constexpr uint32_t AGAIN_MS = 5 * 60 * 1000;      // a device that didn't switch is told again this often
 static constexpr uint32_t RESUBSCRIBE_GAP_MS = 10000;    // at most one HA reconnect for new inputs this often
 static constexpr uint32_t STATUS_EVERY_MS = 5000;        // job status text and the page's list
 static constexpr uint32_t HA_GONE_MS = 5 * 60 * 1000;    // HA away this long: its last readings don't count
@@ -227,7 +228,8 @@ void VivSchedule::set_hardware(int heaters, int aux) {
 // One-shot actions (no entity) are each their own.
 std::string VivSchedule::job_key_(int i) const {
   const auto &j = this->engine_.job(i);
-  return j.entity.empty() ? "#" + std::to_string(this->engine_.ids()[i]) : j.entity;
+  // One with nothing to switch off (an announcement, a set-point) is sent for itself, whatever else uses the entity.
+  return j.entity.empty() || j.stop.empty() ? "#" + std::to_string(this->engine_.ids()[i]) : j.entity;
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +409,7 @@ void VivSchedule::jobs_subscriptions_(uint32_t now) {
     // no state to check.
     const bool confirm = j.valid && j.target == Target::HA && !j.entity.empty() &&
                          j.entity.find(',') == std::string::npos &&
+                         j.entity.rfind("script.", 0) != 0 &&  // on only while it runs
                          (ends_with(j.start, ".turn_on") || ends_with(j.stop, ".turn_off"));
     this->jrt_[i].input = this->ha_subscription_(j.valid ? j.ha_entity : "", j.ha_attr);
     this->jrt_[i].feedback = this->ha_subscription_(confirm ? j.entity : "", "");
@@ -457,13 +460,8 @@ void VivSchedule::check_feedback_(int i, uint32_t now) {
     if (fault != s.fault)
       this->log_event(this->job_label_(i) + ": " + fault);
     s.fault = fault;
-    if (on) {
-      s.expect = Expect::NONE;
-      return;
-    }
-    // Something left on is worse than something left off: keep asking.
-    s.expect_by = now + OFF_AGAIN_MS;
-    this->ha_send_(i, false);
+    s.expect_by = now + AGAIN_MS;  // keep asking: it may only be offline
+    this->ha_send_(i, on);
   }
 }
 
@@ -553,10 +551,11 @@ void VivSchedule::ha_sync_(uint32_t now) {
     return;                            // only just connected: it isn't listening for actions yet
   std::map<std::string, int> want;     // key -> a running job (or -1)
   std::map<std::string, int> stopper;  // key -> some job with a stop action, to switch it off
+  this->count_alarms_();
   this->ha_wanted_(want, stopper);
   // An entity no job uses any more (its job was removed or changed): switched off, then forgotten.
   for (auto it = this->ha_sent_.begin(); it != this->ha_sent_.end();) {
-    const bool left_on = it->second.on && !it->second.stop.empty();
+    const bool left_on = !it->second.on.empty() && !it->second.stop.empty();
     if (want.count(it->first) || (left_on && !connected)) {
       ++it;
       continue;
@@ -571,7 +570,27 @@ void VivSchedule::ha_sync_(uint32_t now) {
     this->ha_sync_key_(key, running, stop_it == stopper.end() ? -1 : stop_it->second, now, resync, connected);
   }
   if (resync && connected)
-    this->resync_pending_ = false;
+    this->resync_pending_ = this->ha_first_sync_ = false;
+}
+
+/// What running job `i` sends, so a change is sent too: another job taking over its entity, an edit, or
+/// for an alarm message, another alarm.
+std::string VivSchedule::ha_run_(int i) const {
+  const auto &j = this->engine_.job(i);
+  const std::string run = std::to_string(this->engine_.ids()[i]) + " " + this->engine_.text(i);
+  const bool alarm_message = j.stop.empty() && j.has_cond && j.src.kind == Src::ALARM && !j.negate;
+  return alarm_message ? run + " " + std::to_string(this->alarms_told_n_) : run;
+}
+
+/// Counts new alarms (each once, until they've all cleared), for ha_run_.
+void VivSchedule::count_alarms_() {
+  const std::string fresh = viv_core::items_in(this->job_alarm_text_, this->alarms_told_, false);
+  if (this->job_alarm_text_.empty()) {
+    this->alarms_told_.clear();
+  } else if (!fresh.empty()) {
+    this->alarms_told_ = viv_core::join({this->alarms_told_, fresh});
+    this->alarms_told_n_++;
+  }
 }
 
 /// Per Home Assistant entity (or one-shot key): a job that's running on it, and a job that can
@@ -596,8 +615,11 @@ void VivSchedule::ha_sync_key_(const std::string &key, int running, int stopper,
                                bool connected) {
   const bool on = running >= 0;
   const auto prev = this->ha_sent_.find(key);
-  const bool changed = on != (prev != this->ha_sent_.end() && prev->second.on);
-  if (!changed && !resync)
+  const std::string wanted = on ? this->ha_run_(running) : "";
+  const bool changed = wanted != (prev != this->ha_sent_.end() ? prev->second.on : "");
+  // What's off is only told so again on the first connection since start-up: later, someone may
+  // have switched it on by hand.
+  if (!changed && !(resync && (on || this->ha_first_sync_)))
     return;
   const int ji = on ? running : stopper;
   // On resync, only re-send things with an off action (a switch, not a notification).
@@ -610,7 +632,7 @@ void VivSchedule::ha_sync_key_(const std::string &key, int running, int stopper,
   if (changed && ji >= 0)
     this->expect_feedback_(key, on, now);
   if (ji >= 0)
-    this->ha_sent_[key] = {on, this->engine_.job(ji).entity,
+    this->ha_sent_[key] = {wanted, this->engine_.job(ji).entity,
                            stopper >= 0 ? this->engine_.job(stopper).stop : std::string()};
   else
     this->ha_sent_.erase(key);
@@ -772,6 +794,12 @@ std::string VivSchedule::apply_job_edit_(const JobChange &c) {
   }
   if (err.empty() && (c.set_text || c.enabled >= 0))
     this->save_job_(c.id);
+  JobRuntime *rt = this->job_runtime_(c.id);
+  if (err.empty() && c.set_text && rt != nullptr) {  // what the old text's device did no longer matters
+    rt->fault.clear();
+    rt->ha_result.clear();
+    rt->expect = JobRuntime::Expect::NONE;
+  }
   return err;
 }
 

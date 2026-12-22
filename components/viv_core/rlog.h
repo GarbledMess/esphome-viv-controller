@@ -138,7 +138,9 @@ std::vector<uint8_t> build_header(const Layout &l, bool slotted, uint32_t day);
 
 /// Parse a header. Returns false if not an RLOG v1 or v2 file.
 bool read_info(FILE *f, Info &out, bool with_names);
-/// The file was written with this layout (and this version), so records can be added to it.
+/// The file has this layout's columns, by name (read_info with names).
+bool same_columns(const Info &i, const Layout &l);
+/// It was also written as a day file of this version, so records can be added to it.
 bool matches(const Info &i, const Layout &l);
 
 /// Create a full-size slotted day file (header + empty slots) in an empty

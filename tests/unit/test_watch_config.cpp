@@ -151,3 +151,9 @@ TEST_CASE("watch config: a probe the zone's SCRAM doesn't follow is held to 58 Â
   z.watch_cut = 50.0f;
   CHECK(probe_cut_off(z, 5, 10.0f) == 50.0f);
 }
+
+TEST_CASE("watch config: a long name is never cut in the middle of a character") {
+  ZoneDef z = zone("Serre tropicale c\xC3\xB4t\xC3\xA9", 2, 35.0f);
+  z.probes = {2, 5};
+  CHECK(watch_name(z, 2) == "Serre tropicale c\xC3\xB4t #2");
+}

@@ -29,7 +29,7 @@ Everything is set on the main controller's page, **Tests → Independent watcher
 | Controller box cut-off | 65 °C (40–70) | The watcher's own box sensor, if it has one, cuts power at this |
 | Each watched zone's **cut-off** | its zone's max + SCRAM margin + 2 °C, at most 58 °C | Leave it blank for the default, which follows the zone's max and the SCRAM margin. A cut-off of its own must be above the zone's max and 25–58 °C |
 
-The default keeps what the old fixed cut-offs (57, 52 and 48 °C) meant: they were the three starting zones' SCRAM points (max 45, 40 and 36 °C + the default 10 °C SCRAM margin) plus 2 °C, so the controller always trips first and the watcher is the back-up. 58 °C is the controller's own SCRAM ceiling (the probes read to 60 °C).
+By default the controller trips first and the watcher is the back-up, except where max + SCRAM margin is 58 °C or more: then both act at 58 °C, the highest either allows (the probes read to 60 °C).
 
 The card also shows the watcher's state ("Allowing heating", "Waiting for Hot end probe", "Cut: …"), whether it allows heating (the line the controller acts on), each watched zone's probe, cut-off and what the watcher last read from it, and whether the watcher has the latest settings:
 

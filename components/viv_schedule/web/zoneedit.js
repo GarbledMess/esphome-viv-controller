@@ -152,10 +152,12 @@ export function initZoneEditor(callbacks) {
   pickers.zn = new ProbePicker($('#znprobes'), () => {});
   pickers.zs = new ProbePicker($('#zsprobes'), () => {
     editing = true;
+    $('#zsmsg').textContent = 'Unsaved changes';
     refreshRules();
   });
   $('#zp-settings').addEventListener('input', () => {
     editing = true;
+    $('#zsmsg').textContent = 'Unsaved changes';
     refreshRules();
   });
   $('#zadd').onclick = () => openNew();

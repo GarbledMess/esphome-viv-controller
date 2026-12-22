@@ -355,8 +355,15 @@ void VivSchedule::log_minute_() {
 #endif
 
 void VivSchedule::save_relays_() {
-  for (size_t i = 0; i < this->relay_prefs_.size(); i++)
+  for (size_t i = 0; i < this->relay_prefs_.size(); i++) {
+    auto &r = this->relays_[i];
+    if (r.last) {  // the time so far, or a restart would lose it
+      const uint32_t secs = (millis() - r.on_since_ms) / 1000;
+      this->relay_stats_[i].on_s += secs;
+      r.on_since_ms += secs * 1000;
+    }
     this->relay_prefs_[i].save(&this->relay_stats_[i]);
+  }
 }
 
 uint32_t VivSchedule::relay_count(int i) const {
@@ -490,7 +497,7 @@ void VivSchedule::add_heaters_json_(JsonArray heaters) const {
 
 std::string VivSchedule::state_json() {
   std::lock_guard<std::mutex> lock(this->lists_mutex_);
-  JsonDocument doc;
+  JsonDocument doc(json::heap_json_allocator());  // PSRAM: it can be big
   const bool valid = this->time_valid();
   doc["valid"] = valid;
   set_number(doc.as<JsonObject>(), "now", valid ? this->minute_of_day() : NAN, 2);
@@ -545,7 +552,7 @@ std::string VivSchedule::state_json() {
 }
 
 std::string VivSchedule::logs_json() {
-  JsonDocument doc;
+  JsonDocument doc(json::heap_json_allocator());                    // PSRAM: it can be big
   [[maybe_unused]] JsonArray files = doc["files"].to<JsonArray>();  // stays empty without an SD card
 #ifdef VIV_SD
   if (this->sd_.present() && this->sd_.lock()) {
@@ -572,7 +579,7 @@ std::string VivSchedule::logs_json() {
 std::string VivSchedule::history_json(int step) {
   std::lock_guard<std::mutex> lock(this->lists_mutex_);
   step = std::clamp(step, 1, HISTORY_SLOTS);
-  JsonDocument doc;
+  JsonDocument doc(json::heap_json_allocator());  // PSRAM: it can be big
   JsonArray names = doc["names"].to<JsonArray>();
   for (const viv_core::ZoneDef &z : this->zones_.zones()) {
     names.add(z.name + " temperature");

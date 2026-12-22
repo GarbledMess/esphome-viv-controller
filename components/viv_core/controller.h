@@ -225,6 +225,7 @@ class Controller {
     float applied_kp{-1.0f};  ///< gains last written to its PID, < 0 = not yet
     float applied_ki{-1.0f};
     float freeze{-1.0f};  ///< held output while a zone-sharing heater self-tunes, < 0 = no
+    float freeze_target{NAN};
     bool tuning{false};
     bool tune_request{false};
     uint32_t tune_start_ms{0};
@@ -260,11 +261,14 @@ class Controller {
   ZoneState zone_state_(const Inputs &in, int z) const;
   void guard_zones_(const Inputs &in);
   void check_lamps_(const Inputs &in);
+  bool peer_lamp_check_(const Inputs &in, int h) const;
   void check_stuck_probes_(const Inputs &in);
   void record_tune_(const Inputs &in, int h);
   void end_tune_(int h);
+  bool held_target_moved_() const;
   void stop_tune_if_overtaken_(const Inputs &in, int h);
   void cut_power_();
+  void set_reason_(const std::string &reason);
   void follow_watcher_(const Inputs &in, bool manual);
   void set_relay_(bool on);
   void set_aux_(int a, bool on);
@@ -338,7 +342,7 @@ class Controller {
   bool clock_battery_fault_{false};
   Cron test_schedule_;
   std::string alarms_;
-  bool alarm_logged_{false};
+  std::string alarms_logged_;  ///< since they were last all clear
   BuzzerPolicy buzzer_;
 };
 

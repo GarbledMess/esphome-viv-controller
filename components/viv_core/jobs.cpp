@@ -886,10 +886,12 @@ void Engine::set_enabled(int i, bool en) {
 }
 
 void Engine::run_now(int i, uint32_t now_ms) {
-  if (i < 0 || i >= this->n_ || !this->jobs_[i].valid)
+  if (i < 0 || i >= this->n_ || !this->jobs_[i].valid || !this->st_[i].enabled)
     return;
   auto &s = this->st_[i];
-  const uint32_t len = this->jobs_[i].for_s ? this->jobs_[i].for_s : RUN_NOW_DEFAULT_S;
+  uint32_t len = this->jobs_[i].for_s ? this->jobs_[i].for_s : RUN_NOW_DEFAULT_S;
+  if (this->jobs_[i].max_s != 0)
+    len = std::min(len, this->jobs_[i].max_s);
   if (!s.running)
     this->start_(i, now_ms, "run now", len);
   s.manual = true;
@@ -1069,20 +1071,35 @@ void Engine::advance_(int i, uint32_t now, const Want &w) {
     s.max_latched = false;
   if (s.running)
     this->stop_if_done_(i, now, w);
-  else if (w.event && s.resting)
+  else if (w.event && s.resting) {
     s.note = w.reason + " skipped: resting";
-  else if (w.event || (w.level && !s.resting && !s.max_latched))
+    s.last_event = -1;  // it may still run within this minute
+  } else if (w.event || (w.level && !s.resting && !s.max_latched))
     this->start_(i, now, w.reason, this->jobs_[i].for_s);  // for_s set: a pulse, repeated after rest while wanted
+}
+
+/// A "Run now", once it has had its time: it stops, or carries on if the job is wanted on anyway.
+void Engine::end_run_now_(int i, uint32_t now, const Want &w) {
+  State &s = this->st_[i];
+  if (static_cast<int32_t>(now - s.end) < 0)
+    return;
+  if (!w.level || this->jobs_[i].for_s != 0) {
+    this->stop_(i, now, "run-now time up");
+    return;
+  }
+  s.manual = false;
+  s.end = 0;
 }
 
 /// A running job: stops when its run-now or pulse time is up, at max run, or when no longer wanted.
 void Engine::stop_if_done_(int i, uint32_t now, const Want &w) {
   const Job &j = this->jobs_[i];
   State &s = this->st_[i];
+  if (s.end == 0 && j.for_s != 0)  // for= added while it was running
+    s.end = deadline(now, j.for_s);
   const bool pulse_over = s.end != 0 && static_cast<int32_t>(now - s.end) >= 0;
   if (s.manual) {
-    if (pulse_over)
-      this->stop_(i, now, "run-now time up");
+    this->end_run_now_(i, now, w);
   } else if (j.max_s && now - s.since >= j.max_s * 1000) {
     s.max_latched = w.level;
     this->stop_(i, now, "max run reached");
@@ -1097,10 +1114,14 @@ void Engine::stop_if_done_(int i, uint32_t now, const Want &w) {
   }
 }
 
-/// Level jobs, while running: send again whenever the level has moved by "step".
+/// Level jobs, while running: send again whenever the level has moved by "step", or got to an end of its line.
 void Engine::send_level_(int i, uint32_t now, float level) {
   const State &s = this->st_[i];
-  if (std::isnan(level) || fabsf(level - s.sent_level) < this->jobs_[i].step || now - s.sent_ms < LEVEL_RESEND_MS)
+  if (std::isnan(level) || level == s.sent_level)
+    return;
+  const auto &line = this->jobs_[i].level_pts;
+  const bool at_end = !line.empty() && (level == line.front().second || level == line.back().second);
+  if ((!at_end && fabsf(level - s.sent_level) < this->jobs_[i].step) || now - s.sent_ms < LEVEL_RESEND_MS)
     return;
   char why[32];
   snprintf(why, sizeof(why), "level %.0f", level);
