@@ -69,6 +69,9 @@ float clamp_cut_off(float c);
 float clamp_box_cut_off(float c);
 /// Zone `z`'s cut-off: its own if it has one, else the default.
 float zone_cut_off(const ZoneDef &z, float scram_margin);
+/// Probe `address`'s: the zone's, unless that's the default and the zone's SCRAM is set not to follow
+/// this probe when it's the hottest. Then it may be hotter than the SCRAM point: CUT_OFF_MAX.
+float probe_cut_off(const ZoneDef &z, uint8_t address, float scram_margin);
 
 /// `c` made safe to apply: cut-offs clamped, names shortened, bad or repeated addresses dropped,
 /// at most MAX_WATCHED probes.

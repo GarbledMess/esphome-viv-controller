@@ -62,6 +62,13 @@ float zone_cut_off(const ZoneDef &z, float scram_margin) {
   return std::isnan(z.watch_cut) ? default_cut_off(z.max, scram_margin) : clamp_cut_off(z.watch_cut);
 }
 
+float probe_cut_off(const ZoneDef &z, uint8_t address, float scram_margin) {
+  const ProbeChoice &follows = z.rules.scram;
+  const bool counts =
+      follows.pick == ProbePick::HOTTEST || (follows.pick == ProbePick::ONE && follows.address == address);
+  return counts || !std::isnan(z.watch_cut) ? zone_cut_off(z, scram_margin) : CUT_OFF_MAX;
+}
+
 WatchConfig sanitised(const WatchConfig &c) {
   WatchConfig out;
   out.box_cut_off = clamp_box_cut_off(c.box_cut_off);
@@ -133,7 +140,7 @@ WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float b
     if (!zones.heated(z.id))
       continue;
     for (const uint8_t a : z.probes)
-      c.probes.push_back({a, watch_name(z, a), zone_cut_off(z, scram_margin),
+      c.probes.push_back({a, watch_name(z, a), probe_cut_off(z, a, scram_margin),
                           std::find(may_be_silent.begin(), may_be_silent.end(), a) != may_be_silent.end()});
   }
   return sanitised(c);

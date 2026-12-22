@@ -138,3 +138,16 @@ TEST_CASE("watch config: every probe of a zone is watched, one that others stand
   REQUIRE(from_record(to_record(c), back));
   CHECK(back.probes[1].may_be_silent);
 }
+
+TEST_CASE("watch config: a probe the zone's SCRAM doesn't follow is held to 58 °C, unless a cut-off is set") {
+  ZoneDef z = zone("Viv", 2, 35.0f);
+  z.probes = {2, 5};
+  CHECK(probe_cut_off(z, 5, 10.0f) == 47.0f);  // the hottest counts: either could be it
+  z.rules.scram = {ProbePick::ONE, 2};
+  CHECK(probe_cut_off(z, 2, 10.0f) == 47.0f);
+  CHECK(probe_cut_off(z, 5, 10.0f) == 58.0f);
+  z.rules.scram = {ProbePick::COOLEST, 0};
+  CHECK(probe_cut_off(z, 2, 10.0f) == 58.0f);
+  z.watch_cut = 50.0f;
+  CHECK(probe_cut_off(z, 5, 10.0f) == 50.0f);
+}
