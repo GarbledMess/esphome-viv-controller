@@ -45,8 +45,9 @@ void VivSchedule::watcher_tick_(uint32_t now) {
       if (!rt.in_use)
         may_be_silent.push_back(p.address);
   }
-  this->watcher_->update(fitted, watch::config_from_zones(this->zones_, this->scram_margin_now_(), box, may_be_silent),
-                         now);
+  this->watcher_->update(
+      fitted,
+      watch::config_from_zones(this->zones_, this->scram_margin_now_(), box, may_be_silent, this->probe_offsets_), now);
 }
 
 bool VivSchedule::watcher_behind() { return this->watcher_ != nullptr && this->watcher_->behind(millis()); }
@@ -117,8 +118,10 @@ void VivSchedule::add_watcher_zone_json_(JsonObject o, const ZoneDef &z, const w
     const watch::WireProbe *p = reported(s, a);
     JsonObject po = probes.add<JsonObject>();
     po["address"] = a;
-    set_number(po, "temp", p != nullptr ? p->temp : NAN);
-    set_number(po, "applied", p != nullptr ? p->cut_off : NAN);
+    // The watcher works in what the probe itself reads: shown corrected, like everything else.
+    const float offset = this->probe_offset_(a).temp;
+    set_number(po, "temp", p != nullptr ? viv_core::corrected_temp(p->temp, offset) : NAN);
+    set_number(po, "applied", p != nullptr ? p->cut_off + offset : NAN);
     if (p != nullptr && p->age_s >= 0)
       po["age"] = p->age_s;
     else

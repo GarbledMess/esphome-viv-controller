@@ -263,6 +263,19 @@
           <p class="msg" id="pnone" hidden>Nothing found yet. New probes show up here by themselves within a few seconds of being plugged in. For any other, press Find probes.</p>
           <p class="msg err" id="pnobus" hidden>This build has no probe bus.</p>
         </div>
+        <div class="card" id="pcal" hidden>
+          <div class="card-head"><h3>Match probes</h3><span class="q" tabindex="0" data-tip="Works out each probe's correction for you. To set one by hand, open the probe above and change its Correction."></span></div>
+          <p class="note">Put the probes right beside each other, away from lamps and draughts, and leave them for half an hour first. Then tick them.</p>
+          <div class="days probe-chips" id="calprobes" role="group" aria-label="Probes to match"></div>
+          <div class="jg zone-form">
+            <label><span class="lbl">Temperature</span><select id="cal-temp"><option value="average">Match to their average</option><option value="typed">Match to my meter</option><option value="keep">Leave alone</option></select></label>
+            <label id="cal-temp-typed" hidden><span class="lbl">My meter reads (°C)</span><input type="number" id="cal-temp-value" min="-20" max="80" step="0.1"></label>
+            <label><span class="lbl">Humidity</span><select id="cal-rh"><option value="keep">Leave alone</option><option value="average">Match to their average</option><option value="typed">Match to my meter</option></select></label>
+            <label id="cal-rh-typed" hidden><span class="lbl">My meter reads (% RH)</span><input type="number" id="cal-rh-value" min="0" max="100" step="0.1"></label>
+          </div>
+          <div class="actions"><button class="btn pri" id="calgo">Match</button></div>
+          <p class="msg" id="calmsg" aria-live="polite"></p>
+        </div>
         <div class="card" id="pkept" hidden>
           <div class="card-head"><h3>Addresses kept for other probes</h3><span class="q" tabindex="0" data-tip="Addresses belonging to probes that aren't plugged in now. They're kept so two probes never end up with the same one. Only free an address if its probe is gone for good."></span></div>
           <ul class="kept-list" id="pkeptlist" aria-label="Addresses kept for probes not plugged in"></ul>

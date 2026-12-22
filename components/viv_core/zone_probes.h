@@ -60,6 +60,8 @@ class StuckProbe {
   /// `power` = combined output of the active heaters linked to the zone.
   Change update(float temp, float power, uint32_t now, const Timing &t);
   bool stuck() const { return this->stuck_; }
+  /// Its calibration changed: the same reading is now called `value`.
+  void recalibrated(float value) { this->value_ = value; }
 
  protected:
   float value_{NAN};
@@ -77,6 +79,8 @@ class DayMax {
   void tick(uint32_t now);
   void sample(float v);
   float max() const;  ///< NAN if never sampled
+  /// Adds `v` to everything sampled.
+  void shift(float v);
   void seed(float v);
 
  protected:
@@ -108,6 +112,10 @@ class ZoneProbes {
   uint8_t address(size_t i) const { return this->probes_[i].address; }
   /// A probe's answer. False if it isn't one of this zone's.
   bool reading(uint8_t address, float temp, float humidity, uint32_t now);
+  /// Probe `address`'s calibration changed by `by` °C: its last reading, and how far it has been from
+  /// the others, move with it, so nothing takes the change for the zone heating or the probe coming
+  /// back to life. False if it isn't one of this zone's.
+  bool recalibrate(uint8_t address, float by);
   /// Works out now() and keeps the gaps between the probes up to date. Call often.
   void refresh(const ProbeRules &rules, uint32_t now, const Timing &t);
   const ZoneNow &now() const { return this->now_; }

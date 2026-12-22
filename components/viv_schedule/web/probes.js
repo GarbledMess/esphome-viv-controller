@@ -4,6 +4,7 @@
 // the next free address by itself (probe_poll.h), which it uses from its next power-up.
 
 import { getJson, postForm } from './api.js';
+import { correctionRow, initCalibration, showCalibration, showCorrection } from './calibrate.js';
 import { $, h, icon, show, tip } from './dom.js';
 import { makeItem, syncList } from './lists.js';
 import { nameRow, showName } from './names.js';
@@ -25,7 +26,7 @@ const fmt = (v, unit) => (typeof v === 'number' ? `${v.toFixed(1)} ${unit}` : '�
 function summary(p) {
   const use = p.zone ? `used by ${p.zone}` : 'not in a zone';
   const where = p.name ? [`address ${p.address}`] : [];  // unnamed, its name is its address
-  const reading = p.answering ? [fmt(p.temp, '°C'), fmt(p.rh, '% RH')] : ['not answering (unplugged?)'];
+  const reading = p.answering ? [fmt(p.temp, '°C'), fmt(p.rh, '% RH'), ...(p.offset_temp || p.offset_rh ? ['corrected'] : [])] : ['not answering (unplugged?)'];
   return [...where, ...reading, use].join(' · ');
 }
 
@@ -64,13 +65,14 @@ function makeProbe([key]) {
     poll();
   });
 
+  item.correction = correctionRow(Number(key), poll);
   item.changeRow = h('div', { class: 'setting' },
     h('span', { class: 'label lbl' }, h('label', { for: item.to.id }, 'Change its address to'),
       tip('The number this probe answers to, from 2 to 247. No two can share one. It starts using the new one after you unplug it and plug it back in.')),
     h('div', { class: 'control' }, item.to,
       h('button', { class: 'btn', onclick: () => changeAddress(item, Number(key)) }, 'Change')));
   item.body.append(
-    h('div', { class: 'settings' }, item.nameRow, item.changeRow),
+    h('div', { class: 'settings' }, item.nameRow, item.correction, item.changeRow),
     h('div', { class: 'actions lbl' }, item.add, item.addHelp),
     item.msg,
   );
@@ -104,6 +106,8 @@ function updateProbe(item, [key, p]) {
   show(item.add, !p.zone && !isNew);
   show(item.addHelp, !p.zone && !isNew);
   show(item.changeRow, !isNew);
+  show(item.correction, !isNew);
+  showCorrection(item.correction, p);
   item.zone = p.zone;
   if (!item.typed) item.to.value = probes.next || '';
   item.setOpen(open === key);
@@ -168,6 +172,7 @@ function render() {
   $('#pre').textContent = re;
   show($('#pre'), re !== '');
   syncList($('#probelist'), found.map((p) => [String(p.address), p]), makeProbe, updateProbe);
+  showCalibration(found);
   const kept = probes.kept || [];
   show($('#pkept'), kept.length > 0);
   syncList($('#pkeptlist'), kept.map((k) => [String(k.address), k]), makeKept, updateKept);
@@ -206,4 +211,5 @@ export function showProbes(rest) {
 
 export function initProbes() {
   $('#pfind').addEventListener('click', find);
+  initCalibration(poll);
 }

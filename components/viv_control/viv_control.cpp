@@ -168,6 +168,10 @@ void VivControl::setup() {
   // The names given to the heaters on the page, for the controller's messages and alarms.
   this->sched_->set_heater_name_handler(
       [this](int h, const std::string &name) { this->ctl_->set_heater_name(h, name); });
+  this->sched_->set_probe_offset_handler([this](uint8_t address, const ProbeOffset &offset) {
+    this->ctl_->set_probe_offset(address, offset);
+    this->gaps_.save_soon();
+  });
 
   this->zc_.setup();
 

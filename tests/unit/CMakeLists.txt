@@ -26,6 +26,7 @@ set(COMPONENTS ${CMAKE_CURRENT_SOURCE_DIR}/../../components)
 
 add_library(viv_core STATIC
   ${COMPONENTS}/viv_core/box_cooling.cpp
+  ${COMPONENTS}/viv_core/calibration.cpp
   ${COMPONENTS}/viv_core/cron.cpp
   ${COMPONENTS}/viv_core/buzzer_policy.cpp
   ${COMPONENTS}/viv_core/controller.cpp
@@ -69,6 +70,7 @@ endif()
 add_executable(unit_tests
   main.cpp
   test_box_cooling.cpp
+  test_calibration.cpp
   test_cron.cpp
   test_buzzer_policy.cpp
   test_controller.cpp

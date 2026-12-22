@@ -48,6 +48,8 @@ std::string cut_text(const std::string &s, size_t max) {
   return s.substr(0, max);
 }
 
+float clamp_raw_cut_off(float c) { return std::isnan(c) ? CUT_OFF_MAX : std::clamp(c, CUT_OFF_RAW_MIN, CUT_OFF_MAX); }
+
 std::string clean_name(const std::string &name, uint8_t address) {
   std::string out;
   std::copy_if(name.begin(), name.end(), std::back_inserter(out), printable);
@@ -86,7 +88,7 @@ WatchConfig sanitised(const WatchConfig &c) {
         std::any_of(out.probes.begin(), out.probes.end(), [&p](const WatchProbe &q) { return q.address == p.address; });
     if (p.address < PROBE_ADDRESS_MIN || p.address > PROBE_ADDRESS_MAX || repeated || out.probes.size() >= MAX_WATCHED)
       continue;
-    out.probes.push_back({p.address, clean_name(p.zone, p.address), clamp_cut_off(p.cut_off), p.may_be_silent});
+    out.probes.push_back({p.address, clean_name(p.zone, p.address), clamp_raw_cut_off(p.cut_off), p.may_be_silent});
   }
   std::sort(out.probes.begin(), out.probes.end(),
             [](const WatchProbe &a, const WatchProbe &b) { return a.address < b.address; });
@@ -142,15 +144,19 @@ std::string watch_name(const ZoneDef &z, uint8_t address) {
 }
 
 WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
-                              const std::vector<uint8_t> &may_be_silent) {
+                              const std::vector<uint8_t> &may_be_silent,
+                              const std::map<uint8_t, ProbeOffset> &offsets) {
   WatchConfig c;
   c.box_cut_off = clamp_box_cut_off(box_cut_off);
   for (const ZoneDef &z : zones.zones()) {
     if (!zones.heated(z.id))
       continue;
-    for (const uint8_t a : z.probes)
-      c.probes.push_back({a, watch_name(z, a), probe_cut_off(z, a, scram_margin),
+    for (const uint8_t a : z.probes) {
+      const auto it = offsets.find(a);
+      const float offset = it == offsets.end() ? 0.0f : it->second.temp;
+      c.probes.push_back({a, watch_name(z, a), probe_cut_off(z, a, scram_margin) - offset,
                           std::find(may_be_silent.begin(), may_be_silent.end(), a) != may_be_silent.end()});
+    }
   }
   return sanitised(c);
 }

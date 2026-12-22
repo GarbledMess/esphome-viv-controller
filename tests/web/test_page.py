@@ -1025,7 +1025,11 @@ def test_a_zones_probe_takes_its_zone_to_a_new_address(page, mock):
     page.wait_for_selector("#probe-2")
     page.click("#probe-2 .item-toggle")
     page.wait_for_selector("#probe-2-body:not([hidden])")
-    assert page.locator("#probe-2-body button:visible").all_inner_texts() == ["Save", "Change"]  # in a zone already
+    assert page.locator("#probe-2-body button:visible").all_inner_texts() == [
+        "Save",
+        "Save",
+        "Change",
+    ]  # in a zone already
     page.fill("#probe-2-to", "1")
     page.click("#probe-2-body button:has-text('Change')")
     page.wait_for_function(
@@ -1061,6 +1065,75 @@ def test_a_probe_gets_a_new_address_and_is_added_as_a_zone(page, mock):
     page.wait_for_selector("#znew:not([hidden])")
     assert page.is_checked("#znprobes [data-probe='9']")
     device.bus[7] = device.bus.pop(9)
+
+
+def corrections(device) -> list[dict]:
+    return [q for path, q in device.posts if path == "/api/probes" and q["op"] == "calibrate"]
+
+
+def test_one_probe_is_corrected_by_hand(page, mock):
+    _, device = mock
+    device.offsets.clear()
+    finish_scan(device)
+    go(page, "probes")
+    page.click("#probe-7 .item-toggle")
+    page.wait_for_selector("#probe-7-body:not([hidden])")
+    assert page.input_value("#probe-7-temp") == "0"
+    page.fill("#probe-7-temp", "25")
+    page.click("#probe-7-cal button")
+    page.wait_for_function("document.querySelector('#probe-7-cal .saved').textContent.includes('between −20 and 20')")
+    assert not [q for q in corrections(device) if q["from"] == "7"]
+    page.fill("#probe-7-temp", "-6.5")
+    page.fill("#probe-7-rh", "4")
+    page.click("#probe-7-cal button")
+    page.wait_for_function(
+        "document.querySelector('#probe-7 .item-sub').textContent.startsWith('18.0 °C · 75.0 % RH · corrected')",
+        timeout=5000,
+    )
+    assert corrections(device)[-1] == {"op": "calibrate", "from": "7", "temp": "-6.5", "rh": "4"}
+    said = page.inner_text("#probe-7-cal .raw")
+    assert "itself reads 24.5 °C and 71.0 % RH" in said
+    assert "51.5 °C corrected" in said  # where the power is always cut
+    device.offsets.clear()
+
+
+def test_probes_are_matched_to_each_other_or_to_a_meter(page, mock):
+    _, device = mock
+    device.offsets.clear()
+    device.offsets[3] = (0.0, 5.0)
+    was = dict(device.bus)
+    device.bus.update({2: (21.0, 50.0), 3: (24.0, 60.0), 4: (22.5, 55.0)})
+    finish_scan(device)
+    go(page, "probes")
+    page.wait_for_selector("#pcal:not([hidden])")
+    page.click("#calgo")
+    assert page.inner_text("#calmsg") == "Tick the probes to match"
+    page.check("#calprobes [data-cal='2']", force=True)
+    page.click("#calgo")
+    assert "two or more" in page.inner_text("#calmsg")
+    page.check("#calprobes [data-cal='3']", force=True)
+    page.check("#calprobes [data-cal='4']", force=True)
+    page.click("#calgo")
+    page.wait_for_selector("#calmsg.ok")
+    assert device.offsets == {2: (1.5, 0.0), 3: (-1.5, 5.0), 4: (0.0, 0.0)}  # humidity left alone
+    page.wait_for_function(
+        "[...document.querySelectorAll('#calprobes b')].slice(0, 3).every((b) => b.textContent.startsWith('22.5'))",
+        timeout=5000,
+    )
+    page.select_option("#cal-temp", "typed")
+    page.fill("#cal-temp-value", "23.1")
+    page.select_option("#cal-rh", "average")
+    page.click("#calgo")
+    page.wait_for_function("document.querySelector('#calprobes b').textContent.startsWith('23.1')", timeout=5000)
+    assert {a: t for a, (t, _) in device.offsets.items()} == {2: 2.1, 3: -0.9, 4: 0.6}
+    page.fill("#cal-temp-value", "60")
+    before = dict(device.offsets)
+    page.click("#calgo")
+    page.wait_for_function("document.querySelector('#calmsg').textContent.includes('Nothing was changed')")
+    assert device.offsets == before
+    device.offsets.clear()
+    device.bus = was
+    finish_scan(device)
 
 
 def test_dimmers_relays_and_probes_are_given_names(page, mock):

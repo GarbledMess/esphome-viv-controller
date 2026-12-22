@@ -24,6 +24,7 @@
 | Relay wanted | SCRAM closes for it (dimmers off is fine); the relay closes 2 s after SCRAM, and opens before SCRAM does: on a trip, for the proof test, and when nothing needs SCRAM |
 
 - A SCRAM trip latches and survives reboots, including a power cut straight after the trip (the latch is written to flash at once, not at the next periodic save). Only "SCRAM reset" clears it. The watcher's own cut is saved the same way.
+- Temperatures here are the **corrected** ones ([control.md](control.md#calibrating-the-probes)), except that a probe that itself reads 58 °C or more is never corrected downwards.
 - Losing a probe that no active dimmer is linked to never trips anything (a zone that gets too hot does, whatever heats it): it raises "probe not reporting", and any job using it stops.
 - Zones are added and removed at run time. A new zone's probes count as not reporting until they answer. Removing a zone sets the dimmers that heat it to 0 before their links go: it never counts as a lost probe and trips nothing. A probe added to a zone is a lost probe until it answers. Every rule here applies to whatever zones there are, exactly as to a fixed set.
 

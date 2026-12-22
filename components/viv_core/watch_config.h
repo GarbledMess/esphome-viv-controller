@@ -8,8 +8,11 @@
 // point (max + SCRAM margin, capped at 58 °C), so the controller always acts first.
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
+
+#include "calibration.h"
 
 namespace esphome::viv_core {
 class ZoneList;
@@ -22,6 +25,9 @@ namespace esphome::viv_core::watch {
 /// controller's own SCRAM ceiling (zone_guard.h TRIP_CEILING): the probes read to 60 °C.
 static constexpr float CUT_OFF_MIN = 25.0f;
 static constexpr float CUT_OFF_MAX = 58.0f;
+/// The lowest the watcher takes. Lower than CUT_OFF_MIN because the watcher compares with what the probe
+/// itself reads: one that reads 20 °C low (calibration.h) is cut off 20 °C lower.
+static constexpr float CUT_OFF_RAW_MIN = CUT_OFF_MIN - PROBE_OFFSET_TEMP_MAX;
 /// The default cut-off sits this far above the zone's SCRAM point.
 static constexpr float CUT_OFF_ABOVE_SCRAM = 2.0f;
 /// The watcher's own controller box sensor (optional): its cut-off's range and default.
@@ -82,9 +88,11 @@ uint32_t fingerprint(const WatchConfig &c);
 
 /// What the watcher should watch: the probes of every zone at least one heater is linked to. The ones in
 /// `may_be_silent` count only for their cut-off: lost ones that others stand in for, and those of zones
-/// whose heaters are all Off (an unplugged vivarium).
+/// whose heaters are all Off (an unplugged vivarium). `offsets`: the probes' calibration. Each cut-off is sent
+/// as what the probe itself will read at that temperature, at most CUT_OFF_MAX.
 WatchConfig config_from_zones(const ZoneList &zones, float scram_margin, float box_cut_off,
-                              const std::vector<uint8_t> &may_be_silent = {});
+                              const std::vector<uint8_t> &may_be_silent = {},
+                              const std::map<uint8_t, ProbeOffset> &offsets = {});
 /// What the watcher calls probe `address` of zone `z`: the zone's name, with "#3" if it has several.
 std::string watch_name(const ZoneDef &z, uint8_t address);
 

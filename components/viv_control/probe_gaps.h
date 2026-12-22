@@ -19,6 +19,11 @@ class ProbeGaps {
   /// Call every second or so for each zone: puts back what's stored the first time, then stores
   /// what has changed, hourly, and at once when a probe is lost.
   void follow(uint16_t zone_id, viv_core::ZoneProbes &probes, uint32_t now);
+  /// Stores every zone's at the next follow(): a probe was recalibrated, so what's stored is out.
+  void save_soon() {
+    for (auto &z : this->zones_)
+      z.second.saved_ms = 0;
+  }
   /// Forgets zones that are gone (their records are reused if the id ever is, which it isn't).
   void forget(uint16_t zone_id) { this->zones_.erase(zone_id); }
 

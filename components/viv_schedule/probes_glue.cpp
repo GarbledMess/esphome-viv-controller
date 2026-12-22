@@ -141,8 +141,13 @@ void VivSchedule::probes_tick_() {
       o["name"] = nullptr;
     else
       o["name"] = name;
-    set_number(o, "temp", a.temperature);
-    set_number(o, "rh", a.humidity);
+    const viv_core::ProbeOffset offset = this->probe_offset_(a.address);
+    set_number(o, "temp", viv_core::corrected_temp(a.temperature, offset.temp));
+    set_number(o, "rh", viv_core::corrected_humidity(a.humidity, offset.humidity));
+    set_number(o, "raw_temp", a.temperature);  // what the probe itself says
+    set_number(o, "raw_rh", a.humidity);
+    set_number(o, "offset_temp", offset.temp);
+    set_number(o, "offset_rh", offset.humidity);
     const viv_core::ZoneDef *z = this->zones_.by_address(a.address);
     if (z != nullptr)
       o["zone"] = z->name;
@@ -224,6 +229,7 @@ std::string VivSchedule::queue_readdress(long from, long to) {
     if (!this->probes_->readdress(f, t))
       return;
     this->move_probe_name_(f, t);
+    this->move_probe_offset_(f, t);
     this->log_event("Probe " + std::to_string(f) + " asked to change to address " + std::to_string(t));
   });
   return "";
@@ -253,6 +259,7 @@ std::string VivSchedule::queue_probe_move(long from, long to) {
       return;
     }
     this->move_probe_name_(f, t);
+    this->move_probe_offset_(f, t);
     if (this->apply_zone_change("edit", z).empty())
       this->log_event(z.name + "'s probe asked to move from address " + std::to_string(f) + " to " + std::to_string(t) +
                       ", from its next power-up");
@@ -272,10 +279,13 @@ std::string VivSchedule::queue_probe_free(long address) {
   }
   const auto a = static_cast<uint8_t>(address);
   this->defer([this, a]() {
-    if (this->probes_->free_address(a))
-      this->log_event("Probe address " + std::to_string(a) + " freed for another probe");
-    else
+    if (!this->probes_->free_address(a)) {
       this->log_event("Probe address " + std::to_string(a) + " not freed: a probe answers there");
+      return;
+    }
+    if (!this->probe_offset_(a).none())
+      this->apply_probe_offset_(a, {});  // the next probe there is another one
+    this->log_event("Probe address " + std::to_string(a) + " freed for another probe");
   });
   return "";
 }

@@ -272,11 +272,11 @@ TEST_CASE("watched set: a probe added at start-up must be heard first") {
 
 TEST_CASE("watched set: cut-offs over 58 °C are clamped, bad entries dropped") {
   WatchSet set;
-  set.apply(config({{1, "Hot end", 70.0f}, {1, "Again", 40.0f}, {0, "No address", 40.0f}, {3, "Low", 10.0f}}), 1000,
+  set.apply(config({{1, "Hot end", 70.0f}, {1, "Again", 40.0f}, {0, "No address", 40.0f}, {3, "Low", 1.0f}}), 1000,
             true);
   REQUIRE(set.config().probes.size() == 2);
   CHECK(set.config().probes[0].cut_off == CUT_OFF_MAX);
-  CHECK(set.config().probes[1].cut_off == CUT_OFF_MIN);
+  CHECK(set.config().probes[1].cut_off == CUT_OFF_RAW_MIN);
   CHECK(CUT_OFF_MAX == 58.0f);
 }
 

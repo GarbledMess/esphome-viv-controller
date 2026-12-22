@@ -17,7 +17,7 @@
       <h1>Viv Climate Controller: design, safety and wiring</h1>
       <p class="sub">LOLIN S3 PRO · 4-channel phase dimmer · RS485 probes · SCRAM relay + relays 1–4 · optional watcher · ESPHome 2026.11 or later</p>
     </div>
-    <div class="tb">Drawing set <b>RT-01</b> · rev <b>G</b><br>22 Dec 2026 · 5 sheets</div>
+    <div class="tb">Drawing set <b>RT-01</b> · rev <b>H</b><br>22 Dec 2026 · 5 sheets</div>
     <nav class="sheets" aria-label="Sections">
       <a href="#findings">Findings</a><a href="#sheet-1">1 System</a><a href="#sheet-2">2 Mains</a><a href="#sheet-3">3 Low voltage</a>
       <a href="#sheet-4">4 Control and safety</a><a href="#safety">Safety layers</a><a href="#sheet-5">5 Home Assistant</a><a href="#commissioning">Commissioning</a>
@@ -37,7 +37,7 @@
 <section id="findings">
   <h2><span class="no">REVIEW</span>Problems found, and their status</h2>
   <p>The firmware faults found so far are fixed, or have a fix waiting to be proven on the real controller, and the controller runs its own self-tests, including a check of every lamp and dimmer channel from the heat it gives. An optional independent watcher can be added. The rest are open faults, checks to do when you commission it, or limits worth knowing about. The firmware is tested on a PC and in simulation; heating has not yet been proven on the real controller.</p>
-  <p class="note">This page describes the main branch with PR #38 (22 Dec 2026), which gave the dimmers and relays the names used here (they were "heaters" and "aux relays"), and let a zone have several probes, plus PR #39, which lets the two boards share one box sensor.</p>
+  <p class="note">This page describes the main branch with PR #38 (22 Dec 2026), which gave the dimmers and relays the names used here (they were "heaters" and "aux relays"), and let a zone have several probes, plus PR #39, which lets the two boards share one box sensor and lets each probe be calibrated.</p>
   <div class="reg">
 
     <div class="item wire"><span class="chip">Open fault</span><div>
@@ -146,6 +146,12 @@
       <h4>Probe placement, misting and lamp guards</h4>
       <p>Each probe measures air at one point. Directly under a 400 W lamp, surfaces get far hotter than the air, and the min/max limits are air temperatures. A probe in the mister's spray reads low as water evaporates off it, so its dimmer works harder.</p>
       <p class="fix"><b>Check:</b> mount probes in the zone's air, out of the direct beam and out of spray, and put mesh guards on every lamp.</p>
+    </div></div>
+
+    <div class="item check"><span class="chip">Commission</span><div>
+      <h4>Probes don't all read the same</h4>
+      <p>On the real controller, probes close to each other differed by up to about 3 °C (22 Dec 2026). Makers' sheets give ±0.5 °C. The cause isn't known. Every limit here is only as good as the reading it's compared with.</p>
+      <p class="fix"><b>Fix:</b> each probe can have a correction, up to 20 °C and 50 % RH either way, typed in or worked out by matching probes to each other or to a meter (<b>Probes</b> tab). Heating, SCRAM, logs, Home Assistant and the watcher's cut-offs all follow it. A probe that itself reads 58 °C trips SCRAM whatever its correction. It's one figure for every temperature, and a wrong one moves SCRAM and the watcher with it. Tested on a PC and in simulation, not yet on the real controller.</p>
     </div></div>
 
     <div class="item limit"><span class="chip">Known limit</span><div>
@@ -928,6 +934,7 @@
     <li><b>SCRAM relay check.</b> Still with no lamps, open <b>Tests → Manual relay test</b>. Hold the relay open: "Dimmer mains (zero-cross)" reads about 0. Hold it closed: about 100 (a watcher relay already wired in ahead of it must be showing "Allowing heating", or have a link across it). This works before any zone exists; a dimmer won't close SCRAM until it's linked to a zone whose probes are reporting. Put it back to automatic (it ends itself after 30 minutes). Don't connect lamps until both readings are right.</li>
     <li><b>Probe ports.</b> Short a spare port's pins 1 and 2 for a moment with the power on: the controller must not restart, and any other port's probe must keep reporting. Then plug a probe in and out a few times with the power on: the same must hold. If either fails, switch off before plugging or unplugging probes.</li>
     <li><b>Probes, one new one at a time.</b> Every XY-MD02 comes set to address 1. Plug one in: under <b>Probes</b> the controller tells it the next free address from 2 up, once, and the page says "Set to address N" (or that the probe didn't confirm it). Write the address on it, unplug it, wait 5 seconds and plug in the next one: it uses its address from its next power-up, so there's no need to put it back first. Connect them all in place at the end; each should come up at its own address. Address 1 is never a zone's. Two new probes together can't be told apart. Free any address under <b>Kept for probes not plugged in</b> whose probe is gone for good. Measure 5 V at the furthest probe on each port (4.8 V or more).</li>
+    <li><b>Calibrate the probes.</b> Put them right beside each other, away from lamps and draughts, with a meter you trust, and leave them half an hour. Under <b>Probes → Match probes</b>, tick them and match them to the meter. Check them again near the temperature a zone will run at: one correction covers every temperature.</li>
     <li><b>Zones and links.</b> Add a zone for each part you want kept at a temperature, with its probe or probes, set its min and max, and tick the zones each dimmer heats (<b>Dimmers → Heats</b>). In a zone with several probes, unplug one: the page and the alarm should name it.</li>
     <li><b>Each dimmer channel</b> with a lamp at 10–15 % in Manual, inside a guard: the lamp glows evenly with no flicker. Confirm the 4-second soft start when you raise it to 100 %. Press <b>SCRAM test</b>: the lamp goes out and the zero-cross reading falls to 0. Press <b>SCRAM reset</b>: it comes back. Then press <b>Run self-test</b>: the log should say "Relay self-test: SCRAM relay passed".</li>
     <li><b>Link test, per dimmer.</b> Every other dimmer Off; this dimmer Manual 30 % for 10 minutes. Only its own zone should rise. Repeat for each dimmer, and whenever you move a lamp or change a link.</li>

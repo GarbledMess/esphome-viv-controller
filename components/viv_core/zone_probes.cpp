@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "calibration.h"
 #include "text.h"
 
 namespace esphome::viv_core {
@@ -81,6 +82,12 @@ float DayMax::max() const {
   return most;
 }
 
+void DayMax::shift(float v) {
+  const auto tenths = static_cast<int16_t>(std::lround(v * 10.0f));
+  for (int16_t &hour : this->hour_)
+    hour = static_cast<int16_t>(hour + tenths);
+}
+
 void DayMax::seed(float v) {
   if (this->used_ != 0 || std::isnan(v))
     return;
@@ -139,6 +146,22 @@ bool ZoneProbes::reading(uint8_t address, float temp, float humidity, uint32_t n
       p.humidity = humidity;
       p.heard = true;
       p.last_ok = now;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool ZoneProbes::recalibrate(uint8_t address, float by) {
+  for (size_t i = 0; i < this->probes_.size(); i++) {
+    Probe &p = this->probes_[i];
+    if (p.address != address)
+      continue;
+    p.temp = to_tenth(p.temp + by);
+    p.stuck.recalibrated(p.temp);
+    for (size_t k = 0; k < this->probes_.size(); k++) {
+      this->gaps_[i][k].shift(by);
+      this->gaps_[k][i].shift(-by);
     }
     return true;
   }

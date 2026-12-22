@@ -67,9 +67,35 @@ void Controller::begin(uint32_t now, const Persistent &stored) {
 }
 
 void Controller::probe_reading(uint8_t address, float temp, float humidity, uint32_t now) {
+  const auto it = this->offsets_.find(address);
+  const ProbeOffset offset = it == this->offsets_.end() ? ProbeOffset{} : it->second;
+  const float t = corrected_temp(temp, offset.temp);
+  const float rh = corrected_humidity(humidity, offset.humidity);
   for (Zone &z : this->zs_)
-    if (z.probes.reading(address, temp, humidity, now))
+    if (z.probes.reading(address, t, rh, now))
       return;  // a probe is in one zone only
+}
+
+/// The reading jumps, but the zone's temperature doesn't: whatever compares it with an earlier one
+/// (the runaway rule, the lamp checks, a self-tune) starts again.
+void Controller::set_probe_offset(uint8_t address, const ProbeOffset &offset) {
+  const float by = offset.temp - this->offsets_[address].temp;
+  this->offsets_[address] = offset;
+  if (by == 0.0f)
+    return;
+  for (int z = 0; z < this->zones(); z++) {
+    if (!this->zs_[z].probes.recalibrate(address, by))
+      continue;
+    this->zs_[z].guard.recalibrated();
+    for (int h = 0; h < this->nh_; h++) {
+      if (!this->hs_[h].last_links.has(z))
+        continue;
+      this->hs_[h].lamp.disable();
+      this->hs_[h].tune_hold_since = 0;
+      if (this->hs_[h].tuning)
+        this->stop_tune_(h, "a probe it follows was recalibrated");
+    }
+  }
 }
 
 bool Controller::zone_stuck(int zone) const {
@@ -934,7 +960,7 @@ bool Controller::held_target_moved_() const {
 /// conditions: it's dropped, and the old gains kept, if the heater leaves Auto or loses power or its
 /// reading, its target moves on, or it takes too long (then it isn't tried again until something changes).
 void Controller::stop_tune_if_overtaken_(const Inputs &in, int h) {
-  PidPort &pid = this->io_.pid(h);
+  const PidPort &pid = this->io_.pid(h);
   const bool too_long = elapsed(in.now, this->hs_[h].tune_start_ms, this->t_.tune_max);
   const bool as_started =
       in.heaters[h].mode == HeaterMode::AUTO && this->heater_power_ok_(in.now) && !this->manual_relay_(in) &&
@@ -943,10 +969,14 @@ void Controller::stop_tune_if_overtaken_(const Inputs &in, int h) {
     return;
   if (as_started)
     this->record_tune_(in, h);
-  pid.stop_autotune();
+  this->stop_tune_(h, as_started ? "it took too long" : "its mode, power, reading or target changed");
+}
+
+/// Drops heater `h`'s test, keeping the gains it had.
+void Controller::stop_tune_(int h, const char *why) {
+  this->io_.pid(h).stop_autotune();
   this->end_tune_(h);
-  this->log_(this->heater_name(h) +
-             " self-tune stopped: " + (as_started ? "it took too long" : "its mode, power, reading or target changed"));
+  this->log_(this->heater_name(h) + " self-tune stopped: " + why);
 }
 
 void Controller::start_tune_if_due_(const Inputs &in) {

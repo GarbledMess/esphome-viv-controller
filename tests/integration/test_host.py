@@ -10,6 +10,7 @@ import json
 import re
 
 from aioesphomeapi import ClimateMode
+import pytest
 
 from harness import FakeHomeAssistant
 
@@ -346,6 +347,30 @@ def test_a_lost_probe_is_stood_in_for_by_the_zones_other_one(device):
             assert ha.states["SCRAM tripped"] is False
             await ha.fake("silent", 4, False)
             await ha.wait_for(lambda: "Zone 3 probe" not in ha.states.get("Alarms", ""), 30, "the alarm to clear")
+
+    run(scenario())
+
+
+def test_a_probe_calibrated_on_the_page_reads_corrected_everywhere(device):
+    async def scenario():
+        async with FakeHomeAssistant() as ha:
+            for _ in range(20):  # until both have been read
+                before = (await state_json(ha))["zones"][2]
+                if all(p["temp"] is not None for p in before["probes"]):
+                    break
+                await asyncio.sleep(1)
+            await ha.fake("calibrate", 5, True)
+            await ha.wait_log("Probe 5 calibrated: +3.0 C")
+            await asyncio.sleep(1.5)  # the page's copy is taken every second
+            zone = (await state_json(ha))["zones"][2]
+            was, now = ([p["temp"] for p in z["probes"]] for z in (before, zone))
+            assert now[1] - was[1] == pytest.approx(3.0, abs=0.6)
+            assert now[0] == pytest.approx(was[0], abs=0.6), "the other probe is as it was"
+            assert zone["temp"] == max(now), "the zone follows the hottest, corrected"
+            await ha.fake("calibrate", 1, True)
+            await ha.wait_log("a probe is calibrated once it has an address of its own")
+            await ha.fake("calibrate", 5, False)
+            await ha.wait_log("Probe 5 calibrated: +0.0 C")
 
     run(scenario())
 
