@@ -438,6 +438,11 @@ void VivSchedule::check_feedback_(int i, uint32_t now) {
     s.expect = Expect::NONE;
     return;
   }
+  if (s.expect == Expect::ON && !this->engine_.running(i)) {  // over, or another job's turn: nothing to ask for
+    s.expect = Expect::NONE;
+    s.fault.clear();
+    return;
+  }
   const HaSubscription &fb = *s.feedback;
   const std::string &st = fb.state;
   const bool on = s.expect == Expect::ON;
