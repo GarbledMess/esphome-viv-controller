@@ -129,3 +129,11 @@ TEST_CASE("lamp check: stuck on is set by the runaway rule") {
   c.set_stuck_on();
   CHECK(c.fault() == LampFault::STUCK_ON);
 }
+
+TEST_CASE("lamp check: still runs after weeks without one") {
+  const Timing t = fast();
+  LampCheck c(0);
+  Log log;
+  reach_off_check(c, t, log, 30U * 24 * HOUR_MS);
+  CHECK(c.forcing_off());
+}

@@ -83,7 +83,11 @@ class PidAdapter : public PidPort {
   PidAdapter(pid::PIDClimate *pid, sensor::Sensor *input) : pid_(pid), input_(input) {}
   float kp() const override { return this->pid_->get_kp(); }
   float ki() const override { return this->pid_->get_ki(); }
-  float target() const override { return this->pid_->target_temperature; }
+  /// The climate entity can be turned off in Home Assistant: then it has no target, so the
+  /// controller sets one, which turns it on again (a dimmer is switched off by its mode).
+  float target() const override {
+    return this->pid_->mode == climate::CLIMATE_MODE_HEAT ? this->pid_->target_temperature : NAN;
+  }
   void set_gains(float kp, float ki) override;
   void set_target(float target) override;
   void reset_integral() override { this->pid_->reset_integral_term(); }
@@ -91,9 +95,14 @@ class PidAdapter : public PidPort {
   void start_autotune(float noise_band, float positive, float negative) override {
     this->pid_->start_autotune(noise_band, positive, negative);
   }
+  void stop_autotune() override { Tuner::stop(this->pid_); }
   void feed(float regulated) override { this->input_->publish_state(regulated); }
 
  protected:
+  /// ESPHome can start an autotune but not stop one, so this drops its tuner.
+  struct Tuner : pid::PIDClimate {
+    static void stop(pid::PIDClimate *p) { (p->*(&Tuner::autotuner_)).reset(); }
+  };
   pid::PIDClimate *pid_;
   sensor::Sensor *input_;
 };

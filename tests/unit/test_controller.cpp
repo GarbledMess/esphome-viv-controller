@@ -443,6 +443,41 @@ TEST_CASE("self-tune: 'retune now' starts at once; a request for a dimmer not in
   CHECK(v.logged("Dimmer 2 self-tune started (requested)"));
 }
 
+TEST_CASE("self-tune: dropped when its dimmer leaves Auto, its schedule moves on, or it takes too long") {
+  Timing t = quick();
+  t.tune_max = HOUR_MS;
+  Vivarium v(t);
+  v.in.auto_tune = false;
+  const auto start = [&v] {
+    v.run(300);
+    v.ctl->request_retune(0);
+    v.run(20);
+    REQUIRE(v.ctl->tuning(0));
+  };
+  start();
+  v.in.heaters[0].mode = HeaterMode::OFF;
+  v.run(20);
+  CHECK_FALSE(v.ctl->tuning(0));
+  v.ctl->request_self_test();  // isn't put off for ever
+  v.run(5);
+  CHECK(v.logged("Relay self-test started"));
+
+  v.in.heaters[0].mode = HeaterMode::AUTO;
+  start();
+  v.in.zones[0].scheduled = 24.0f;
+  v.run(60);
+  CHECK_FALSE(v.ctl->tuning(0));
+  CHECK(v.pids[0].target() == 24.0f);
+  CHECK_FALSE(v.ctl->persistent().tuned[0].tuned);
+
+  start();
+  v.blown[0] = true;  // never crosses the target, so the test can't finish
+  v.run(3700);
+  CHECK_FALSE(v.ctl->tuning(0));
+  CHECK(v.logged("self-tune stopped: it took too long"));
+  CHECK(v.ctl->persistent().tuned[0].tuned);  // not tried again until something changes
+}
+
 TEST_CASE("alarms: below min, at max, job faults") {
   Vivarium v;
   for (auto &h : v.in.heaters)
@@ -467,12 +502,29 @@ TEST_CASE("alarms: below min, at max, job faults") {
   CHECK(v.logged("All alarms cleared"));
 }
 
-TEST_CASE("a dimmer active with no zone linked gets no power and is reported") {
+TEST_CASE("a dimmer active with no zone linked gets no power and is reported; the others heat") {
   Vivarium v;
   v.in.heaters[0].links = IndexSet();
-  v.run(30);
+  v.run(300);
   CHECK(v.ctl->no_zone_linked(0));
-  CHECK_FALSE(v.ctl->scram_closed());  // never closes with an active heater linked to nothing
+  CHECK(v.setting[0] == 0.0f);
+  CHECK(v.ctl->alarms() == "Dimmer 1 has no zone linked");
+  CHECK(v.temp[1] > 26.0f);
+}
+
+TEST_CASE("boot with a probe already lost: only its own dimmer stays off, if that's the setting") {
+  Vivarium v;
+  v.in.lost_probe = LostProbeAction::LINKED_HEATERS;
+  v.probe_ok[0] = false;
+  v.run(600);
+  CHECK(v.setting[0] == 0.0f);
+  CHECK(v.temp[1] > 26.0f);
+  Vivarium w;  // the default waits, then trips
+  w.probe_ok[0] = false;
+  w.run(60);
+  CHECK_FALSE(w.ctl->scram_closed());
+  w.run(300);
+  CHECK(w.ctl->scram_latched());
 }
 
 TEST_CASE("alarms: a changing reading doesn't make an alarm new again (buzzer, silence)") {
@@ -542,6 +594,41 @@ TEST_CASE("tests settings: a welded SCRAM relay set to stop holds dimmers at 0 a
     CHECK(v.ctl->applied(h) == 0.0f);
   CHECK_FALSE(v.aux[0]);
   CHECK(v.ctl->alarms().find("dimmers and relays stopped until it's replaced") != std::string::npos);
+}
+
+TEST_CASE("proof test: stopped part way, the watcher and SCRAM go back to normal") {
+  Vivarium v;
+  v.watcher_fitted_hw = v.in.watcher_fitted = true;
+  v.run(300);
+  v.ctl->request_self_test();
+  REQUIRE(v.run_until([&] { return v.watcher_test; }, 60));
+  v.ctl->trip("test");
+  v.run(2);
+  CHECK_FALSE(v.watcher_test);
+  v.ctl->reset_scram();
+  v.run(5);
+  CHECK(v.ctl->scram_closed());
+
+  v.ctl->request_self_test();
+  REQUIRE(v.run_until([&] { return !v.relay; }, 60));
+  v.in.tests.relay_test = RelayTest::HELD_OPEN;
+  v.run(2);
+  v.in.tests.relay_test = RelayTest::AUTOMATIC;
+  v.run(5);
+  CHECK(v.relay);
+}
+
+TEST_CASE("proof test: a welded watcher relay is an alarm until a later test sees it open") {
+  Vivarium v;
+  v.watcher_fitted_hw = v.in.watcher_fitted = v.watcher_welded = true;
+  v.run(300);
+  v.ctl->request_self_test();
+  v.run(60);
+  CHECK(v.ctl->alarms() == "Watcher relay stuck closed");
+  v.watcher_welded = false;
+  v.ctl->request_self_test();
+  v.run(60);
+  CHECK(v.ctl->alarms().empty());
 }
 
 TEST_CASE("manual relay test: held open cuts heat and aux, no trip; automatic carries on") {

@@ -57,15 +57,17 @@ void ZoneGuard::check_lost_(const ZoneState &s, uint32_t now, const Timing &t, T
   }
 }
 
-// 3. Runaway: every linked heater commanded off for a while, yet the zone rose and is above
-//    target: probably a shorted TRIAC.
+// 3. Runaway: every linked heater commanded off for a while, yet the zone rose, faster than a room
+//    does, and is above target: probably a shorted TRIAC.
 void ZoneGuard::check_runaway_(const ZoneState &s, uint32_t now, const Timing &t, bool reading, Trip &trip) {
   if (s.linked == 0 || !reading || !s.scram_closed || !s.linked_all_off) {
     this->off_ = false;
     return;
   }
-  // Another probe's reading taking over (or a lost one coming back) isn't a rise: start again.
-  if (!this->off_ || this->off_live_ != s.live) {
+  // Watched from the coolest it has been, for up to runaway_within. Another probe's reading taking
+  // over (or a lost one coming back) isn't a rise: start again.
+  if (!this->off_ || this->off_live_ != s.live || s.temp < this->off_temp_ ||
+      elapsed(now, this->off_since_, t.runaway_within)) {
     this->off_ = true;
     this->off_live_ = s.live;
     this->off_since_ = now;

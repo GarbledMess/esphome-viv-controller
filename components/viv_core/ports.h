@@ -12,7 +12,7 @@ class PidPort {
   virtual ~PidPort() = default;
   virtual float kp() const = 0;
   virtual float ki() const = 0;
-  virtual float target() const = 0;  ///< NAN if none
+  virtual float target() const = 0;  ///< NAN if none, or if it isn't set to heat
   /// PI gains (no derivative: the controller is PI only).
   virtual void set_gains(float kp, float ki) = 0;
   /// New target, heating mode.
@@ -21,6 +21,8 @@ class PidPort {
   virtual void set_integral(float value) = 0;
   /// Relay autotune: output switches between `positive` and `negative` around the target.
   virtual void start_autotune(float noise_band, float positive, float negative) = 0;
+  /// Drops a running autotune: its gains stay as they were.
+  virtual void stop_autotune() = 0;
   /// Feeds the PID its input (the heater's regulated temperature); it then reports a new
   /// demand through Controller::set_demand().
   virtual void feed(float regulated) = 0;

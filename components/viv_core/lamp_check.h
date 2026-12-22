@@ -63,7 +63,7 @@ class LampCheck {
   Phase phase_{Phase::WATCHING};
   LampFault fault_{LampFault::NONE};
   uint32_t since_{0};
-  uint32_t next_{0};
+  uint32_t next_{0};  ///< no off-check before this; 0 = one may run now
   float temp_{0.0f};
   float slope_{0.0f};       ///< C/min the zone was moving just before the off-check
   float fault_temp_{0.0f};  ///< lowest temperature since "no heat" was found

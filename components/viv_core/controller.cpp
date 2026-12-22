@@ -432,6 +432,10 @@ void Controller::step_supervisor(const Inputs &in) {
     this->proof_.cancel();  // the relay is held by hand: no scheduled test meanwhile
   else
     this->run_proof_test_(in);
+  if (this->watcher_test_ && !this->proof_.running()) {  // stopped while the watcher was open
+    this->watcher_test_ = false;
+    this->io_.set_watcher_test(false);
+  }
 
   // The watcher cut power on its own (not in the proof test): something it watches went badly
   // wrong, or the bus went quiet. Latch SCRAM here too.
@@ -578,23 +582,20 @@ bool Controller::zone_heaters_off_(const Inputs &in, int z) const {
   return true;
 }
 
-/// Heater `h` is linked to at least one zone, and every zone it's linked to is reporting.
+/// Every zone heater `h` is linked to is reporting.
 bool Controller::links_reporting_(const Inputs &in, int h) const {
-  int linked = 0;
-  for (int z = 0; z < this->zones(); z++) {
-    if (!linked_to(in.heaters[h].links, z))
-      continue;
-    linked++;
-    if (!this->zone_fresh(z))
+  for (int z = 0; z < this->zones(); z++)
+    if (linked_to(in.heaters[h].links, z) && !this->zone_fresh(z))
       return false;
-  }
-  return linked > 0;
+  return true;
 }
 
 void Controller::close_scram_if_safe_(const Inputs &in) {
   // Close when safe, for an active heater or a wanted aux relay (both are fed through SCRAM):
-  // not latched, booted a while, every active heater linked to at least one zone, all those
-  // zones reporting, outputs at 0, aux relays open, and the watcher (if fitted) allowing it.
+  // not latched, booted a while, outputs at 0, aux relays open, and the watcher (if fitted)
+  // allowing it. A heater whose zones aren't all reporting holds it open if a lost probe is set to
+  // trip SCRAM; otherwise only that heater stays off, as after a probe is lost while running. One
+  // with no zone never runs, so it doesn't count.
   if (this->persist_.scram_latched || this->scram_closed_ || this->any_aux_closed_() ||
       !elapsed(in.now, this->boot_ms_, this->t_.boot_close_delay))
     return;
@@ -602,10 +603,11 @@ void Controller::close_scram_if_safe_(const Inputs &in) {
   for (int h = 0; h < this->nh_; h++) {
     if (this->out_[h].applied() > 0.0f)
       return;
-    if (in.heaters[h].mode == HeaterMode::OFF)
+    if (in.heaters[h].mode == HeaterMode::OFF || in.heaters[h].links.empty())
       continue;
-    any_active = true;
-    if (!this->links_reporting_(in, h))
+    if (this->links_reporting_(in, h))
+      any_active = true;
+    else if (in.lost_probe == LostProbeAction::SCRAM)
       return;
   }
   if (!any_active || (in.watcher_fitted && !in.watcher_ok))
@@ -651,7 +653,7 @@ void Controller::hold_relay_for_test_(const Inputs &in) {
       in.tests.relay_test == RelayTest::HELD_CLOSED && !this->persist_.scram_latched && !this->any_aux_closed_();
   for (int h = 0; h < this->nh_ && want; h++)
     want = this->out_[h].applied() <= 0.0f;
-  if (want == this->relay_on_)
+  if (want == this->relay_on_ && want == this->scram_closed_)
     return;
   this->set_relay_(want);
   this->scram_closed_ = want;
@@ -707,6 +709,8 @@ void Controller::update_alarms_(const Inputs &in) {
     const char *lamp = lamp_fault_text(this->lamp_[h].fault());
     if (lamp != nullptr)
       items.push_back(format("%s %s", this->heater_name(h).c_str(), lamp));
+    if (this->no_zone_linked(h))
+      items.push_back(this->heater_name(h) + " has no zone linked");
   }
   this->device_alarms_(in, items);
 
@@ -842,21 +846,11 @@ void Controller::step_aux(const Inputs &in) {
 void Controller::step_self_tune(const Inputs &in) {
   this->finish_tunes_(in);
   const bool any_running = std::any_of(this->tuning_.begin(), this->tuning_.end(), [](bool b) { return b; });
-  if (any_running || !this->scram_closed_) {
+  if (any_running || !this->heater_power_ok_(in.now)) {
     std::fill(this->tune_hold_since_.begin(), this->tune_hold_since_.end(), 0);
     return;
   }
   this->start_tune_if_due_(in);
-}
-
-void Controller::release_peers_(const char *why) {
-  bool any = false;
-  for (auto &f : this->freeze_) {
-    any |= f >= 0.0f;
-    f = -1.0f;
-  }
-  if (any && why != nullptr)
-    this->log_(why);
 }
 
 void Controller::finish_tunes_(const Inputs &in) {
@@ -866,32 +860,55 @@ void Controller::finish_tunes_(const Inputs &in) {
     if (!this->tuning_[h])
       continue;
     PidPort &pid = this->io_.pid(h);
-    if (fabsf(pid.kp() - this->applied_kp_[h]) < 1e-7f && fabsf(pid.ki() - this->applied_ki_[h]) < 1e-9f)
+    if (fabsf(pid.kp() - this->applied_kp_[h]) < 1e-7f && fabsf(pid.ki() - this->applied_ki_[h]) < 1e-9f) {
+      this->stop_tune_if_overtaken_(in, h);
       continue;
+    }
     const Gains g = zn_pid_to_pi(pid.kp(), pid.ki());
     this->io_.store_gains(h, g.kp, g.ki);
     this->applied_kp_[h] = -1.0f;  // the regulation step writes the (shared) gains next time
     this->applied_ki_[h] = -1.0f;
-    this->tuning_[h] = false;
-    TuneRecord &rec = this->persist_.tuned[h];
-    rec.tuned = true;
-    rec.links = this->links_key_(in, h);
-    rec.peers = this->tune_peers_start_[h].fingerprint();
-    rec.hold = this->tune_start_power_[h];
-    rec.target = pid.target();
-    rec.day = static_cast<uint32_t>(std::max(0L, in.utc_day));
-    this->io_.save();
-    this->release_peers_(nullptr);
-    this->tuning_heater_ = -1;
+    this->record_tune_(in, h);
+    this->end_tune_(h);
     this->log_(format("%s self-tune done after %.1f h: kp %.4f, ki %.6f", this->heater_name(h).c_str(),
                       static_cast<float>(in.now - this->tune_start_ms_[h]) / HOUR_MS, g.kp, g.ki));
   }
-  // Heaters held for a test are released if the tuned heater leaves Auto or the test runs too
-  // long (they then regulate normally; the measurement may be less exact).
-  const int th = this->tuning_heater_;
-  if (th >= 0 &&
-      (in.heaters[th].mode != HeaterMode::AUTO || elapsed(in.now, this->tune_start_ms_[th], this->t_.tune_max)))
-    this->release_peers_("Self-tune: dimmers sharing its zones released");
+}
+
+/// What heater `h` was tuned for, so it isn't tuned again until that changes.
+void Controller::record_tune_(const Inputs &in, int h) {
+  TuneRecord &rec = this->persist_.tuned[h];
+  rec.tuned = true;
+  rec.links = this->links_key_(in, h);
+  rec.peers = this->tune_peers_start_[h].fingerprint();
+  rec.hold = this->tune_start_power_[h];
+  rec.target = this->io_.pid(h).target();
+  rec.day = static_cast<uint32_t>(std::max(0L, in.utc_day));
+  this->io_.save();
+}
+
+/// Heater `h`'s test is over: the heaters held for it regulate again.
+void Controller::end_tune_(int h) {
+  this->tuning_[h] = false;
+  std::fill(this->freeze_.begin(), this->freeze_.end(), -1.0f);
+}
+
+/// A test holds the target still and puts off the relay self-test, so it mustn't outlast its
+/// conditions: it's dropped, and the old gains kept, if the heater leaves Auto or loses power or its
+/// reading, its target moves on, or it takes too long (then it isn't tried again until something changes).
+void Controller::stop_tune_if_overtaken_(const Inputs &in, int h) {
+  PidPort &pid = this->io_.pid(h);
+  const bool too_long = elapsed(in.now, this->tune_start_ms_[h], this->t_.tune_max);
+  const bool as_started = in.heaters[h].mode == HeaterMode::AUTO && this->heater_power_ok_(in.now) &&
+                          !this->manual_relay_(in) && fabsf(pid.target() - this->reg_target_[h]) < TUNE_SAME_TARGET;
+  if (as_started && !too_long)
+    return;
+  if (as_started)
+    this->record_tune_(in, h);
+  pid.stop_autotune();
+  this->end_tune_(h);
+  this->log_(this->heater_name(h) +
+             " self-tune stopped: " + (as_started ? "it took too long" : "its mode, power, reading or target changed"));
 }
 
 void Controller::start_tune_if_due_(const Inputs &in) {
@@ -959,7 +976,6 @@ void Controller::start_tune_(const Inputs &in, int h, const IndexSet &peers, con
   PidPort &pid = this->io_.pid(h);
   pid.start_autotune(TUNE_NOISE_BAND, band.positive, band.negative);
   this->tuning_[h] = true;
-  this->tuning_heater_ = h;
   this->tune_request_[h] = false;
   this->tune_start_ms_[h] = in.now;
   this->tune_start_power_[h] = hold;

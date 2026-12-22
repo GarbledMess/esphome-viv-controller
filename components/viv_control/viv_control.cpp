@@ -321,14 +321,10 @@ void VivControl::read_time_(Inputs &in) {
     }
     in.job_faults = this->sched_->job_faults();
   }
-  in.hour = -1;
-  in.day_of_year = -1;
   in.when = CalendarTime{};
   if (this->clock_ != nullptr) {
     const ESPTime t = this->clock_->now();
     if (t.is_valid()) {
-      in.hour = t.hour;
-      in.day_of_year = t.day_of_year;
       in.when.minute = t.minute;
       in.when.hour = t.hour;
       in.when.day_of_month = t.day_of_month;

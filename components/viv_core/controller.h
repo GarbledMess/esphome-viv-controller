@@ -96,8 +96,6 @@ struct Inputs {
   bool time_valid{false};
   long utc_day{-1};
   float minute_of_day{NAN};
-  int hour{-1};
-  int day_of_year{-1};
   CalendarTime when;  ///< local time, for the self-test schedule
   TestSettings tests;
   /// Scheduled target of zone z at a (fractional) minute of the day.
@@ -238,7 +236,9 @@ class Controller {
   void guard_zones_(const Inputs &in);
   void check_lamps_(const Inputs &in);
   void check_stuck_probes_(const Inputs &in);
-  void release_peers_(const char *why);
+  void record_tune_(const Inputs &in, int h);
+  void end_tune_(int h);
+  void stop_tune_if_overtaken_(const Inputs &in, int h);
   void set_relay_(bool on);
   void set_aux_(int a, bool on);
   bool any_aux_closed_() const;
@@ -307,7 +307,6 @@ class Controller {
   std::vector<float> hold_power_;
   std::vector<HeaterMode> last_mode_;
   std::vector<IndexSet> last_links_;
-  int tuning_heater_{-1};
 
   // SCRAM and the relays
   bool scram_closed_{false};

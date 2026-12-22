@@ -344,3 +344,13 @@ TEST_CASE("probe poll: answers and misses outside a request are ignored") {
   p.written(true);
   CHECK(p.readdress_state() == Readdress::IDLE);
 }
+
+TEST_CASE("probe poll: an address added after weeks of running is asked at once") {
+  ProbePoller p;
+  const uint32_t now = 30U * 24 * 3600 * 1000;
+  ProbeAnswer out;
+  p.next(now);
+  p.missed(now, out);
+  p.set_addresses({5});
+  CHECK(p.next(now + 10).address == 5);
+}

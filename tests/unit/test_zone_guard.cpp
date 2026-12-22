@@ -128,6 +128,27 @@ TEST_CASE("zone guard: runaway with several dimmers, and the conditions that rul
   CHECK_FALSE(on.update(s, 2000 + T.runaway, T).trip);
 }
 
+TEST_CASE("zone guard: a room warming slowly isn't a stuck channel; a rise from the night's low is") {
+  ZoneGuard g(0);
+  ZoneState s = state(31.0f);
+  s.linked_all_off = true;
+  uint32_t now = 0;
+  const auto drift = [&](float per_hour, int minutes) {
+    for (int m = 0; m < minutes; m++) {
+      now += MINUTE_MS;
+      s.temp += per_hour / 60.0f;
+      if (g.update(s, now, T).trip)
+        return true;
+    }
+    return false;
+  };
+  CHECK_FALSE(drift(1.0f, 480));   // 8 °C over a hot day
+  CHECK_FALSE(drift(-6.0f, 120));  // down to 27 °C at night
+  s.target = 22.0f;
+  CHECK(drift(12.0f, 30));  // the channel sticks on
+  CHECK(s.temp < 30.0f);
+}
+
 TEST_CASE("stuck probe: unchanged for an hour while the dimmers swing") {
   StuckProbe p;
   CHECK(p.update(30.0f, 0.2f, 0, T) == StuckProbe::Change::NONE);

@@ -69,10 +69,6 @@ enum class Aggregate : uint8_t { AVERAGE = 0, COOLEST = 1, HOTTEST = 2 };
 
 enum class AuxMode : uint8_t { OFF = 0, ON = 1, JOBS = 2 };
 
-/// What a probe that stays lost does, once its zone's heaters have been held at 0 for
-/// `probe_lost_trip`. Either way, those heaters go to 0 the moment the probe stops reporting.
-/// What a welded SCRAM relay (stuck closed) does. Order matters: it matches the "Welded SCRAM
-/// relay" select in packages/controller/tests.yaml.
 /// "Manual relay test" (Tests page): hold the SCRAM relay for checking it by hand. Heaters are
 /// held at 0 and the aux relays open while it's on; ends itself after RELAY_TEST_MAX_MS.
 enum class RelayTest : uint8_t {
@@ -81,11 +77,15 @@ enum class RelayTest : uint8_t {
   HELD_CLOSED = 2,  ///< relay closed, outputs at 0: the dimmer must have mains
 };
 
+/// What a welded SCRAM relay (stuck closed) does. Order matters: it matches the "Welded SCRAM
+/// relay" select in packages/controller/tests.yaml.
 enum class WeldPolicy : uint8_t {
   KEEP_HEATING = 0,  ///< alarm; heating and aux carry on under normal control
   STOP = 1,          ///< alarm; heaters held at 0 and aux relays open until the relay is replaced
 };
 
+/// What a probe that stays lost does, once its zone's heaters have been held at 0 for
+/// `probe_lost_trip`. Either way, those heaters go to 0 the moment the probe stops reporting.
 enum class LostProbeAction : uint8_t {
   SCRAM = 0,  ///< trip SCRAM: every heater off, latched until reset
   /// Keep only that zone's heaters at 0, as long as another live probe can show they really are

@@ -155,6 +155,7 @@ class ProbePoller {
   void forget_(uint8_t address);
   void poll_done_(uint32_t now, bool ok);
 
+  uint32_t now_{0};  ///< when next() was last called
   std::vector<Due> due_;
   std::vector<uint8_t> used_addresses_;
   bool used_known_{false};

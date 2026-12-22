@@ -29,12 +29,13 @@ struct Timing {
   uint32_t proof_outputs_off = 1500;
   uint32_t proof_relay_open = 7 * SECOND_MS;
   uint32_t proof_relay_closed = 7 * SECOND_MS;
-  uint32_t proof_watcher_open = 5 * SECOND_MS;
+  uint32_t proof_watcher_open = 7 * SECOND_MS;  ///< longer than the mains check takes to judge
   uint32_t proof_watcher_back = 15 * SECOND_MS;
 
   // Runaway (a channel stuck on): every heater on a zone at 0 this long while it rose this far
   uint32_t runaway = 5 * MINUTE_MS;
-  float runaway_rise = 2.0f;  ///< °C
+  float runaway_rise = 2.0f;          ///< °C
+  uint32_t runaway_within = HOUR_MS;  ///< a slower rise is the room or the sun, not a lamp
 
   // Lamp check
   uint32_t lamp_settle = MINUTE_MS;      ///< heater power on this long before checks start
@@ -45,7 +46,7 @@ struct Timing {
 
   // Self-tuning
   uint32_t tune_hold = 20 * MINUTE_MS;  ///< target held this long before an automatic tune
-  uint32_t tune_max = 12 * HOUR_MS;     ///< peers held for a test at most this long
+  uint32_t tune_max = 12 * HOUR_MS;     ///< a test that takes longer is dropped
 
   // Buzzer
   uint32_t buzz_scram = 30 * SECOND_MS;
@@ -55,13 +56,14 @@ struct Timing {
   uint32_t retune_days = 60;
 };
 
-/// True once at least `period` has passed since `since` (wrap-safe).
 /// The manual relay test ends itself after this, so heating can't stay off by accident.
 static constexpr uint32_t RELAY_TEST_MAX_MS = 30 * 60 * 1000;
 
+/// True once more than `period` has passed since `since` (wrap-safe).
 inline bool elapsed(uint32_t now, uint32_t since, uint32_t period) { return now - since > period; }
 
-/// True once `now` has reached `deadline` (wrap-safe).
+/// True once `now` has reached `deadline`. Only for deadlines less than 24 days either way: a
+/// deadline that's long gone, or a 0 that means "none", reads as still to come.
 inline bool reached(uint32_t now, uint32_t deadline) { return static_cast<int32_t>(now - deadline) >= 0; }
 
 }  // namespace esphome::viv_core

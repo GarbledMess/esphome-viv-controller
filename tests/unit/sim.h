@@ -36,6 +36,7 @@ class FakePid : public PidPort {
     this->crossings_ = 0;
     this->autotunes++;
   }
+  void stop_autotune() override { this->tuning_ = false; }
   void feed(float t) override {
     float out = 0.0f;
     if (!std::isnan(t) && !std::isnan(this->target_)) {
@@ -122,8 +123,6 @@ class Vivarium : public ControllerIo {
     this->in.time_valid = true;
     this->in.utc_day = 20000;
     this->in.minute_of_day = 600.0f;
-    this->in.hour = 10;
-    this->in.day_of_year = 100;
     this->in.scheduled_at = [this](int z, float) { return this->in.zones[z].scheduled; };
     this->ctl->begin(0, this->stored);
   }

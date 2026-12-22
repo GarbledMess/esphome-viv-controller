@@ -25,6 +25,7 @@ const char *relay_fault_message(RelayFault f) {
 const char *proof_relay_result(RelayFault f) {
   switch (f) {
     case RelayFault::NONE:
+    case RelayFault::WATCHER_STUCK:  // not the SCRAM relay's fault
       return "Relay self-test: SCRAM relay passed";
     case RelayFault::STUCK_CLOSED:
       return "Relay self-test: SCRAM relay FAILED (stuck closed)";
@@ -96,7 +97,7 @@ ProofTest::Command ProofTest::update(const Input &in, uint32_t now, const Timing
       if (!elapsed(now, this->phase_ms_, t.proof_relay_closed))
         return Command::NONE;
       log(proof_relay_result(in.relay_fault));
-      if (in.watcher_fitted && in.relay_fault == RelayFault::NONE)
+      if (in.watcher_fitted && (in.relay_fault == RelayFault::NONE || in.relay_fault == RelayFault::WATCHER_STUCK))
         return this->advance_after_(now, 0, Phase::WATCHER_OPEN, Command::WATCHER_OPEN);
       this->phase_ = Phase::IDLE;
       return Command::NONE;
@@ -145,7 +146,7 @@ ProofTest::Command ProofTest::advance_after_(uint32_t now, uint32_t wait, Phase 
 
 ProofTest::Command ProofTest::watcher_back_(const Input &in, uint32_t now, const Timing &t, const Log &log) {
   if (in.watcher_ok) {
-    log("Relay self-test: watcher back, passed");
+    log(in.relay_fault == RelayFault::NONE ? "Relay self-test: watcher back, passed" : "Relay self-test: watcher back");
     this->phase_ = Phase::IDLE;
     return Command::RESETTLE;  // the watcher's contacts just closed: settle again
   }
