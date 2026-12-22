@@ -8,9 +8,9 @@ Warnings from ESPHome, ESP-IDF and other libraries aren't ours to fix: they stay
 docs/development.md lists the ones every build prints.
 """
 
+from pathlib import Path
 import re
 import sys
-from pathlib import Path
 
 COLOURS = re.compile(r"\x1b\[[0-9;]*[mK]")
 OURS = re.compile(r"components/viv_\w+/[^:\s]+:\d+(:\d+)?: (warning|error): ")

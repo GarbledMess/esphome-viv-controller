@@ -104,9 +104,9 @@ std::vector<std::vector<DayMax>> gaps_kept(const std::vector<std::vector<DayMax>
 
 std::vector<uint8_t> ZoneProbes::set(const std::vector<uint8_t> &addresses) {
   std::vector<uint8_t> added;
-  const bool same = addresses.size() == this->probes_.size() &&
-                    std::equal(addresses.begin(), addresses.end(), this->probes_.begin(),
-                               [](uint8_t a, const Probe &p) { return a == p.address; });
+  const bool same =
+      addresses.size() == this->probes_.size() && std::equal(addresses.begin(), addresses.end(), this->probes_.begin(),
+                                                             [](uint8_t a, const Probe &p) { return a == p.address; });
   if (same)
     return added;
   std::vector<Probe> next;
@@ -228,7 +228,9 @@ std::string ZoneProbes::name(size_t i) const {
   return this->probes_.size() > 1 ? "probe " + std::to_string(this->probes_[i].address) : "probe";
 }
 
-std::string ZoneProbes::lost_name() const { return this->lost_ < 0 ? "probe" : this->name(static_cast<size_t>(this->lost_)); }
+std::string ZoneProbes::lost_name() const {
+  return this->lost_ < 0 ? "probe" : this->name(static_cast<size_t>(this->lost_));
+}
 
 std::vector<uint8_t> ZoneProbes::stood_in() const {
   std::vector<uint8_t> out;

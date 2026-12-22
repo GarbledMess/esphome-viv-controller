@@ -91,7 +91,7 @@ class DayMax {
 
 /// The zone as the rest of the controller sees it.
 struct ZoneNow {
-  bool fresh{false};       ///< can be controlled: its probes report, or others stand in for the lost
+  bool fresh{false};        ///< can be controlled: its probes report, or others stand in for the lost
   bool standing_in{false};  ///< fresh, with a probe lost
   float heat{NAN};          ///< the temperature the heating follows
   float scram{NAN};         ///< the one max and SCRAM follow

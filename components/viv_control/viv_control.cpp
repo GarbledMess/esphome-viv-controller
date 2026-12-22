@@ -286,10 +286,11 @@ void VivControl::read_zones_(Inputs &in) {
 }
 
 void VivControl::probe_answer(const viv_core::ProbeAnswer &a, uint32_t now) {
-  if (a.ok)
+  if (a.ok) {
     this->ctl_->probe_reading(a.address, a.temperature, a.humidity, now);
-  else
+  } else {
     ESP_LOGV(TAG, "Probe %u didn't answer", a.address);
+  }
 }
 
 /// The Tests settings; a missing entity keeps the built-in value.

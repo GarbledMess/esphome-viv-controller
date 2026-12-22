@@ -11,7 +11,7 @@
 namespace esphome {
 namespace viv_control {
 
-static constexpr uint32_t GAPS_MAGIC = 0x47415031;    // "GAP1"
+static constexpr uint32_t GAPS_MAGIC = 0x47415031;   // "GAP1"
 static const char *const GAPS_KEY = "viv_gaps_v1_";  // + zone id
 static constexpr uint32_t SAVE_EVERY_MS = 60 * 60 * 1000;
 static constexpr int16_t UNKNOWN = INT16_MIN;

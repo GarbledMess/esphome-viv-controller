@@ -9,7 +9,7 @@ namespace esphome {
 namespace viv_control {
 
 static const char *const TAG = "viv_control.settings";
-static constexpr uint32_t KEPT_MAGIC = 0x4B505431;    // "KPT1"
+static constexpr uint32_t KEPT_MAGIC = 0x4B505431;   // "KPT1"
 static const char *const KEPT_KEY = "viv_kept_v1_";  // + the setting's key
 
 namespace {
@@ -18,14 +18,16 @@ const EntityBase *entity_of(const number::Number *n, const select::Select *s) {
   return n != nullptr ? static_cast<const EntityBase *>(n) : static_cast<const EntityBase *>(s);
 }
 
-template<typename T> bool load(uint32_t key, T &out) {
+template <typename T>
+bool load(uint32_t key, T &out) {
   ESPPreferenceObject p = global_preferences->make_preference<T>(key);
   return p.load(&out);
 }
 
 /// What ESPHome stored for an entity called `name`. From 2026.12 its key is the name's own hash;
 /// before, the hash of the name made into an object id.
-template<typename T> bool load_named(const std::string &name, T &out) {
+template <typename T>
+bool load_named(const std::string &name, T &out) {
   return load(fnv1_hash(name), out) || load(fnv1_hash_object_id(name.c_str(), name.size()), out);
 }
 
@@ -42,7 +44,8 @@ void KeptSettings::add(const std::string &key, const std::string &before, select
 }
 
 uint32_t KeptSettings::name_hash(const Item &i) {
-  const auto name = entity_of(i.number, i.select)->get_name();
+  char buffer[ENTITY_NAME_BUF_SIZE];
+  const auto name = entity_of(i.number, i.select)->get_name_to(buffer);
   return fnv1_hash(std::string(name.c_str(), name.size()));
 }
 
@@ -91,7 +94,9 @@ void KeptSettings::restore_one(Item &i) {
     value_before(i, value);
   if (std::isfinite(value)) {
     set(i, value);
-    ESP_LOGI(TAG, "%s: setting carried over to its new name", entity_of(i.number, i.select)->get_name().c_str());
+    char buffer[ENTITY_NAME_BUF_SIZE];
+    ESP_LOGI(TAG, "%s: setting carried over to its new name",
+             entity_of(i.number, i.select)->get_name_to(buffer).c_str());
   }
   if (!kept)
     i.kept = Record{};
