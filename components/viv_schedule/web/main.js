@@ -21,7 +21,7 @@ import { initTests, showTests } from './tests.js';
 import { initWatcher, renderWatcher } from './watcher.js';
 import { initTheme } from './theme.js';
 import { initTips } from './tips.js';
-import { initWarning } from './warning.js';
+import { initWarning, renderWarning } from './warning.js';
 import { initZoneEditor } from './zoneedit.js';
 import { renderZones, showZones, zoneTab } from './zoneview.js';
 import { drawDay, drawLast24h, initScheduleEditor, renderRows } from './zones.js';
@@ -92,6 +92,7 @@ function loadEdit() {
 }
 
 function render() {
+  renderWarning();
   renderLog();
   renderSelfTest();
   loadEdit();

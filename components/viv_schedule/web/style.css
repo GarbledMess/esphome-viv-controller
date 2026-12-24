@@ -748,19 +748,9 @@ h2 + .q, h3 + .q, h4 + .q { margin-left: 2px; }
 .danger-note p { margin: 0 0 10px; max-width: 80ch; }
 .danger-note .btn { background: var(--surface); }
 
-.foot {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 8px 20px 24px;
-  font-size: 14px;
-  color: var(--mute);
-}
-
-.foot .i { color: var(--danger); }
-.foot p { margin: 0; }
 .link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+
+#dangershow { margin-top: 20px; }
 
 /* ---------------------------------------------------------------------------------------
    A zone's probes: buttons to pick them, and how they're used

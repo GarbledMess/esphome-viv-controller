@@ -27,6 +27,42 @@
   });
 }());
 
+// The danger warning shows until "I understand" is pressed, then not again in this browser. A button
+// in the header brings it back.
+(function () {
+  'use strict';
+  var KEY = 'viv-danger-read';
+  var warning = document.querySelector('.danger');
+  var again = document.getElementById('danger-show');
+  var accept = document.createElement('button');
+  accept.type = 'button';
+  accept.textContent = 'I understand';
+  warning.append(accept);
+
+  function show(on) {
+    warning.hidden = !on;
+    again.hidden = on;
+  }
+
+  try {
+    show(localStorage.getItem(KEY) !== 'yes');
+  } catch (e) {
+    show(true);  // storage blocked: shown each time
+  }
+  accept.addEventListener('click', function () {
+    show(false);
+    try {
+      localStorage.setItem(KEY, 'yes');
+    } catch (e) {
+      // storage blocked: it's shown again next time
+    }
+  });
+  again.addEventListener('click', function () {
+    show(true);
+    warning.scrollIntoView({ block: 'start' });
+  });
+}());
+
 // On a phone each drawing starts fitted to the screen. Tapping it (or its button) zooms in on that
 // spot, to scroll around at full size; tapping again fits it. Wider screens are unaffected.
 document.querySelectorAll('figure.sheet').forEach(function (sheet) {
