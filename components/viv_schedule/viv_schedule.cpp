@@ -21,7 +21,9 @@ namespace viv_schedule {
 static const char *const TAG = "viv_schedule";
 static constexpr uint32_t RELAY_MAGIC = 0x52524C31;           // "RRL1"
 static const char *const SCHEDULE_KEY = "viv_schedule_v3_z";  // + zone id
-static constexpr uint32_t RELAY_SAVE_MINUTES = 30;            // relay statistics are written this often (flash wear)
+static const char *const WARNING_KEY = "viv_warning_read_v1";
+static constexpr uint32_t WARNING_READ = 0x57524431;  // "WRD1"
+static constexpr uint32_t RELAY_SAVE_MINUTES = 30;    // relay statistics are written this often (flash wear)
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -86,6 +88,7 @@ void VivSchedule::setup() {
 
   this->load_zones_();
   this->load_probe_offsets_();
+  this->load_warning_read_();
   this->load_names_();  // before the jobs: their labels use the heaters' names
   this->load_jobs_();
   this->jobs_resync();  // switch off anything a job left on in HA before a restart, once HA connects
@@ -113,6 +116,22 @@ void VivSchedule::setup() {
   this->handler_ = new ScheduleWebHandler(this);  // NOLINT(cppcoreguidelines-owning-memory)
   web_server_base::global_web_server_base->add_handler(this->handler_);
 #endif
+}
+
+void VivSchedule::load_warning_read_() {
+  uint32_t stored = 0;
+  this->warning_read_ = this->pref_(WARNING_KEY, sizeof(stored)).load(&stored) && stored == WARNING_READ;
+}
+
+void VivSchedule::queue_warning_read() {
+  this->defer([this]() {
+    {
+      std::lock_guard<std::mutex> lock(this->lists_mutex_);
+      this->warning_read_ = true;
+    }
+    this->pref_(WARNING_KEY, sizeof(WARNING_READ)).save(&WARNING_READ);
+    global_preferences->sync();
+  });
 }
 
 /// The name relay `own`'s statistics are stored under: "Aux 1" for "Relay 1", as they always were.
@@ -525,6 +544,7 @@ std::string VivSchedule::state_json() {
   for (int z = 0; z < this->zones_.size(); z++)
     this->add_zone_json_(zones.add<JsonObject>(), z);
   doc["max_zones"] = viv_core::MAX_ZONES;
+  doc["warning_read"] = this->warning_read_;
   // Home Assistant's per-zone and per-job entities are made at build time: are they behind?
   JsonObject ha = doc["ha"].to<JsonObject>();
   ha["items"] = this->ha_items_;
@@ -724,7 +744,7 @@ ScheduleWebHandler::PostHandler ScheduleWebHandler::post_handler(const std::stri
       {"/api/jobs", &ScheduleWebHandler::post_job_},        {"/api/zones", &ScheduleWebHandler::post_zone_},
       {"/api/links", &ScheduleWebHandler::post_links_},     {"/api/selftest", &ScheduleWebHandler::post_self_test_},
       {"/api/watcher", &ScheduleWebHandler::post_watcher_}, {"/api/probes", &ScheduleWebHandler::post_probes_},
-      {"/api/names", &ScheduleWebHandler::post_names_},
+      {"/api/names", &ScheduleWebHandler::post_names_},     {"/api/warning", &ScheduleWebHandler::post_warning_},
   };
   for (const auto &h : HANDLERS)
     if (u == h.first)
@@ -913,6 +933,16 @@ void ScheduleWebHandler::post_watcher_(AsyncWebServerRequest *request) {
 void ScheduleWebHandler::post_names_(AsyncWebServerRequest *request) {
   reply(request,
         this->parent_->queue_name(arg(request, "kind"), atol(arg(request, "n").c_str()), arg(request, "name")));
+}
+
+// POST /api/warning: read=1 (the danger warning has been read)
+void ScheduleWebHandler::post_warning_(AsyncWebServerRequest *request) {
+  if (arg(request, "read") != "1") {
+    send_error(request, "read must be 1");
+    return;
+  }
+  this->parent_->queue_warning_read();
+  send_ok(request);
 }
 
 // POST /api/probes: op=scan (find every probe on the bus)

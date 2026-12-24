@@ -8,6 +8,7 @@ import asyncio
 import struct
 
 import pytest
+from test_host import state_json
 
 from harness import FakeHomeAssistant, binary, start_device
 
@@ -74,3 +75,24 @@ def test_settings_carry_over_to_the_new_names(updated):
             await ha.wait_state("Relay 1 mode", "Jobs")
 
     asyncio.run(scenario())
+
+
+def test_the_danger_warning_once_read_stays_read_after_a_restart(tmp_path):
+    prefs = tmp_path / "prefs"
+    prefs.mkdir()
+
+    async def read_now(accept: bool) -> bool:
+        async with FakeHomeAssistant() as ha:
+            if accept:
+                assert (await state_json(ha))["warning_read"] is False
+                await ha.fake("warning", 0, True)
+                await asyncio.sleep(1)  # stored on the main loop's next turn
+            return (await state_json(ha))["warning_read"]
+
+    for accept in (True, False):  # the second start only has what the first one stored
+        proc = start_device(prefs, tmp_path / "device.log")
+        try:
+            assert asyncio.run(read_now(accept)) is True
+        finally:
+            proc.kill()  # as a power cut: nothing more is saved on the way out
+            proc.wait(timeout=10)

@@ -4,7 +4,8 @@
 // Assistant (the test) can break things through the "fake" action. fake("box", <°C>, true) sets the controller box
 // temperature (false: its sensor stops reading); fake("name", h, on) names heater h "Basking lamp" (off: its own name
 // again) as the page does; fake("calibrate", address, on) adds 3 °C to what that probe reads (off: nothing), as the
-// page does; fake("json") logs the page's /api/state in numbered pieces ("json <i>/<n> <text>").
+// page does; fake("warning") presses its "I understand"; fake("json") logs the page's /api/state in numbered pieces
+// ("json <i>/<n> <text>").
 
 #include <array>
 #include <cmath>

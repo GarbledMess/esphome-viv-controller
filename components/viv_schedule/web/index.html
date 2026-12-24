@@ -44,6 +44,7 @@
         <p>This is a home-made controller, not a certified product. A mistake in building it, wiring it, setting it up or in this software can cause electric shock, fire, and the injury or death of people and animals.</p>
         <p>You use it entirely at your own risk, and you alone are responsible for anything that goes wrong. Never rely on it as the only protection: fit a separate thermostat or cut-out, and a smoke alarm. If you aren't competent with mains wiring, get a qualified electrician.</p>
         <button class="btn danger" id="dangerok">I understand</button>
+        <span class="saved" id="dangermsg" role="status"></span>
       </div>
     </div>
   </div>
@@ -442,6 +443,7 @@
         <h2>Settings</h2><span class="q" tabindex="0" data-tip="Everything that isn't on another tab, in groups. Changes save as you make them."></span>
       </div>
       <ul class="items" id="settinglist" aria-label="Settings"></ul>
+      <button class="link" id="dangershow">Read the safety warning again</button>
     </section>
 
     <!-- Logs ------------------------------------------------------------------------------->
@@ -500,6 +502,5 @@
       </div>
     </section>
   </main>
-  <footer class="foot"><svg class="i" aria-hidden="true"><use href="/ui/icons.svg#warning"></use></svg><p>Home-made mains equipment: use it at your own risk. You alone are responsible for anything that goes wrong. <button class="link" id="dangershow">Read the full warning</button></p></footer>
 </body>
 </html>

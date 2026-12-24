@@ -32,9 +32,6 @@ def browser():
 OPTIONAL_ENTITIES = ("/number/Box", "/switch/Box")
 
 
-ACCEPTED = Path(__file__).parent / "warning-read.js"
-
-
 def console_error(m) -> bool:
     """A console error the test should fail on. A rejected job (400) and a missing optional entity
     (404) are expected replies; anything else, such as a missing module, isn't."""
@@ -48,7 +45,6 @@ def console_error(m) -> bool:
 def page(browser, mock):
     base, _ = mock
     pg = browser.new_page(viewport={"width": 1200, "height": 900})
-    pg.add_init_script(path=ACCEPTED)  # the safety warning, read before
     errors: list[str] = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     # A rejected job (400) is an expected reply; anything else, such as a missing module (404), isn't.
@@ -528,22 +524,44 @@ def test_every_icon_is_there_and_none_is_an_emoji(page):
     assert not emoji.findall(source)
 
 
-def test_the_safety_warning_is_shown_until_it_is_read(browser, mock):
-    base, _ = mock
-    context = browser.new_context()
-    pg = context.new_page()
+def test_the_safety_warning_once_read_is_never_shown_again_in_any_browser(browser, mock):
+    base, device = mock
+    device.state["warning_read"] = False
+    first = browser.new_context()
+    pg = first.new_page()
     pg.goto(f"{base}/")
     pg.wait_for_selector("#dangernote:not([hidden])")
     assert "entirely at your own risk" in pg.inner_text("#dangernote")
     pg.click("#dangerok")
-    assert pg.is_hidden("#dangernote")
-    pg.reload()
+    pg.wait_for_selector("#dangernote", state="hidden")
+    assert device.posts[-1] == ("/api/warning", {"read": "1"})
+    first.close()
+
+    other = browser.new_context()  # another browser: nothing carried over
+    pg = other.new_page()
+    pg.goto(f"{base}/")
     pg.wait_for_selector("#tiles .zone-tile")
     assert pg.is_hidden("#dangernote")
-    assert "at your own risk" in pg.inner_text(".foot")  # always there
-    pg.click("#dangershow")
+    assert "at your own risk" not in pg.inner_text("body")
+    go(pg, "settings")
+    pg.click("#dangershow")  # still there to read
     assert pg.is_visible("#dangernote")
-    context.close()
+    pg.click("#dangerok")
+    pg.wait_for_selector("#dangernote", state="hidden")
+    other.close()
+
+
+def test_the_safety_warning_stays_if_the_controller_did_not_take_it(browser, mock):
+    base, device = mock
+    device.state["warning_read"] = False
+    pg = browser.new_page()
+    pg.route("**/api/warning", lambda route: route.abort())
+    pg.goto(f"{base}/")
+    pg.click("#dangerok")
+    pg.wait_for_selector("#dangermsg:has-text('no answer')")
+    assert pg.is_visible("#dangernote")
+    pg.close()
+    device.state["warning_read"] = True
 
 
 def test_addresses_from_before_the_dimmers_and_relays_had_their_names_still_work(page):
@@ -1225,7 +1243,6 @@ def test_controller_not_answering(browser, mock):
     """Nothing says OK or Saved when the controller can't be reached."""
     base, _ = mock
     page = browser.new_page()
-    page.add_init_script(path=ACCEPTED)
     page.goto(f"{base}/#tests/test-runaway")
     page.wait_for_function("document.querySelector('#test-runaway .chip').textContent === 'OK'")
     go(page, "dimmers")

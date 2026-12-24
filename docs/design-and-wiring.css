@@ -21,8 +21,8 @@
   --live:#8b4a1e; --neu:#2457b0; --earth:#2f8a2a; --earth2:#d9b500;
   --v5:#c42b2b; --v3:#d97300; --sig:#6b3db8; --bus:#0b7f8c;
   --ok:#2e7d32; --warn:#9a5d00; --crit:#b3261e; --info:#2457b0; color-scheme:light;}
-  #theme{display:none}}
-#theme{font:13px var(--f-mono);color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:4px 9px;cursor:pointer}
+  #theme,#danger-show,.danger button{display:none}}
+#theme,#danger-show,.danger button{font:13px var(--f-mono);color:var(--ink);background:var(--panel);border:1px solid var(--line);padding:4px 9px;cursor:pointer}
 
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -130,7 +130,7 @@ ol.steps{padding-left:22px} ol.steps li{margin:0 0 8px}
   header.top .wrap{grid-template-columns:minmax(0,1fr)}
   h1{font-size:25px}
   .tb{text-align:left;justify-self:start}
-  nav.sheets a,#theme{padding:9px 11px}
+  nav.sheets a,#theme,#danger-show,.danger button{padding:9px 11px}
   html{scroll-padding-top:8px}
   .cols{grid-template-columns:minmax(0,1fr)}
   .zoom{display:block}
@@ -148,6 +148,7 @@ ol.steps{padding-left:22px} ol.steps li{margin:0 0 8px}
 .danger{border:2px solid var(--crit);background:var(--panel);padding:14px 16px;margin:24px 0}
 .danger h2{color:var(--crit)}
 .danger p{margin:0}
+.danger button{margin-top:12px}
 
 /* Line styles and legend swatches */
 .dash { stroke-dasharray: 5 4; }

@@ -410,6 +410,7 @@ class Device:
             "styles": ["step", "linear", "smooth", "ease-in", "ease-out"],
             "zones": initial_zones(),
             "max_zones": MAX_ZONES,
+            "warning_read": True,  # most tests aren't about it
             # Home Assistant's per-zone and per-job entities, made at build time: behind once the
             # lists change (the controller compares their fingerprint with the build's).
             "ha": {"items": True, "behind": False},
@@ -609,6 +610,14 @@ def post_names(device: Device, q: dict) -> tuple[dict, int]:
         return {"error": f"there's no such {kind}"}, 400
     items[n - 1]["label"] = name or items[n - 1]["name"]
     device.state["ha"]["behind"] = True  # Home Assistant's entities are named at the next build
+    return {"ok": True}, 200
+
+
+def post_warning(device: Device, q: dict) -> tuple[dict, int]:
+    """POST /api/warning: read=1."""
+    if q.get("read") != "1":
+        return {"error": "read must be 1"}, 400
+    device.state["warning_read"] = True
     return {"ok": True}, 200
 
 
@@ -943,6 +952,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             "/api/watcher": post_watcher,
             "/api/probes": lambda device, q: (calibrate if q.get("op") == "calibrate" else post_probes)(device, q),
             "/api/names": post_names,
+            "/api/warning": post_warning,
         }
         if url.path in posts:
             reply, code = posts[url.path](self.device, q)

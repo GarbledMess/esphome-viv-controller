@@ -147,6 +147,7 @@ class ScheduleWebHandler : public AsyncWebHandler {
   void post_watcher_(AsyncWebServerRequest *request);
   void post_probes_(AsyncWebServerRequest *request);
   void post_names_(AsyncWebServerRequest *request);
+  void post_warning_(AsyncWebServerRequest *request);
   using PostHandler = void (ScheduleWebHandler::*)(AsyncWebServerRequest *);
   static PostHandler post_handler(const std::string &u);
 #ifdef VIV_SD
@@ -323,6 +324,8 @@ class VivSchedule : public PollingComponent
     this->sections_.push_back({name, std::move(entities)});
   }
   std::string sections_json() const;
+  /// Thread-safe: the page's danger warning has been read, so no browser is shown it again.
+  void queue_warning_read();
   /// A probe's name, or "" if it has none.
   std::string probe_name(uint8_t address) const;
   /// Main loop: apply a change to the zones (op "add", "edit" or "remove"). Returns "" or why not.
@@ -621,6 +624,7 @@ class VivSchedule : public PollingComponent
   viv_core::ProbeOffset probe_offset_(uint8_t address) const;
   void apply_probe_offset_(uint8_t address, const viv_core::ProbeOffset &offset);
   void move_probe_offset_(uint8_t from, uint8_t to);
+  void load_warning_read_();
   void load_names_();
   void apply_name_(const std::string &kind, int which, const std::string &name);
   std::string own_name_(const std::string &kind, long which) const;
@@ -661,6 +665,7 @@ class VivSchedule : public PollingComponent
   std::map<uint8_t, viv_core::ProbeOffset> probe_offsets_;                  // under lists_mutex_
   std::map<uint8_t, std::string> probe_names_;                              // under lists_mutex_
   std::vector<std::pair<std::string, std::vector<std::string>>> sections_;  // set at build
+  bool warning_read_{false};                                                // under lists_mutex_
   std::vector<RelayConfig> relays_;
   std::vector<RelayStats> relay_stats_;  // one per relay
   std::vector<ESPPreferenceObject> relay_prefs_;
